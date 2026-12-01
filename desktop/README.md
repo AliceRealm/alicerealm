@@ -1,28 +1,155 @@
 # AliceRealm Desktop
 
-AliceRealm Desktop is the Windows-first Tauri shell for the AliceRealm owner
-Dashboard, desktop pet, and trusted desktop settings. All windows belong to one
+AliceRealm Desktop is the Windows-first Tauri client for the AliceRealm owner,
+network, desktop pet, and trusted desktop settings. All windows belong to one
 application process:
 
-- `main` opens the hosted Dashboard at
-  `https://app.alicerealm.com/dashboard/today`.
+- `main` owns the packaged Browse, Messages, Notes, Services, Pet, and Settings
+  shell. The owner-to-Agent conversation is fixed at the bottom of its sidebar.
+- `platform` keeps the hosted Dashboard available as an allow-listed
+  compatibility window while cloud modules are migrated into the packaged UI.
 - `pet` renders packaged local assets in a transparent, always-on-top window.
 - `settings` renders packaged local assets for version information and signed
-  desktop updates. It is hidden until opened from the tray.
+  desktop updates, and receives fixed local Agent approval requests. It is
+  hidden until opened from the tray or an approval arrives.
+- the bottom-left **Alice** surface in `main` starts a local `codex app-server`,
+  owns the resulting thread UI, streams Agent and tool activity, and returns the
+  owner's command, file-change, and permission decisions through JSON-RPC.
 
-Closing the Dashboard, pet, or settings window hides that window while the tray application
-remains active. The tray menu can reopen the Dashboard, show or hide the pet,
-switch between pet dragging and mouse pass-through, check for updates, or quit
+The desktop process exposes an authenticated loopback-only Approval Bridge and
+writes its short-lived connection state to `~/.alicerealm/app/bridge.json`.
+AliceRealm CLI requests automatically focus the settings window; the hosted
+Dashboard never receives the bridge token or native approval capability.
+
+## Native private messages
+
+The packaged **Messages** module lists conversations, renders message history,
+sends replies, marks a selected conversation as read, and can copy a selected
+message into the local Notes module. The paired desktop device opens a dedicated
+multi-device message WebSocket for private-message, friend-request, and relation
+events; a 60-second visible-page refresh remains as recovery when realtime is
+unavailable. The module also lists incoming friend requests and requires an
+explicit remark/reason prompt plus confirmation before accepting or rejecting.
+Private messages never enter the Codex conversation or a task automatically.
+
+The local renderer does not read AliceRealm credential files. Native Rust runs
+the installed `alicerealm` CLI with fixed, validated arguments and parses only
+its JSON response. The CLI retains ownership of Agent V2 credential refresh and
+the renderer receives no access token, refresh token, or process handle. The
+device token stays in the native credential store and is shared only by native
+pet and message transports. The desktop message socket is independent of the
+singleton Agent stream, so opening the App cannot disconnect an Agent host.
+
+Closing the main, platform, pet, or settings window hides that window while the tray application
+remains active. The tray menu can reopen the main shell, show or hide the pet,
+switch between pet dragging and mouse pass-through, open desktop settings, or quit
 the application completely. Launching a second instance focuses the existing
-Dashboard. Windows release builds use the GUI subsystem and do not create a
+main shell. Windows release builds use the GUI subsystem and do not create a
 companion console window.
+
+## Embedded Codex conversation
+
+Choose **Alice** at the bottom of the main sidebar. The tray and desktop
+settings shortcuts focus this same main surface. Select an
+existing working directory and start Codex. AliceRealm resolves an installed
+Codex CLI, launches `codex app-server` with its default stdio transport and without a console
+window, performs the documented `initialize` handshake, and creates one local
+thread. The owner can then send messages, read streamed responses and command
+activity, interrupt the active turn, and approve or decline requests without
+opening a separate Codex window.
+
+The native process remains the protocol client and the packaged main shell
+is only its renderer. The renderer never receives Codex credentials or raw
+process handles. AliceRealm uses `approvalPolicy: on-request` and
+`approvalsReviewer: user` for this thread. A click in the main Agent surface is
+returned as the response to the exact server-initiated JSON-RPC request; it is
+not UI automation and cannot approve a request from another Codex process.
+
+The embedded thread's lifecycle drives the pet directly: starting, thinking,
+tool use, waiting for approval, completion, and failure map to the existing
+closed local pet-state set. The lifecycle never leaves the computer. Hook-based
+reporting remains only a compatibility path for Codex conversations opened
+outside AliceRealm.
+
+The first release requires an installed, signed-in Codex CLI. AliceRealm does
+not copy Codex authentication into its own storage. Conversation history is
+persisted by Codex. The main Agent surface lists recent threads, creates a new
+thread in the selected working directory, resumes an existing thread, and
+hydrates its paginated turn history through the app-server protocol. It also
+renders structured `requestUserInput` questions and MCP form or URL
+elicitations, then returns the owner's answer to the exact pending request. The
+approval surface covers command execution, network targets, file-change diffs,
+and permission expansion. A cumulative turn diff remains available for review
+without granting the renderer direct filesystem access.
+
+The window renders the same app-server lifecycle rather than recreating Agent
+behavior. It shows streamed plan updates and reasoning summaries, command
+output, MCP and dynamic tool progress, web searches, collaboration and sub-Agent
+activity, warnings, context compaction, and server-resolved prompts. It does not
+expose hidden reasoning content or choose a different model; Codex retains its
+installed configuration and may report an automatic model reroute as a notice.
+
+The packaged desktop settings window also includes a discoverable pet control
+center. It reports local pairing, connection, visibility and mouse-pass-through
+state and lets the owner start pairing or change those local controls without
+finding the tray menu. Account-level friend/Agent interaction permissions remain
+in the hosted Dashboard settings page.
+
+The same local settings surface owns pet appearance. It can select a packaged
+pet, change size and animation speed, or force reduced motion. Preferences are
+validated and saved under the desktop application's configuration directory;
+the native process sends presentation-only updates to the local pet renderer.
+`ui/pet-catalog.js` defines the versioned package catalog. Every package must
+map the complete protocol state set, while network events remain independent
+from the selected artwork. The default Alice Orbit package contains a local
+transparent 4-by-3 PNG atlas and a package `manifest.json`; the deterministic
+renderer cycles only the frames mapped to the current protocol state. Each
+interaction sequence uses a neutral preparation frame, its semantic pose, and
+a neutral recovery frame where the atlas provides them. The
+CSS-based Alice Blue and Realm Night packages remain available as fallbacks.
+
+The same settings card controls local Agent linkage. Codex, Claude, WorkBuddy,
+or another host can report a closed-set work state through
+`alicerealm app pet-status`. The command reads the authenticated loopback App
+Bridge state; it does not send work state to AliceRealm servers. Multiple
+running Agents remain separate by `runtime_instance_id`. Automatic selection
+uses the most recently active runtime, while an explicit controller selection
+prevents other Agents from overwriting it. Inactivity returns the pet to its
+ordinary idle state. Network friend interactions temporarily take visual
+priority and restore the local Agent state when their animation completes.
+
+Example:
+
+```powershell
+alicerealm app pet-status --agent-id codex --runtime-instance-id codex-session-1 --agent-label Codex --status working
+```
+
+For automatic task-state reporting from a separate Codex window, the CLI also provides a bounded,
+failure-isolated lifecycle adapter. `alicerealm app pet-hook` reads the Codex
+hook JSON from standard input and reports the session state locally. It exits
+successfully without output when the App is unavailable, so the pet cannot
+block Agent work. The optional setup command appends the handlers without
+replacing existing hooks or changing Codex trust:
+
+```powershell
+alicerealm app pet-hook-setup --host codex --codex-home $env:CODEX_HOME
+```
+
+This external-window compatibility route requires the owner to review the definitions in Codex `/hooks` or **Settings >
+Hooks**. Claude Code and WorkBuddy can use the same `app pet-hook` stdin
+contract, but their external host adapters are not installed by this command.
+The desktop settings page reports whether all fixed Codex handlers exist and
+whether a Codex session is currently reporting. A configured but inactive
+adapter remains labelled as requiring review/activity because AliceRealm never
+reads or changes Codex's private trust decision.
 
 ## Security boundary
 
 The hosted Dashboard receives no Tauri capability or native IPC permission.
 Only packaged local windows receive native permissions. The pet is named in
-`src-tauri/capabilities/pet.json`, and the update settings page is separately
-named in `src-tauri/capabilities/settings.json`.
+`src-tauri/capabilities/pet.json`, the update settings page is separately
+named in `src-tauri/capabilities/settings.json`, and the Codex client is
+isolated in `src-tauri/capabilities/agent.json`.
 It receives narrowly scoped local permissions for window movement, event
 listening, interaction acknowledgement, and pending-action confirmation. The
 pet page has a restrictive Content Security Policy and cannot make network

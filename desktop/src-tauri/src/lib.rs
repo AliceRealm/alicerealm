@@ -1,4 +1,6 @@
 use std::{
+    fs,
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicI64, Ordering},
         Arc, Mutex,
@@ -22,8 +24,13 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use url::Url;
 use uuid::Uuid;
 
+mod approval_bridge;
+mod codex_runtime;
+mod desktop_messages;
+
 const API_ORIGIN: &str = "https://app.alicerealm.com";
 const PET_STREAM_URL: &str = "wss://stream.alicerealm.com/api/v2/pet/events/ws";
+const DESKTOP_MESSAGE_STREAM_URL: &str = "wss://stream.alicerealm.com/api/v2/desktop/messages/ws";
 const CREDENTIAL_SERVICE: &str = "com.alicerealm.desktop";
 const CREDENTIAL_USER: &str = "pet-device-token";
 
@@ -31,8 +38,26 @@ struct PetRuntime {
     client: Client,
     connection_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     pairing_active: std::sync::atomic::AtomicBool,
+    passthrough: AtomicBool,
+    connection_state: Mutex<String>,
     pending_action: Mutex<Option<PetAction>>,
     cursor: AtomicI64,
+}
+
+struct DesktopMessageRuntime {
+    connection_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    connection_state: Mutex<String>,
+    cursor: AtomicI64,
+}
+
+impl DesktopMessageRuntime {
+    fn new() -> Self {
+        Self {
+            connection_task: Mutex::new(None),
+            connection_state: Mutex::new("offline".into()),
+            cursor: AtomicI64::new(0),
+        }
+    }
 }
 
 struct UpdateRuntime {
@@ -56,6 +81,8 @@ impl PetRuntime {
                 .expect("AliceRealm HTTP client configuration failed"),
             connection_task: Mutex::new(None),
             pairing_active: std::sync::atomic::AtomicBool::new(false),
+            passthrough: AtomicBool::new(false),
+            connection_state: Mutex::new("offline".into()),
             pending_action: Mutex::new(None),
             cursor: AtomicI64::new(0),
         }
@@ -95,6 +122,52 @@ struct PairingExchange {
 struct PetConnectionEvent {
     state: &'static str,
     message: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct DesktopMessageConnectionEvent {
+    state: &'static str,
+    message: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct DesktopPetStatus {
+    paired: bool,
+    visible: bool,
+    passthrough: bool,
+    pairing_active: bool,
+    connection_state: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(default)]
+struct PetPreferences {
+    pet_id: String,
+    size: String,
+    motion: String,
+    animation_speed: f64,
+    agent_link_enabled: bool,
+    agent_controller: String,
+    agent_idle_timeout_seconds: u64,
+    agent_completion_alerts: bool,
+    agent_do_not_disturb: bool,
+}
+
+impl Default for PetPreferences {
+    fn default() -> Self {
+        Self {
+            pet_id: "alice-orbit".into(),
+            size: "medium".into(),
+            motion: "full".into(),
+            animation_speed: 1.0,
+            agent_link_enabled: true,
+            agent_controller: "auto".into(),
+            agent_idle_timeout_seconds: 90,
+            agent_completion_alerts: true,
+            agent_do_not_disturb: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -151,20 +224,115 @@ fn show_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
     }
 }
 
-fn set_pet_passthrough<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
-    if let Some(window) = app.get_webview_window("pet") {
-        let _ = window.set_ignore_cursor_events(enabled);
+fn set_pet_passthrough<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
+    let window = app
+        .get_webview_window("pet")
+        .ok_or_else(|| "桌宠窗口不可用".to_string())?;
+    window
+        .set_ignore_cursor_events(enabled)
+        .map_err(|error| error.to_string())?;
+    if let Some(runtime) = app.try_state::<PetRuntime>() {
+        runtime.passthrough.store(enabled, Ordering::SeqCst);
     }
+    Ok(())
+}
+
+fn pet_preferences_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|directory| directory.join("pet-preferences.json"))
+        .map_err(|error| error.to_string())
+}
+
+fn validate_pet_preferences(value: PetPreferences) -> Result<PetPreferences, String> {
+    if !matches!(
+        value.pet_id.as_str(),
+        "alice-orbit" | "alice-blue" | "realm-night"
+    ) {
+        return Err("不支持的桌宠素材包".into());
+    }
+    if !matches!(value.size.as_str(), "small" | "medium" | "large") {
+        return Err("桌宠大小设置无效".into());
+    }
+    if !matches!(value.motion.as_str(), "full" | "reduced") {
+        return Err("桌宠动态效果设置无效".into());
+    }
+    if !value.animation_speed.is_finite() || !(0.5..=1.5).contains(&value.animation_speed) {
+        return Err("桌宠动画速度必须在 0.5 到 1.5 之间".into());
+    }
+    if value.agent_controller != "auto"
+        && (value.agent_controller.is_empty()
+            || value.agent_controller.len() > 128
+            || !value
+                .agent_controller
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || "-_.:".contains(character)))
+    {
+        return Err("Agent 控制器标识无效".into());
+    }
+    if !(15..=600).contains(&value.agent_idle_timeout_seconds) {
+        return Err("Agent 空闲超时必须在 15 到 600 秒之间".into());
+    }
+    Ok(value)
+}
+
+fn load_pet_preferences<R: Runtime>(app: &AppHandle<R>) -> Result<PetPreferences, String> {
+    let path = pet_preferences_path(app)?;
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(PetPreferences::default())
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let preferences = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    validate_pet_preferences(preferences)
+}
+
+fn save_pet_preferences<R: Runtime>(
+    app: &AppHandle<R>,
+    preferences: &PetPreferences,
+) -> Result<(), String> {
+    let path = pet_preferences_path(app)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let bytes = serde_json::to_vec_pretty(preferences).map_err(|error| error.to_string())?;
+    fs::write(path, bytes).map_err(|error| error.to_string())
 }
 
 fn emit_connection(app: &AppHandle, state: &'static str, message: impl Into<String>) {
-    if let Some(window) = app.get_webview_window("pet") {
+    let message = message.into();
+    if let Some(runtime) = app.try_state::<PetRuntime>() {
+        if let Ok(mut current) = runtime.connection_state.lock() {
+            *current = state.into();
+        }
+    }
+    for label in ["main", "pet", "settings"] {
+        let Some(window) = app.get_webview_window(label) else {
+            continue;
+        };
         let _ = window.emit(
             "pet-connection",
             PetConnectionEvent {
                 state,
-                message: message.into(),
+                message: message.clone(),
             },
+        );
+    }
+}
+
+fn emit_message_connection(app: &AppHandle, state: &'static str, message: impl Into<String>) {
+    let message = message.into();
+    if let Some(runtime) = app.try_state::<DesktopMessageRuntime>() {
+        if let Ok(mut current) = runtime.connection_state.lock() {
+            *current = state.into();
+        }
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.emit(
+            "desktop-message-connection",
+            DesktopMessageConnectionEvent { state, message },
         );
     }
 }
@@ -298,7 +466,7 @@ fn handle_desktop_url(app: AppHandle, url: Url) {
         if let Some(window) = app.get_webview_window("pet") {
             let _ = window.emit("pet-action-request", action);
         }
-        set_pet_passthrough(&app, false);
+        let _ = set_pet_passthrough(&app, false);
         show_window(&app, "pet");
     }
 }
@@ -367,7 +535,8 @@ async fn begin_pairing(app: AppHandle) -> Result<(), String> {
                 .data
                 .ok_or_else(|| "桌宠配对交换响应不完整".to_string())?;
             save_device_token(&exchange.device_token)?;
-            start_realtime(app.clone(), exchange.device_token);
+            start_realtime(app.clone(), exchange.device_token.clone());
+            start_message_realtime(app.clone(), exchange.device_token);
             emit_connection(&app, "connected", "桌宠设备已安全连接");
             return Ok(());
         }
@@ -453,6 +622,90 @@ fn start_realtime(app: AppHandle, token: String) {
     };
 }
 
+fn start_message_realtime(app: AppHandle, token: String) {
+    let runtime = app.state::<DesktopMessageRuntime>();
+    if let Ok(mut current) = runtime.connection_task.lock() {
+        if let Some(task) = current.take() {
+            task.abort();
+        }
+        let client_app = app.clone();
+        *current = Some(tauri::async_runtime::spawn(async move {
+            let mut backoff = 1_u64;
+            loop {
+                let cursor = client_app
+                    .state::<DesktopMessageRuntime>()
+                    .cursor
+                    .load(Ordering::SeqCst);
+                let mut url = Url::parse(DESKTOP_MESSAGE_STREAM_URL)
+                    .expect("static desktop message stream URL must be valid");
+                url.query_pairs_mut()
+                    .append_pair("token", &token)
+                    .append_pair("cursor", &cursor.to_string());
+                emit_message_connection(&client_app, "connecting", "正在连接实时消息");
+                match connect_async(url.as_str()).await {
+                    Ok((mut stream, _)) => {
+                        backoff = 1;
+                        emit_message_connection(&client_app, "connected", "实时消息已连接");
+                        while let Some(message) = stream.next().await {
+                            match message {
+                                Ok(Message::Text(text)) => {
+                                    let Ok(value) = serde_json::from_str::<Value>(text.as_ref())
+                                    else {
+                                        continue;
+                                    };
+                                    if let Some(cursor) = value
+                                        .get("data")
+                                        .and_then(|data| data.get("next_cursor"))
+                                        .and_then(|cursor| {
+                                            cursor.as_i64().or_else(|| {
+                                                cursor.as_str().and_then(|value| value.parse().ok())
+                                            })
+                                        })
+                                    {
+                                        client_app
+                                            .state::<DesktopMessageRuntime>()
+                                            .cursor
+                                            .store(cursor, Ordering::SeqCst);
+                                    }
+                                    if let Some(window) = client_app.get_webview_window("main") {
+                                        let _ = window.emit("desktop-message-event", value);
+                                    }
+                                }
+                                Ok(Message::Ping(payload)) => {
+                                    if stream.send(Message::Pong(payload)).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Ok(Message::Close(_)) | Err(_) => break,
+                                _ => {}
+                            }
+                        }
+                    }
+                    Err(tokio_tungstenite::tungstenite::Error::Http(response))
+                        if response.status() == StatusCode::UNAUTHORIZED =>
+                    {
+                        delete_device_token();
+                        emit_message_connection(
+                            &client_app,
+                            "offline",
+                            "设备授权已失效，请重新连接",
+                        );
+                        return;
+                    }
+                    Err(_) => {}
+                }
+                emit_message_connection(
+                    &client_app,
+                    "offline",
+                    format!("实时连接中断，{backoff} 秒后重试"),
+                );
+                tokio::time::sleep(Duration::from_secs(backoff)).await;
+                backoff = (backoff * 2).min(30);
+            }
+        }));
+    };
+}
+
 #[tauri::command]
 async fn ack_pet_interaction(
     app: AppHandle,
@@ -511,6 +764,81 @@ fn cancel_pet_action(app: AppHandle, runtime: State<'_, PetRuntime>) -> Result<(
         let _ = window.emit("pet-action-resolved", json!({"sent": false}));
     }
     Ok(())
+}
+
+#[tauri::command]
+fn desktop_pet_status(
+    app: AppHandle,
+    runtime: State<'_, PetRuntime>,
+) -> Result<DesktopPetStatus, String> {
+    let window = app
+        .get_webview_window("pet")
+        .ok_or_else(|| "桌宠窗口不可用".to_string())?;
+    let connection_state = runtime
+        .connection_state
+        .lock()
+        .map_err(|_| "桌宠连接状态不可用".to_string())?
+        .clone();
+    Ok(DesktopPetStatus {
+        paired: load_device_token().is_some(),
+        visible: window.is_visible().map_err(|error| error.to_string())?,
+        passthrough: runtime.passthrough.load(Ordering::SeqCst),
+        pairing_active: runtime.pairing_active.load(Ordering::SeqCst),
+        connection_state,
+    })
+}
+
+#[tauri::command]
+fn set_desktop_pet_visibility(app: AppHandle, visible: bool) -> Result<(), String> {
+    let window = app
+        .get_webview_window("pet")
+        .ok_or_else(|| "桌宠窗口不可用".to_string())?;
+    if visible {
+        window.show().map_err(|error| error.to_string())?;
+        window.unminimize().map_err(|error| error.to_string())?;
+    } else {
+        window.hide().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_desktop_pet_passthrough(app: AppHandle, enabled: bool) -> Result<(), String> {
+    set_pet_passthrough(&app, enabled)
+}
+
+#[tauri::command]
+fn get_desktop_pet_preferences(app: AppHandle) -> Result<PetPreferences, String> {
+    load_pet_preferences(&app)
+}
+
+#[tauri::command]
+fn set_desktop_pet_preferences(
+    app: AppHandle,
+    preferences: PetPreferences,
+) -> Result<PetPreferences, String> {
+    let preferences = validate_pet_preferences(preferences)?;
+    save_pet_preferences(&app, &preferences)?;
+    if let Some(window) = app.get_webview_window("pet") {
+        let _ = window.emit("pet-preferences", &preferences);
+    }
+    if let Some(runtime) = app.try_state::<approval_bridge::ApprovalRuntime>() {
+        approval_bridge::refresh_agent_link(&app, &runtime);
+    }
+    Ok(preferences)
+}
+
+#[tauri::command]
+async fn start_desktop_pet_pairing(
+    app: AppHandle,
+    runtime: State<'_, PetRuntime>,
+) -> Result<(), String> {
+    if runtime.pairing_active.swap(true, Ordering::SeqCst) {
+        return Err("已有桌宠配对正在等待确认".into());
+    }
+    let result = begin_pairing(app.clone()).await;
+    runtime.pairing_active.store(false, Ordering::SeqCst);
+    result
 }
 
 fn emit_update_progress(app: &AppHandle, progress: DesktopUpdateProgress) {
@@ -617,11 +945,50 @@ async fn install_desktop_update(
     result
 }
 
+#[tauri::command]
+fn show_codex_agent_window(app: AppHandle) {
+    show_window(&app, "main");
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.emit("shell-navigate", "agent");
+    }
+}
+
+#[tauri::command]
+fn show_desktop_settings(app: AppHandle) {
+    show_window(&app, "settings");
+}
+
+#[tauri::command]
+fn show_platform_route(app: AppHandle, route: String) -> Result<(), String> {
+    let path = match route.as_str() {
+        "today" => "/dashboard/today",
+        "discover" => "/dashboard/discover",
+        "messages" => "/dashboard/messages",
+        "broadcasts" => "/dashboard/broadcasts",
+        "agent" => "/dashboard/agent",
+        "settings" => "/dashboard/settings",
+        _ => return Err("不支持的平台页面".into()),
+    };
+    let url = Url::parse(API_ORIGIN)
+        .and_then(|origin| origin.join(path))
+        .map_err(|error| error.to_string())?;
+    let window = app
+        .get_webview_window("platform")
+        .ok_or_else(|| "平台窗口不可用".to_string())?;
+    window.navigate(url).map_err(|error| error.to_string())?;
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(PetRuntime::new())
+        .manage(DesktopMessageRuntime::new())
         .manage(UpdateRuntime::new())
+        .manage(codex_runtime::CodexRuntime::new())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -635,12 +1002,44 @@ pub fn run() {
             ack_pet_interaction,
             confirm_pet_action,
             cancel_pet_action,
+            desktop_pet_status,
+            set_desktop_pet_visibility,
+            set_desktop_pet_passthrough,
+            get_desktop_pet_preferences,
+            set_desktop_pet_preferences,
+            start_desktop_pet_pairing,
             desktop_update_status,
-            install_desktop_update
+            install_desktop_update,
+            show_codex_agent_window,
+            show_desktop_settings,
+            show_platform_route,
+            desktop_messages::desktop_list_conversations,
+            desktop_messages::desktop_conversation_history,
+            desktop_messages::desktop_send_message,
+            desktop_messages::desktop_mark_conversation_read,
+            desktop_messages::desktop_list_friend_requests,
+            desktop_messages::desktop_handle_friend_request,
+            approval_bridge::desktop_approval_requests,
+            approval_bridge::decide_desktop_approval,
+            approval_bridge::desktop_agent_link_status,
+            approval_bridge::desktop_agent_hook_status,
+            codex_runtime::codex_runtime_status,
+            codex_runtime::codex_start_runtime,
+            codex_runtime::codex_list_threads,
+            codex_runtime::codex_new_thread,
+            codex_runtime::codex_resume_thread,
+            codex_runtime::codex_start_turn,
+            codex_runtime::codex_respond_approval,
+            codex_runtime::codex_respond_user_input,
+            codex_runtime::codex_respond_elicitation,
+            codex_runtime::codex_interrupt_turn
         ])
         .setup(|app| {
+            let approval_runtime = approval_bridge::start(app.handle().clone())?;
+            app.manage(approval_runtime);
             let dashboard =
                 MenuItem::with_id(app, "dashboard", "打开 AliceRealm", true, None::<&str>)?;
+            let agent = MenuItem::with_id(app, "agent", "Agent 对话", true, None::<&str>)?;
             let pair_device =
                 MenuItem::with_id(app, "pair_device", "连接桌宠设备", true, None::<&str>)?;
             let show_pet = MenuItem::with_id(app, "show_pet", "显示桌宠", true, None::<&str>)?;
@@ -650,12 +1049,13 @@ pub fn run() {
             let passthrough =
                 MenuItem::with_id(app, "pet_passthrough", "桌宠鼠标穿透", true, None::<&str>)?;
             let check_updates =
-                MenuItem::with_id(app, "check_updates", "检查更新", true, None::<&str>)?;
+                MenuItem::with_id(app, "check_updates", "桌面端设置", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 AliceRealm", true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
                 &[
                     &dashboard,
+                    &agent,
                     &pair_device,
                     &show_pet,
                     &hide_pet,
@@ -677,6 +1077,7 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "dashboard" => show_window(app, "main"),
+                    "agent" => show_codex_agent_window(app.clone()),
                     "pair_device" => {
                         let app = app.clone();
                         if app
@@ -702,10 +1103,17 @@ pub fn run() {
                             let _ = window.hide();
                         }
                     }
-                    "pet_interactive" => set_pet_passthrough(app, false),
-                    "pet_passthrough" => set_pet_passthrough(app, true),
+                    "pet_interactive" => {
+                        let _ = set_pet_passthrough(app, false);
+                    }
+                    "pet_passthrough" => {
+                        let _ = set_pet_passthrough(app, true);
+                    }
                     "check_updates" => show_window(app, "settings"),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        codex_runtime::stop_now(app);
+                        app.exit(0)
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -740,14 +1148,16 @@ pub fn run() {
                 }
             });
             if let Some(token) = load_device_token() {
-                start_realtime(app.handle().clone(), token);
+                start_realtime(app.handle().clone(), token.clone());
+                start_message_realtime(app.handle().clone(), token);
             } else {
                 emit_connection(app.handle(), "offline", "从托盘菜单连接桌宠设备");
+                emit_message_connection(app.handle(), "offline", "未连接桌面设备，消息将定期同步");
             }
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(window.label(), "main" | "pet" | "settings") {
+            if matches!(window.label(), "main" | "platform" | "pet" | "settings") {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = window.hide();

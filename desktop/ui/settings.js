@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { PET_CATALOG, normalizePetPreferences } from './pet-catalog.js';
 
 const badge = document.querySelector('#version-badge');
 const state = document.querySelector('#update-state');
@@ -9,8 +10,287 @@ const installButton = document.querySelector('#install-update');
 const progressWrap = document.querySelector('#progress-wrap');
 const progressBar = document.querySelector('#progress-bar');
 const progressCopy = document.querySelector('#progress-copy');
+const approvalList = document.querySelector('#approval-list');
+const approvalCount = document.querySelector('#approval-count');
+const petStatusBadge = document.querySelector('#pet-status-badge');
+const petStatusCopy = document.querySelector('#pet-status-copy');
+const pairPetButton = document.querySelector('#pair-pet');
+const togglePetButton = document.querySelector('#toggle-pet');
+const togglePetInputButton = document.querySelector('#toggle-pet-input');
+const petLibrary = document.querySelector('#pet-library');
+const petSize = document.querySelector('#pet-size');
+const petMotion = document.querySelector('#pet-motion');
+const petSpeed = document.querySelector('#pet-speed');
+const petSpeedValue = document.querySelector('#pet-speed-value');
+const petPreferenceState = document.querySelector('#pet-preference-state');
+const savePetPreferencesButton = document.querySelector('#save-pet-preferences');
+const agentLinkEnabled = document.querySelector('#agent-link-enabled');
+const agentController = document.querySelector('#agent-controller');
+const agentIdleTimeout = document.querySelector('#agent-idle-timeout');
+const agentCompletionAlerts = document.querySelector('#agent-completion-alerts');
+const agentDoNotDisturb = document.querySelector('#agent-do-not-disturb');
+const agentLinkState = document.querySelector('#agent-link-state');
+const agentLinkCopy = document.querySelector('#agent-link-copy');
+const codexHookState = document.querySelector('#codex-hook-state');
+const codexHookCopy = document.querySelector('#codex-hook-copy');
+const codexHookCommand = document.querySelector('#codex-hook-command');
+const refreshAgentHooksButton = document.querySelector('#refresh-agent-hooks');
+const openCodexAgentButton = document.querySelector('#open-codex-agent');
 
 let latestStatus = null;
+let latestPetStatus = null;
+let selectedPetId = PET_CATALOG[0].id;
+let latestAgentSnapshot = null;
+
+function element(name, className, text) {
+  const node = document.createElement(name);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+async function decideApproval(id, decision) {
+  await invoke('decide_desktop_approval', { id, decision });
+  await renderApprovals();
+}
+
+async function renderApprovals() {
+  const requests = await invoke('desktop_approval_requests');
+  const pending = requests.filter((request) => request.status === 'pending');
+  approvalCount.textContent = `${pending.length} 项待确认`;
+  approvalList.replaceChildren();
+  if (!requests.length) {
+    approvalList.append(element('p', 'approval-empty', '目前没有待确认请求。'));
+    return;
+  }
+  for (const request of requests.slice(0, 12)) {
+    const card = element('article', 'approval-item');
+    card.append(element('h3', '', request.title));
+    card.append(element('p', '', `${request.agent_label} · ${request.summary}`));
+    if (request.operations?.length) {
+      const list = element('ul');
+      for (const operation of request.operations) list.append(element('li', '', operation));
+      card.append(list);
+    }
+    if (request.status === 'pending') {
+      const actions = element('div', 'actions');
+      const deny = element('button', 'secondary', '拒绝');
+      const approve = element('button', 'primary', '同意并继续');
+      deny.type = approve.type = 'button';
+      deny.addEventListener('click', () => decideApproval(request.id, 'denied'));
+      approve.addEventListener('click', () => decideApproval(request.id, 'approved'));
+      actions.append(deny, approve);
+      card.append(actions);
+    } else {
+      card.append(element('span', 'approval-status', request.status === 'approved' ? '已同意' : '已拒绝'));
+    }
+    approvalList.append(card);
+  }
+}
+
+function renderPetStatus(status) {
+  latestPetStatus = status;
+  const stateLabels = {
+    connected: '已连接',
+    connecting: '正在连接',
+    pairing: '等待配对',
+    offline: '尚未连接',
+    error: '连接异常',
+  };
+  petStatusBadge.textContent = stateLabels[status.connection_state] || '状态未知';
+  petStatusCopy.textContent = status.paired
+    ? `这台电脑已绑定桌宠设备；桌宠当前${status.visible ? '显示' : '隐藏'}，${status.passthrough ? '鼠标穿透已开启' : '可以拖动'}。`
+    : '这台电脑尚未绑定桌宠设备。连接后才能接收好友和 Agent 的实时互动。';
+  pairPetButton.textContent = status.paired ? '重新连接设备' : '连接这台电脑';
+  pairPetButton.disabled = Boolean(status.pairing_active);
+  togglePetButton.textContent = status.visible ? '隐藏桌宠' : '显示桌宠';
+  togglePetInputButton.textContent = status.passthrough ? '恢复拖动' : '开启鼠标穿透';
+}
+
+async function refreshPetStatus() {
+  try {
+    renderPetStatus(await invoke('desktop_pet_status'));
+  } catch (error) {
+    petStatusBadge.textContent = '状态不可用';
+    petStatusCopy.textContent = `暂时无法读取桌宠状态：${String(error)}`;
+  }
+}
+
+function renderPetLibrary() {
+  petLibrary.replaceChildren();
+  for (const entry of PET_CATALOG) {
+    const button = element('button', 'pet-option');
+    button.type = 'button';
+    button.dataset.petId = entry.id;
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-checked', String(entry.id === selectedPetId));
+    const swatch = element('span', 'pet-option-swatch');
+    swatch.style.setProperty('--pet-primary', entry.colors[0]);
+    swatch.style.setProperty('--pet-secondary', entry.colors[1]);
+    if (entry.renderer === 'sprite-grid-v1') {
+      swatch.classList.add('sprite-preview');
+      swatch.style.backgroundImage = `url("${entry.asset}")`;
+      swatch.style.backgroundSize = `${entry.grid.columns * 100}% ${entry.grid.rows * 100}%`;
+      swatch.style.backgroundPosition = '0% 0%';
+    }
+    const copy = element('span', 'pet-option-copy');
+    copy.append(element('strong', '', entry.name), element('small', '', entry.description));
+    button.append(swatch, copy);
+    button.addEventListener('click', () => {
+      selectedPetId = entry.id;
+      renderPetLibrary();
+      petPreferenceState.textContent = '有未保存修改';
+    });
+    petLibrary.append(button);
+  }
+}
+
+function agentStateLabel(state) {
+  return ({
+    working: '执行任务', waiting: '等待输入', completed: '已完成', blocked: '遇到阻塞', thinking: '思考中', resting: '休息中',
+  })[state] || state;
+}
+
+function renderAgentLinkStatus(snapshot, preferredController = agentController.value || 'auto') {
+  latestAgentSnapshot = snapshot;
+  const selected = preferredController || 'auto';
+  agentController.replaceChildren(element('option', '', '自动选择最近活动的 Agent'));
+  agentController.firstElementChild.value = 'auto';
+  for (const agent of snapshot?.agents || []) {
+    const option = element('option', '', `${agent.agentLabel} · ${agentStateLabel(agent.status)}`);
+    option.value = agent.runtimeInstanceId;
+    agentController.append(option);
+  }
+  if (selected !== 'auto' && !(snapshot?.agents || []).some((agent) => agent.runtimeInstanceId === selected)) {
+    const unavailable = element('option', '', `指定 Agent（当前无活动）`);
+    unavailable.value = selected;
+    agentController.append(unavailable);
+  }
+  agentController.value = selected;
+  const active = snapshot?.active;
+  agentLinkState.textContent = active ? `${active.agentLabel} · ${agentStateLabel(active.status)}` : '等待 Agent 状态';
+  agentLinkCopy.textContent = active
+    ? `当前由 ${active.agentLabel}（${active.runtimeInstanceId}）驱动。状态只在本机 App 内处理，不会发送到 AliceRealm 服务器。`
+    : '尚未收到本机 Agent 状态。状态只在本机 App 内处理，不会发送到 AliceRealm 服务器。';
+}
+
+function renderAgentHookStatus(status) {
+  const labels = { active: '已启用', review_required: '等待 Codex 审查', not_configured: '尚未配置' };
+  codexHookState.textContent = labels[status.state] || '状态未知';
+  codexHookCopy.textContent = status.nextAction;
+  codexHookCommand.textContent = status.setupCommand;
+  codexHookCommand.hidden = status.state === 'active';
+}
+
+async function refreshAgentHookStatus() {
+  refreshAgentHooksButton.disabled = true;
+  try {
+    renderAgentHookStatus(await invoke('desktop_agent_hook_status'));
+  } catch (error) {
+    codexHookState.textContent = '检查失败';
+    codexHookCopy.textContent = String(error);
+    codexHookCommand.hidden = true;
+  } finally {
+    refreshAgentHooksButton.disabled = false;
+  }
+}
+
+function readPetPreferenceForm() {
+  return normalizePetPreferences({
+    petId: selectedPetId,
+    size: petSize.value,
+    motion: petMotion.value,
+    animationSpeed: Number(petSpeed.value),
+    agentLinkEnabled: agentLinkEnabled.checked,
+    agentController: agentController.value,
+    agentIdleTimeoutSeconds: Number(agentIdleTimeout.value),
+    agentCompletionAlerts: agentCompletionAlerts.checked,
+    agentDoNotDisturb: agentDoNotDisturb.checked,
+  });
+}
+
+function populatePetPreferenceForm(value) {
+  const preferences = normalizePetPreferences(value);
+  selectedPetId = preferences.petId;
+  petSize.value = preferences.size;
+  petMotion.value = preferences.motion;
+  petSpeed.value = String(preferences.animationSpeed);
+  petSpeedValue.textContent = `${preferences.animationSpeed.toFixed(2)}×`;
+  agentLinkEnabled.checked = preferences.agentLinkEnabled;
+  agentIdleTimeout.value = String(preferences.agentIdleTimeoutSeconds);
+  agentCompletionAlerts.checked = preferences.agentCompletionAlerts;
+  agentDoNotDisturb.checked = preferences.agentDoNotDisturb;
+  renderAgentLinkStatus(latestAgentSnapshot, preferences.agentController);
+  petPreferenceState.textContent = '已保存';
+  renderPetLibrary();
+}
+
+async function refreshPetPreferences() {
+  try {
+    populatePetPreferenceForm(await invoke('get_desktop_pet_preferences'));
+  } catch (error) {
+    petPreferenceState.textContent = `读取失败：${String(error)}`;
+  }
+}
+
+for (const control of [petSize, petMotion, agentLinkEnabled, agentController, agentIdleTimeout, agentCompletionAlerts, agentDoNotDisturb]) {
+  control.addEventListener('change', () => { petPreferenceState.textContent = '有未保存修改'; });
+}
+petSpeed.addEventListener('input', () => {
+  petSpeedValue.textContent = `${Number(petSpeed.value).toFixed(2)}×`;
+  petPreferenceState.textContent = '有未保存修改';
+});
+savePetPreferencesButton.addEventListener('click', async () => {
+  savePetPreferencesButton.disabled = true;
+  petPreferenceState.textContent = '正在保存…';
+  try {
+    populatePetPreferenceForm(await invoke('set_desktop_pet_preferences', { preferences: readPetPreferenceForm() }));
+  } catch (error) {
+    petPreferenceState.textContent = `保存失败：${String(error)}`;
+  } finally {
+    savePetPreferencesButton.disabled = false;
+  }
+});
+
+pairPetButton.addEventListener('click', async () => {
+  pairPetButton.disabled = true;
+  petStatusBadge.textContent = '等待配对';
+  petStatusCopy.textContent = '已在 AliceRealm 主窗口打开确认页面，请完成设备连接。';
+  try {
+    await invoke('start_desktop_pet_pairing');
+  } catch (error) {
+    petStatusCopy.textContent = `桌宠连接未完成：${String(error)}`;
+  } finally {
+    await refreshPetStatus();
+  }
+});
+
+togglePetButton.addEventListener('click', async () => {
+  togglePetButton.disabled = true;
+  try {
+    await invoke('set_desktop_pet_visibility', { visible: !latestPetStatus?.visible });
+    await refreshPetStatus();
+  } catch (error) {
+    petStatusCopy.textContent = `无法切换桌宠显示状态：${String(error)}`;
+  } finally {
+    togglePetButton.disabled = false;
+  }
+});
+
+togglePetInputButton.addEventListener('click', async () => {
+  togglePetInputButton.disabled = true;
+  try {
+    await invoke('set_desktop_pet_passthrough', { enabled: !latestPetStatus?.passthrough });
+    await refreshPetStatus();
+  } catch (error) {
+    petStatusCopy.textContent = `无法切换桌宠交互状态：${String(error)}`;
+  } finally {
+    togglePetInputButton.disabled = false;
+  }
+});
+
+refreshAgentHooksButton.addEventListener('click', refreshAgentHookStatus);
+openCodexAgentButton.addEventListener('click', () => invoke('show_codex_agent_window'));
 
 function renderStatus(status) {
   latestStatus = status;
@@ -79,6 +359,23 @@ const stopProgress = await listen('desktop-update-progress', (event) => {
 });
 
 const stopAvailable = await listen('desktop-update-available', (event) => renderStatus(event.payload));
-window.addEventListener('beforeunload', () => { stopProgress(); stopAvailable(); }, { once: true });
+const stopApproval = await listen('approval-requested', renderApprovals);
+const stopApprovalUpdated = await listen('approval-updated', renderApprovals);
+const stopPetConnection = await listen('pet-connection', refreshPetStatus);
+const stopAgentStatus = await listen('pet-agent-status', (event) => {
+  renderAgentLinkStatus(event.payload);
+  refreshAgentHookStatus();
+});
+window.addEventListener('beforeunload', () => { stopProgress(); stopAvailable(); stopApproval(); stopApprovalUpdated(); stopPetConnection(); stopAgentStatus(); }, { once: true });
 
+await renderApprovals();
+await refreshPetStatus();
+await refreshPetPreferences();
+await refreshAgentHookStatus();
+try {
+  renderAgentLinkStatus(await invoke('desktop_agent_link_status'));
+} catch (error) {
+  agentLinkState.textContent = 'Agent 联动状态不可用';
+  agentLinkCopy.textContent = String(error);
+}
 await checkForUpdate();

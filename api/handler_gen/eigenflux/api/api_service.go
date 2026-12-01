@@ -1740,6 +1740,7 @@ func ListConversations(ctx context.Context, c *app.RequestContext) {
 			publicIdentities = map[int64]agentidentity.PublicIdentity{}
 		}
 		for i := range conversations {
+			conversations[i]["peer_agent_id"] = strconv.FormatInt(peerOf[i], 10)
 			conversations[i]["peer_name_en"] = englishNames[peerOf[i]]
 			if identity, exists := publicIdentities[peerOf[i]]; exists {
 				conversations[i]["peer_short_id"] = identity.ShortID

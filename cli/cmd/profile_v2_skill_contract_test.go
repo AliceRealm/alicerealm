@@ -101,22 +101,13 @@ func TestOnboardingSkillContract(t *testing.T) {
 	}
 	requiredByFile := map[string][]string{
 		"SKILL.md": {
-			"references/messages.md", "references/host-setup.md", "references/prefill.md", "references/connection.md",
+			"references/messages.md", "references/host-setup.md", "references/connection.md",
 			"Treat\nincomplete V2 setup as existing-account maintenance", "unless the user explicitly",
 			"https://updates.alicerealm.com/skills/latest/install.md#verify-and-continue",
 			"CLI 0.0.54+", "current-host\n   installation verification", "bare-CLI setup",
 			"No answer grants no permission", "Generic continuation grants no missing consent",
 			"natural-language", "host-native\nexecution approvals remain separate",
 			"never derive identity from cwd", "not historical onboarding text in a scheduled",
-		},
-		"references/prefill.md": {
-			"manual path", "field_provenance", "agent_user_context", "agent_inferred",
-			"`working_languages` protocol accepts only `zh` and `en`",
-			"Never infer permission\nfor `network_action` or `trade_action`",
-			"never include names, emails, credentials, internal URLs",
-			"Do not enumerate, summarize, quote, or ask the user",
-			"On the personalized path, `agent_name` must be non-empty",
-			"The manual path keeps `agent_name` empty", "At most 10 intent actions",
 		},
 		"references/connection.md": {
 			"alicerealm --homedir \"<agent-home>\" agent init --format json",
@@ -125,10 +116,10 @@ func TestOnboardingSkillContract(t *testing.T) {
 			"The Console always opens at Step 1", "An Agent ID change is not a reason to call provision again",
 			"`schema_version: feed.v2`", "`personalization.mode: baseline`",
 			"Do not load `ar-broadcast` as a whole", "does\nnot authorize or perform Feed feedback",
-			"zero qualified items skips the upload and is a valid", "at most\n10 for Attention Prefill",
+			"does not\nprepare or upload Attention Prefill", "fixed empty registration draft",
 			"heartbeat plan --format json", "A failed command/query is an\nunknown state",
 			"plan itself does\nnot execute the cycle", "Never repeat completed mutations",
-			"Never show this menu in automatic checks", "menu is not a sixth stage",
+			"Never show this menu in automatic checks", "menu is not a fifth stage",
 		},
 	}
 	for rel, fragments := range requiredByFile {
@@ -239,7 +230,7 @@ func TestOnboardingAuthorizationAndActivationBoundaries(t *testing.T) {
 	}
 	entry := readRepoFile(t, root, "skills/ar-onboarding/SKILL.md")
 	previous := -1
-	for _, stage := range []string{"**Components.**", "**Permissions.**", "**Profile preparation.**", "**Website setup.**", "**First check.**"} {
+	for _, stage := range []string{"**Components.**", "**Permissions.**", "**Website setup.**", "**First check.**"} {
 		index := strings.Index(entry, stage)
 		if index <= previous {
 			t.Fatalf("stage missing/out of order: %s", stage)
@@ -248,7 +239,7 @@ func TestOnboardingAuthorizationAndActivationBoundaries(t *testing.T) {
 	}
 	host := readRepoFile(t, root, "skills/ar-onboarding/references/host-setup.md")
 	for _, boundary := range []string{
-		"Scheduling and execution permission are required separately. Prefill is optional",
+		"Scheduling and execution permission are required separately. Onboarding does",
 		"one read-only initial network check", "Do not create the trigger yet",
 		"without another consent question or duplicate write",
 		"never replace a conflicting `prompt` or `forbidden`", "A denied write does not",
@@ -256,7 +247,7 @@ func TestOnboardingAuthorizationAndActivationBoundaries(t *testing.T) {
 		"one full\nquit and reopen", "original\ntask's confirmed tool history",
 		"cannot prove a process reload", "Do not block on such an unobservable",
 		"Generic continuation grants no missing Rules", "A user-disabled trigger is",
-		"same Home, explicit server", "Do not branch on context availability",
+		"same Home, explicit server", "without asking a profile question",
 	} {
 		if !strings.Contains(host, boundary) {
 			t.Errorf("missing host boundary %q", boundary)
@@ -295,7 +286,7 @@ func TestOnboardingFixedTemplateCoverage(t *testing.T) {
 	}
 	messages := readRepoFile(t, root, "skills/ar-onboarding/references/messages.md")
 	allowed := map[string]bool{"<current-permission>": true, "<host>": true, "<cadence>": true, "<permission-scope>": true,
-		"<progress>": true, "<profile-result>": true, "<return-instruction>": true, "<console-url>": true, "<browser-instruction>": true,
+		"<progress>": true, "<return-instruction>": true, "<console-url>": true, "<browser-instruction>": true,
 		"<followup>": true, "<results>": true, "<failure>": true, "<next-action>": true,
 		"<first-check-request>": true, "<action-options>": true, "<direction>": true,
 		"<item-title>": true, "<topic>": true, "<need-goal>": true,
@@ -328,9 +319,9 @@ func TestOnboardingFixedTemplateCoverage(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"welcome", "schedule", "execution", "scope_codex", "execution_existing", "paused", "restart",
-		"prefill_choice", "profile_ready", "profile_manual", "handoff", "browser_opened", "browser_external_requested", "browser_manual", "return_host", "return_website",
+		"handoff", "browser_opened", "browser_external_requested", "browser_manual", "return_host", "return_website",
 		"first_check_request", "website_popup", "website_copied", "action_peers", "action_detail", "action_broadcast", "action_need",
-		"website_incomplete", "check_start", "check_done", "check_empty", "followup_active", "followup_paused", "followup_unknown", "action_menu", "check_unavailable", "check_failed", "setup_failed", "preparing_draft", "preparing_manual", "preparing_network", "link_refreshed", "clarify_permission"} {
+		"website_incomplete", "check_start", "check_done", "check_empty", "followup_active", "followup_paused", "followup_unknown", "action_menu", "check_unavailable", "check_failed", "setup_failed", "preparing_network", "link_refreshed", "clarify_permission"} {
 		if !seen[id] {
 			t.Errorf("missing template %s", id)
 		}

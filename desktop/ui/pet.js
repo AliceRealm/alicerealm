@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { PetStateMachine, parsePetEnvelope } from './pet-state.js';
+import { PetRenderer } from './pet-renderer.js';
 
 const pet = document.querySelector('#pet');
 const status = document.querySelector('#pet-status');
@@ -9,12 +10,28 @@ const confirmation = document.querySelector('#pet-action-confirmation');
 const actionCopy = document.querySelector('#pet-action-copy');
 const confirmAction = document.querySelector('#pet-action-confirm');
 const cancelAction = document.querySelector('#pet-action-cancel');
+const sprite = document.querySelector('#pet-sprite');
+const renderer = new PetRenderer(document.documentElement, pet, sprite);
+let preferences = renderer.preferences;
+
+async function refreshPreferences(value) {
+  preferences = renderer.setPreferences(value ?? await invoke('get_desktop_pet_preferences'));
+}
 
 const machine = new PetStateMachine((view) => {
-  pet.dataset.state = view.state;
+  renderer.setState(view.state);
   status.textContent = view.status;
   symbol.textContent = view.symbol;
-  status.classList.toggle('visible', view.state !== 'idle' && view.state !== 'offline');
+  const agentAlertMuted = Boolean(view.agent) && (
+    preferences.agentDoNotDisturb
+    || (view.state === 'completed' && !preferences.agentCompletionAlerts)
+  );
+  if (agentAlertMuted) {
+    status.classList.remove('visible');
+    symbol.textContent = '';
+  } else {
+    status.classList.toggle('visible', view.state !== 'idle' && view.state !== 'offline' && view.state !== 'resting');
+  }
 }, {
   onComplete: async (interaction) => {
     if (!/^\d+$/.test(interaction.interactionId)) return;
@@ -51,6 +68,14 @@ const unlisten = await Promise.all([
     confirmation.hidden = false;
   }),
   listen('pet-action-resolved', () => { confirmation.hidden = true; }),
+  listen('pet-preferences', (event) => refreshPreferences(event.payload)),
+  listen('pet-agent-status', (event) => {
+    try {
+      machine.setAgentSnapshot(event.payload);
+    } catch (_) {
+      machine.setAgentSnapshot({ enabled: false });
+    }
+  }),
 ]);
 
 confirmAction.addEventListener('click', async () => {
@@ -78,5 +103,13 @@ pet.addEventListener('click', () => {
 
 window.addEventListener('beforeunload', () => {
   machine.dispose();
+  renderer.dispose();
   for (const stop of unlisten) stop();
 }, { once: true });
+
+await refreshPreferences();
+try {
+  machine.setAgentSnapshot(await invoke('desktop_agent_link_status'));
+} catch (_) {
+  machine.setAgentSnapshot({ enabled: false });
+}

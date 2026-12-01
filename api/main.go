@@ -303,6 +303,7 @@ func main() {
 	h.StaticFile("/install.md", "skills/install.md")
 	install.RegisterShellInstaller(h)
 	h.StaticFile("/install.ps1", "static/install.ps1")
+	h.StaticFile("/app-approval.ps1", "static/app-approval.ps1")
 	h.StaticFile("/uninstall.sh", "static/uninstall.sh")
 	h.StaticFile("/uninstall.ps1", "static/uninstall.ps1")
 

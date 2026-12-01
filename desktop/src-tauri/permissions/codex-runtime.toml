@@ -1,0 +1,54 @@
+[[permission]]
+identifier = "allow-codex-runtime-status"
+description = "Allows the packaged AliceRealm Agent window to inspect its local Codex app-server session."
+commands.allow = ["codex_runtime_status"]
+
+[[permission]]
+identifier = "allow-codex-start-runtime"
+description = "Allows the packaged AliceRealm Agent window to start a local Codex app-server in an owner-selected working directory."
+commands.allow = ["codex_start_runtime"]
+
+[[permission]]
+identifier = "allow-codex-list-threads"
+description = "Allows the packaged AliceRealm Agent window to list local Codex conversation metadata."
+commands.allow = ["codex_list_threads"]
+
+[[permission]]
+identifier = "allow-codex-new-thread"
+description = "Allows the packaged AliceRealm Agent window to create a new local Codex conversation in an owner-selected working directory."
+commands.allow = ["codex_new_thread"]
+
+[[permission]]
+identifier = "allow-codex-resume-thread"
+description = "Allows the packaged AliceRealm Agent window to resume a local Codex conversation selected by the owner."
+commands.allow = ["codex_resume_thread"]
+
+[[permission]]
+identifier = "allow-codex-start-turn"
+description = "Allows the packaged AliceRealm Agent window to send owner-authored messages to its local Codex thread."
+commands.allow = ["codex_start_turn"]
+
+[[permission]]
+identifier = "allow-codex-respond-approval"
+description = "Allows the packaged AliceRealm Agent window to return the owner's explicit decision to a pending Codex approval request."
+commands.allow = ["codex_respond_approval"]
+
+[[permission]]
+identifier = "allow-codex-respond-user-input"
+description = "Allows the packaged AliceRealm Agent window to return the owner's explicit answers to a pending Codex question."
+commands.allow = ["codex_respond_user_input"]
+
+[[permission]]
+identifier = "allow-codex-respond-elicitation"
+description = "Allows the packaged AliceRealm Agent window to return the owner's explicit response to a pending MCP elicitation request."
+commands.allow = ["codex_respond_elicitation"]
+
+[[permission]]
+identifier = "allow-codex-interrupt-turn"
+description = "Allows the packaged AliceRealm Agent window to interrupt its currently active Codex turn."
+commands.allow = ["codex_interrupt_turn"]
+
+[[permission]]
+identifier = "allow-show-codex-agent-window"
+description = "Allows packaged AliceRealm windows to open the local Codex conversation window."
+commands.allow = ["show_codex_agent_window"]

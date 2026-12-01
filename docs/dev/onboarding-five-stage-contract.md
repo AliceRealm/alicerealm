@@ -11,15 +11,14 @@ Pre-change names refer to `skills/ar-onboarding/references/` unless qualified.
 | --- | --- | --- | --- | --- |
 | Installation: SKILL.md, install.md | install.md; SKILL.md entry | Receipt: Home, server, CLI, Skills target, product, mode, reload requirement | Installer tests; manual pending-plugin return | Show verified stage 1 once |
 | Identity: console-handoff.md | connection.md | Same absolute Home and selected server in every command; returned Home and authoritative Agent ID | Existing provision/recovery tests; non-default Home plan fixtures | None |
-| User language and copy: SKILL.md, consent.md, execution-permission.md, activation.md, console-handoff.md | messages.md; SKILL.md rendering contract | Message IDs, declared slots, current stage, confirmed results | Template/reference coverage; Chinese/English walkthrough | Five stages, compact progress, concise choices |
+| User language and copy: SKILL.md, consent.md, execution-permission.md, activation.md, console-handoff.md | messages.md; SKILL.md rendering contract | Message IDs, declared slots, current stage, confirmed results | Template/reference coverage; Chinese/English walkthrough | Four stages, compact progress, concise choices |
 | Scheduled checks: consent.md | host-setup.md | Explicit current reply, cadence, original-task history | Boundary checks; manual refusal/ambiguity/resume | Still required separately; either refusal stops further setup |
 | Execution: execution-permission.md | host-setup.md | Exact CLI prefix, Rules path/readback/check; separate native approval | Boundary checks; manual conflicting rules/denied writes/non-default target | Matching existing allow skips reauthorization; normal copy hides rule code and revocation instructions |
 | Restart: activation.md | host-setup.md | Installer receipt, completed writes, choices, user return | Manual fresh install, Rules-only change, missing history | Ask once for required reload; never infer process restart or loaded policy |
-| Prefill: consent.md, prefill.md | host-setup.md choice; prefill.md schema | Optional choice, approved available context, exact draft and provenance | Draft validation tests; manual privacy/opt-out | Same question regardless of context availability |
-| Context discovery: #353 consent.md and prefill.md | prefill.md; host-setup.md consent gate | Approved scope, supported retrieval tools, substantive evidence, explicit retrieval outcome | Prefill discovery contract test; manual cross-project / denied-history / opt-out checks | Discover and retrieve after the same optional question; do not restore the old no-context UI branch |
+| Installation-time profile data | host-setup.md; connection.md | Fixed empty registration draft; no personal-context retrieval, inference, profile question or form request | No-profile onboarding contract test | Remove profile preparation from installation |
 | Scheduler: recurring-trigger.md | host-setup.md; CLI canonical prompt | Owner, trigger ID, mode, Home, server, cadence, enabled/paused state, exact prompt | Prompt parity; legacy-mode tests; host readback | None; no duplicate or forced reactivation |
-| Provision/baseline: console-handoff.md | connection.md | Exact draft/runtime, validated URL ticket+nonce, one Feed receipt, restricted Attention Prefill | Existing provisioning/baseline/recovery suites | Remove premature joined claim |
-| Website state: console-handoff.md, runtime_access.go | connection.md; runtime_access.go | Fresh authenticated context for same account; error distinct from incomplete | Existing runtime-access/plan tests; manual first-check walkthrough | Stage 4 completion requires server evidence; no invented page-level progress |
+| Provision/baseline: console-handoff.md | connection.md | Fixed empty draft/runtime, validated URL ticket+nonce, one baseline Feed receipt | Existing provisioning/baseline/recovery suites | Remove installation-time profile and Attention Prefill |
+| Website state: console-handoff.md, runtime_access.go | connection.md; runtime_access.go | Fresh authenticated context for same account; error distinct from incomplete | Existing runtime-access/plan tests; manual first-check walkthrough | Stage 3 completion requires server evidence; no invented page-level progress |
 | Foreground first check: heartbeat plan, broadcast execution | connection.md; unchanged CLI access output | Current foreground request, fresh JSON access, original plan/order, cycle receipts | Existing live-access/plan tests; manual incomplete/error/completed walkthrough | Skill decides whether to execute the existing plan; baseline never counts as first-check success |
 | Action exploration: existing functional Skills | connection.md routes; messages.md menu | Completed manual cycle; selected action; action-specific consent | Manual success/empty/failure/retry/menu paths | Optional menu once; no duplicate Feed option or sixth stage |
 | Recurring heartbeat: heartbeat.go, heartbeat-execution.md | Same owners | Actual current trigger, unchanged launcher/prompt, required host result | Scheduler parity; normal plan excludes onboarding sources | Never attach foreground copy/menu to recurring jobs |
@@ -43,8 +42,8 @@ behavior owned by the Skill, not by CLI output or a test prompt.
 | Home, server, ticket and nonce / connection.md and CLI provision | Same owners | CLI response to host tool; preserve the full URL without reconstruction | Existing provision/URL/access tests; non-default URL template test | None |
 | Consent and baseline / SKILL.md and connection.md | Same owners | Browser attempt follows required permissions and successful baseline | Existing onboarding contract tests; prerequisite failure walkthrough | None |
 | Idempotency / connection.md | connection.md browser handoff | Confirmed attempt receipt survives continuation | Resume walkthrough; no re-provision or baseline retry on browser failure | At most one automatic open per initial handoff |
-| Human email/settings confirmation / connection.md | Same owner | Browser UI to server-confirmed access | Existing runtime-access tests; manual incomplete/completed paths | None; opening never completes stage 4 or starts stage 5 |
-| Canonical bilingual output / messages.md | Same owner | Observed tool outcome selects a declared message fragment | Render both languages and profile paths with non-default ticket/nonce | Confirmed-open copy; manual fallback otherwise |
+| Human email/settings confirmation / connection.md | Same owner | Browser UI to server-confirmed access | Existing runtime-access tests; manual incomplete/completed paths | None; opening never completes stage 3 or starts stage 4 |
+| Canonical bilingual output / messages.md | Same owner | Observed tool outcome selects a declared message fragment | Render both languages with non-default ticket/nonce | Confirmed-open copy; manual fallback otherwise |
 
 Tests and synthetic URLs are test scaffolding only. No test URL, host override,
 installed-Skill overlay, or production release is required by this change.
@@ -54,13 +53,13 @@ final diff for retained identity, permission, lifecycle and recovery rules.
 
 `SKILL.md` routes the current request and declares shared gates. Load
 `messages.md` for user responses; `host-setup.md` for consent, restart or scheduler
-work; `prefill.md` after the profile choice; `connection.md` for provision,
+work; `connection.md` for provision,
 handoff or foreground first check. Each visible template has one canonical
 Chinese and English body. Ordinary heartbeat plans exclude onboarding sources.
 
-The five stages are components, permissions, profile preparation, website setup,
-and first check. The manual profile path completes stage 3 by choosing where to
-fill the form; it never claims a draft exists. Continuation or a saved boolean
+The four stages are components, permissions, account setup, and first check.
+Installation never asks for or prepares profile information; provisioning sends
+only the fixed empty registration draft. Continuation or a saved boolean
 does not grant missing permission. Resume from confirmed results without
 repeating successful writes, identity creation, provisioning, polling or trigger
 creation. A user return does not prove the host reloaded policy.
@@ -94,9 +93,8 @@ title support does not justify duplicating an automation. Non-Codex hosts use
 only documented permission and persistent scheduling mechanisms; failures stop
 setup without inventing policy schemas, migrating Home or bypassing denials.
 
-Prefill reviews supported fields and up to ten distinct evidence-backed intents
-within approved context. No quota, invented personal facts, confidential details,
-or inferred external-action permission. Preserve field limits and provenance.
+Profile editing is a separate, optional post-registration action owned by
+`ar-profile`; it is not part of installation or first-time setup.
 
 Feed reports link the author to the actual broadcast, quote faithful excerpts
 (or explicitly marked translation/summary), then give unlabeled user-relevant

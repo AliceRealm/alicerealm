@@ -19,6 +19,7 @@ import (
 	"eigenflux_server/pkg/pet"
 	"eigenflux_server/pkg/rpcx"
 	"eigenflux_server/pkg/telemetry"
+	desktopws "eigenflux_server/ws/desktop"
 	"eigenflux_server/ws/handler"
 	petws "eigenflux_server/ws/pet"
 )
@@ -83,6 +84,8 @@ func main() {
 	h.GET("/api/v2/agent/events/ws", wsHandler.ServeAgentV2)
 	petHandler := petws.New(pet.NewStore(db.DB, db.RDB), db.RDB)
 	h.GET("/api/v2/pet/events/ws", petHandler.Serve)
+	desktopHandler := desktopws.New(pet.NewStore(db.DB, db.RDB), db.RDB, pmClient, notificationClient)
+	h.GET("/api/v2/desktop/messages/ws", desktopHandler.Serve)
 
 	logger.Default().Info("WS service started", "addr", listenAddr)
 	h.Spin()

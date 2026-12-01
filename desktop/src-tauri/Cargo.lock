@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "alicerealm-desktop"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "futures-util",
  "keyring",
@@ -4640,6 +4640,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "windows-sys 0.61.2",
 ]
