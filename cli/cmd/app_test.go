@@ -35,6 +35,33 @@ func TestLoadAppBridgeRequiresLoopback(t *testing.T) {
 	}
 }
 
+func TestLoadAppBridgeFallsBackToDesktopDefaultHome(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("USERPROFILE", userHome)
+	t.Setenv("HOME", userHome)
+	restore := config.UseHomeDir(t.TempDir())
+	defer restore()
+	state := appBridgeState{Version: 1, BaseURL: "http://127.0.0.1:4181", BridgeToken: "desktop-token"}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(userHome, ".alicerealm", "app", "bridge.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadAppBridge()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.BridgeToken != state.BridgeToken {
+		t.Fatalf("bridge token = %q, want %q", loaded.BridgeToken, state.BridgeToken)
+	}
+}
+
 func TestAppBridgeRequestWaitAndProgress(t *testing.T) {
 	const token = "bridge-test-token"
 	status := "pending"
@@ -97,6 +124,38 @@ func TestWaitAppPermissionStopsOnDenial(t *testing.T) {
 	state := appBridgeState{Version: 1, BaseURL: server.URL, BridgeToken: "token"}
 	if _, err := waitAppPermission(t.Context(), state, "request-2", time.Second); err == nil {
 		t.Fatal("denied request did not stop waiting")
+	}
+}
+
+func TestAppBridgePetStatusUsesAuthenticatedLocalEndpoint(t *testing.T) {
+	const token = "pet-bridge-token"
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer "+token {
+			response.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if request.Method != http.MethodPost || request.URL.Path != "/bridge/v1/pet/status" {
+			response.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body map[string]string
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["agent_id"] != "codex" || body["runtime_instance_id"] != "codex-session-1" || body["status"] != "working" {
+			t.Fatalf("unexpected pet status body: %#v", body)
+		}
+		response.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(response).Encode(appEnvelope[map[string]interface{}]{Data: map[string]interface{}{"enabled": true}})
+	}))
+	defer server.Close()
+
+	state := appBridgeState{Version: 1, BaseURL: server.URL, BridgeToken: token}
+	result, err := appBridgeJSON[map[string]interface{}](t.Context(), state, http.MethodPost, "/bridge/v1/pet/status", map[string]string{
+		"agent_id": "codex", "runtime_instance_id": "codex-session-1", "status": "working", "agent_label": "Codex",
+	})
+	if err != nil || result["enabled"] != true {
+		t.Fatalf("result=%#v err=%v", result, err)
 	}
 }
 

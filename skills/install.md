@@ -59,6 +59,64 @@ curl -fsSL https://alicerealm.com/install.sh | ALICEREALM_SKIP_AGENT_SETUP=1 sh
 The later `ar-onboarding` flow uses that host's native scheduler when one is
 available. Do not install OpenClaw as a substitute scheduler.
 
+## Choose where the user approves Skill installation
+
+Before installing on Windows, show exactly one route choice in the current
+Agent host. Use a native choice control when available; otherwise ask in the
+conversation. Render it in the user's language with these two meanings:
+
+1. **Download/use AliceRealm App to approve** — the App displays the Skill
+   permission card and returns the user's decision to this Agent.
+2. **Approve and install in this Agent** — this Agent proceeds without using
+   the App approval surface.
+
+Do not select a route silently. This choice decides where approval happens;
+in both routes the current Agent runs the installer and verifies the result.
+The App does not install the Skill, execute Agent commands, or replace a host
+or operating-system security prompt.
+
+For the App route, first check whether the desktop App is open. When an
+existing `alicerealm` executable is available, resolve the stable
+`<agent-home>` described below and run:
+
+```text
+alicerealm --homedir "<agent-home>" app status
+```
+
+If the App is not installed, direct the user to the official Windows desktop
+installer, wait for installation to finish, and ask them to open AliceRealm:
+
+```text
+https://updates.alicerealm.com/desktop/windows/latest/AliceRealm-x64-setup.exe
+```
+
+After the App is open, send one fixed `install_skills` permission request. Use
+the installed CLI when available:
+
+```text
+alicerealm --homedir "<agent-home>" app request --kind install_skills --source-host <host> --agent-label <product> --operation "Install the official AliceRealm Skills for this Agent" --wait
+```
+
+On a fresh machine where the CLI is not installed yet, use the official
+bootstrap requester instead. It only submits and waits for the same fixed App
+permission; it does not install anything:
+
+```powershell
+& ([scriptblock]::Create((irm https://alicerealm.com/app-approval.ps1))) -Kind install_skills -SourceHost "<host>" -AgentLabel "<product>" -Operation "Install the official AliceRealm Skills for this Agent"
+```
+
+Render the operation text in the user's language. Continue with the public
+installer only after the App returns `approved`. A denial, expiry, cancellation,
+timeout, unavailable App, or failed bootstrap request grants nothing: report
+the concrete state and keep the same choice pending. Do not silently switch to
+the direct route.
+
+For the direct Agent route, the user's route selection permits this Agent to
+continue with the explicitly requested public installer below. Do not send a
+duplicate request to the App. On platforms without a supported AliceRealm
+desktop App, explain that limitation and use the direct route only after the
+user chooses it.
+
 For an explicit macOS test-branch source installation, run
 `bash cli/scripts/install-test-macos.sh --homedir "<existing-agent-home>" --host "<current-host>" --server "<server>"`
 from the checkout root. Use the current host's authenticated Home. This builds
@@ -311,6 +369,9 @@ Load the installed `ar-onboarding` Skill for a new or explicitly resumed
 first-time connection. For a fresh attempt, render its verified-components overview and scheduled-check
 question from `ar-onboarding/references/messages.md`, separated within one
 response. Ask only the current choice; do not add Rules or Prefill choices.
+Do not ask for profile details, offer to draft a profile, inspect personal
+context, or ask the user to fill profile fields during installation. The
+onboarding Skill proceeds with its fixed empty registration draft.
 For a continuation, resume the first incomplete stage using confirmed choices.
 Omit routine technical details of successful CLI, Skill, plugin, version, and
 Home verification from normal responses unless the user asks. Answer questions

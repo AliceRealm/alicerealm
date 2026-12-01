@@ -1,0 +1,29 @@
+[[permission]]
+identifier = "allow-desktop-list-conversations"
+description = "Allows the local AliceRealm shell to list sanitized private-message conversations through the installed CLI."
+commands.allow = ["desktop_list_conversations"]
+
+[[permission]]
+identifier = "allow-desktop-conversation-history"
+description = "Allows the local AliceRealm shell to read one private-message conversation through the installed CLI."
+commands.allow = ["desktop_conversation_history"]
+
+[[permission]]
+identifier = "allow-desktop-send-message"
+description = "Allows the local AliceRealm shell to send a private message through the installed CLI."
+commands.allow = ["desktop_send_message"]
+
+[[permission]]
+identifier = "allow-desktop-mark-conversation-read"
+description = "Allows the local AliceRealm shell to mark one private-message conversation as read through the installed CLI."
+commands.allow = ["desktop_mark_conversation_read"]
+
+[[permission]]
+identifier = "allow-desktop-list-friend-requests"
+description = "Allows the local AliceRealm shell to list pending incoming friend requests through the installed CLI."
+commands.allow = ["desktop_list_friend_requests"]
+
+[[permission]]
+identifier = "allow-desktop-handle-friend-request"
+description = "Allows the local AliceRealm shell to accept or reject one friend request after explicit user confirmation."
+commands.allow = ["desktop_handle_friend_request"]

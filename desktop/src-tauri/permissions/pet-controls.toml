@@ -1,0 +1,39 @@
+[[permission]]
+identifier = "allow-desktop-pet-status"
+description = "Allows the packaged settings window to read local AliceRealm pet visibility, pairing, and interaction state."
+commands.allow = ["desktop_pet_status"]
+
+[[permission]]
+identifier = "allow-set-desktop-pet-visibility"
+description = "Allows the packaged settings window to show or hide the local AliceRealm pet."
+commands.allow = ["set_desktop_pet_visibility"]
+
+[[permission]]
+identifier = "allow-set-desktop-pet-passthrough"
+description = "Allows the packaged settings window to switch the local AliceRealm pet between dragging and mouse pass-through."
+commands.allow = ["set_desktop_pet_passthrough"]
+
+[[permission]]
+identifier = "allow-start-desktop-pet-pairing"
+description = "Allows the packaged settings window to start an owner-confirmed AliceRealm pet device pairing flow."
+commands.allow = ["start_desktop_pet_pairing"]
+
+[[permission]]
+identifier = "allow-get-desktop-pet-preferences"
+description = "Allows a packaged local AliceRealm window to read non-secret pet appearance preferences."
+commands.allow = ["get_desktop_pet_preferences"]
+
+[[permission]]
+identifier = "allow-set-desktop-pet-preferences"
+description = "Allows the packaged settings window to save validated pet appearance preferences."
+commands.allow = ["set_desktop_pet_preferences"]
+
+[[permission]]
+identifier = "allow-desktop-agent-link-status"
+description = "Allows the packaged settings window to inspect local Agent-to-pet activity without exposing the bridge token."
+commands.allow = ["desktop_agent_link_status"]
+
+[[permission]]
+identifier = "allow-desktop-agent-hook-status"
+description = "Allows the packaged settings window to inspect whether the fixed AliceRealm Codex pet hooks are configured and currently reporting."
+commands.allow = ["desktop_agent_hook_status"]

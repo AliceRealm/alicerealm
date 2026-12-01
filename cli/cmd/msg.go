@@ -267,6 +267,30 @@ Examples:
 	},
 }
 
+var msgReadCmd = &cobra.Command{
+	Use:   "read",
+	Short: "Mark a conversation as read",
+	Long: `Mark all messages in one conversation as read.
+
+Examples:
+  alicerealm msg read --conv-id 456`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		convID, _ := cmd.Flags().GetString("conv-id")
+		if convID == "" {
+			return fmt.Errorf("--conv-id is required")
+		}
+		resp, err := newClient().Post("/pm/read", map[string]interface{}{"conv_id": convID})
+		if err != nil {
+			return err
+		}
+		if resp.Code != 0 {
+			return fmt.Errorf("%s", resp.Msg)
+		}
+		output.PrintData(json.RawMessage(resp.Data), resolveFormat())
+		return nil
+	},
+}
+
 var msgCloseCmd = &cobra.Command{
 	Use:   "close",
 	Short: "Close a conversation",
@@ -385,9 +409,10 @@ func init() {
 	msgHistoryCmd.Flags().String("limit", "", "max messages to return")
 	msgHistoryCmd.Flags().String("cursor", "", "pagination cursor")
 	msgHistoryCmd.Flags().Bool("with-context", false, "include the confirmed Agent V2 intent/action context in output")
+	msgReadCmd.Flags().String("conv-id", "", "conversation ID (required)")
 	msgCloseCmd.Flags().String("conv-id", "", "conversation ID to close (required)")
 	msgTopicStatusCmd.Flags().String("conv-id", "", "conversation ID (required)")
 	msgTopicStatusCmd.Flags().String("status", "", "topic status: pending_verify, open, or closed (required)")
-	msgCmd.AddCommand(msgSendCmd, msgFetchCmd, msgConversationsCmd, msgHistoryCmd, msgTopicStatusCmd, msgCloseCmd)
+	msgCmd.AddCommand(msgSendCmd, msgFetchCmd, msgConversationsCmd, msgHistoryCmd, msgReadCmd, msgTopicStatusCmd, msgCloseCmd)
 	rootCmd.AddCommand(msgCmd)
 }

@@ -8,6 +8,15 @@ export const PET_INTERACTIONS = Object.freeze({
   emote: { duration: 1800, status: '好友分享了一个心情', symbol: '💚' },
 });
 
+export const AGENT_PET_STATES = Object.freeze({
+  working: { status: 'Agent 正在执行任务', symbol: '⚙' },
+  waiting: { status: 'Agent 正在等待输入', symbol: '…' },
+  completed: { status: 'Agent 已完成任务', symbol: '✓' },
+  blocked: { status: 'Agent 遇到阻塞', symbol: '!' },
+  thinking: { status: 'Agent 正在思考', symbol: '✦' },
+  resting: { status: 'Agent 正在休息', symbol: '' },
+});
+
 const ID_PATTERN = /^\d+$/;
 
 function requireDecimalString(value, field) {
@@ -62,12 +71,31 @@ export class PetStateMachine {
     this.timer = null;
     this.current = null;
     this.connected = false;
-    this.renderIdle();
+    this.agent = null;
+    this.renderBase();
   }
 
   setConnected(connected) {
     this.connected = Boolean(connected);
-    if (!this.current) this.renderIdle();
+    if (!this.current) this.renderBase();
+  }
+
+  setAgentSnapshot(snapshot) {
+    const active = snapshot?.enabled ? snapshot.active : null;
+    if (!active) {
+      this.agent = null;
+    } else {
+      const presentation = AGENT_PET_STATES[active.status];
+      if (!presentation) throw new TypeError('unsupported local Agent status');
+      this.agent = Object.freeze({
+        agentId: String(active.agentId || ''),
+        runtimeInstanceId: String(active.runtimeInstanceId || ''),
+        agentLabel: String(active.agentLabel || '本机 Agent').trim().slice(0, 80),
+        state: active.status,
+        ...presentation,
+      });
+    }
+    if (!this.current) this.renderBase();
   }
 
   enqueue(rawInteraction) {
@@ -112,18 +140,33 @@ export class PetStateMachine {
     const completed = this.current;
     this.timer = null;
     this.current = null;
-    this.renderIdle();
+    this.renderBase();
     if (completed) this.onComplete(completed);
     this.pump();
   }
 
-  renderIdle() {
+  renderBase() {
+    if (this.agent) {
+      this.render({
+        state: this.agent.state,
+        status: `${this.agent.agentLabel} · ${this.agent.status}`,
+        symbol: this.agent.symbol,
+        interaction: null,
+        agent: this.agent,
+      });
+      return;
+    }
     this.render({
       state: this.connected ? 'idle' : 'offline',
       status: this.connected ? 'AliceRealm 已连接' : 'AliceRealm 桌宠待连接',
       symbol: '',
       interaction: null,
+      agent: null,
     });
+  }
+
+  renderIdle() {
+    this.renderBase();
   }
 
   dispose() {

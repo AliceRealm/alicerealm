@@ -1,0 +1,392 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+
+const runtimeState = document.querySelector('.runtime-state');
+const runtimeLabel = document.querySelector('#runtime-label');
+const conversationTitle = document.querySelector('#conversation-title');
+const threadList = document.querySelector('#thread-list');
+const refreshThreadsButton = document.querySelector('#refresh-threads');
+const newThreadButton = document.querySelector('#new-thread');
+const setupCard = document.querySelector('#setup-card');
+const workspacePath = document.querySelector('#workspace-path');
+const startRuntimeButton = document.querySelector('#start-runtime');
+const setupError = document.querySelector('#setup-error');
+const messageList = document.querySelector('#message-list');
+const composer = document.querySelector('#composer');
+const messageInput = document.querySelector('#message-input');
+const sendButton = document.querySelector('#send-message');
+const statusCopy = document.querySelector('#status-copy');
+const interruptButton = document.querySelector('#interrupt-turn');
+const approvalCount = document.querySelector('#approval-count');
+const elicitationList = document.querySelector('#elicitation-list');
+const inputList = document.querySelector('#input-list');
+const approvalList = document.querySelector('#approval-list');
+const turnDiffCard = document.querySelector('#turn-diff-card');
+const turnDiff = document.querySelector('#turn-diff');
+
+let latest = null;
+
+function node(name, className, text) {
+  const value = document.createElement(name);
+  if (className) value.className = className;
+  if (text !== undefined) value.textContent = text;
+  return value;
+}
+
+function renderMessages(messages) {
+  const nearBottom = messageList.scrollHeight - messageList.scrollTop - messageList.clientHeight < 80;
+  messageList.replaceChildren();
+  if (!messages.length) {
+    messageList.append(node('p', 'message-empty', '这里会显示你与 Codex 的对话、执行命令和实时进度。'));
+    return;
+  }
+  for (const message of messages) {
+    const bubble = node('article', `message ${message.role} ${message.status === 'streaming' ? 'streaming' : ''}`, message.text || '…');
+    bubble.dataset.messageId = message.id;
+    messageList.append(bubble);
+  }
+  if (nearBottom) messageList.scrollTop = messageList.scrollHeight;
+}
+
+function renderThreads(threads, activeId) {
+  threadList.replaceChildren();
+  if (!threads.length) {
+    threadList.append(node('p', 'thread-empty', '还没有可显示的历史对话。'));
+    return;
+  }
+  for (const thread of threads) {
+    const button = node('button', `thread-item ${thread.id === activeId ? 'active' : ''}`);
+    button.type = 'button';
+    button.dataset.threadId = thread.id;
+    button.append(node('strong', '', thread.name || thread.preview || '未命名对话'));
+    const details = [thread.model, thread.cwd?.split(/[\\/]/).filter(Boolean).pop()].filter(Boolean).join(' · ');
+    button.append(node('small', '', details || 'Codex 对话'));
+    button.addEventListener('click', async () => {
+      if (thread.id === latest?.threadId || latest?.turnId) return;
+      button.disabled = true;
+      try {
+        render(await invoke('codex_resume_thread', { threadId: thread.id }));
+      } catch (error) {
+        statusCopy.textContent = String(error);
+        button.disabled = false;
+      }
+    });
+    threadList.append(button);
+  }
+}
+
+async function respond(id, decision, button) {
+  button.disabled = true;
+  try {
+    render(await invoke('codex_respond_approval', { id, decision }));
+  } catch (error) {
+    statusCopy.textContent = String(error);
+    button.disabled = false;
+  }
+}
+
+function renderApprovals(approvals) {
+  approvalList.replaceChildren();
+  if (!approvals.length) {
+    approvalList.append(node('p', 'approval-empty', '当前没有需要你确认的 Codex 操作。'));
+    return;
+  }
+  for (const approval of approvals) {
+    const card = node('article', 'approval-item');
+    card.append(node('h3', '', approval.title));
+    if (approval.reason) card.append(node('p', '', approval.reason));
+    if (approval.command) card.append(node('code', '', approval.command));
+    if (approval.cwd) card.append(node('p', '', `位置：${approval.cwd}`));
+    if (approval.networkHost) {
+      card.append(node('p', 'approval-detail', `网络目标：${approval.networkProtocol || '网络'}://${approval.networkHost}`));
+    }
+    if (approval.grantRoot) card.append(node('p', 'approval-detail', `申请写入范围：${approval.grantRoot}`));
+    for (const detail of approval.commandActions || []) card.append(node('p', 'approval-detail', detail));
+    for (const detail of approval.permissionDetails || []) card.append(node('p', 'approval-detail', detail));
+    for (const change of approval.fileChanges || []) {
+      const changeCard = node('details', 'file-change');
+      const summary = node('summary', '', `${change.kind || '修改'} · ${change.path || '未知文件'}`);
+      changeCard.append(summary, node('pre', '', change.diff || '没有可显示的差异内容'));
+      card.append(changeCard);
+    }
+    const actions = node('div', 'approval-actions');
+    const decline = node('button', 'quiet danger', '拒绝');
+    const accept = node('button', 'primary', '允许一次');
+    const session = node('button', 'session', '本次对话允许');
+    decline.type = accept.type = session.type = 'button';
+    decline.addEventListener('click', () => respond(approval.id, 'decline', decline));
+    accept.addEventListener('click', () => respond(approval.id, 'accept', accept));
+    session.addEventListener('click', () => respond(approval.id, 'acceptForSession', session));
+    actions.append(decline, accept, session);
+    card.append(actions);
+    approvalList.append(card);
+  }
+}
+
+function schemaOptions(schema) {
+  if (Array.isArray(schema.oneOf)) return schema.oneOf.map((entry) => ({ value: entry.const, label: entry.title || entry.const }));
+  if (Array.isArray(schema.enum)) return schema.enum.map((value, index) => ({ value, label: schema.enumNames?.[index] || value }));
+  if (Array.isArray(schema.items?.anyOf)) return schema.items.anyOf.map((entry) => ({ value: entry.const, label: entry.title || entry.const }));
+  if (Array.isArray(schema.items?.enum)) return schema.items.enum.map((value) => ({ value, label: value }));
+  return [];
+}
+
+function elicitationField(name, schema, required) {
+  const field = node('div', 'question-field elicitation-field');
+  field.dataset.fieldName = name;
+  field.dataset.fieldType = schema.type || 'string';
+  const label = schema.title || name;
+  field.append(node('label', '', `${label}${required ? ' *' : ''}`));
+  if (schema.description) field.append(node('small', '', schema.description));
+  const options = schemaOptions(schema);
+  let input;
+  if (schema.type === 'boolean') {
+    input = node('input', 'elicitation-answer');
+    input.type = 'checkbox';
+    input.checked = schema.default === true;
+  } else if (options.length) {
+    input = node('select', 'elicitation-answer');
+    if (schema.type === 'array') input.multiple = true;
+    if (!required && schema.type !== 'array') input.append(new Option('不填写', ''));
+    for (const option of options) input.append(new Option(option.label, option.value, false, schema.default === option.value || schema.default?.includes?.(option.value)));
+  } else {
+    input = node('input', 'elicitation-answer');
+    input.type = schema.type === 'number' || schema.type === 'integer' ? 'number' : schema.format === 'email' ? 'email' : schema.format === 'date' ? 'date' : schema.format === 'date-time' ? 'datetime-local' : 'text';
+    if (schema.minimum !== undefined) input.min = schema.minimum;
+    if (schema.maximum !== undefined) input.max = schema.maximum;
+    if (schema.minLength !== undefined) input.minLength = schema.minLength;
+    if (schema.maxLength !== undefined) input.maxLength = schema.maxLength;
+    if (schema.default !== undefined) input.value = schema.default;
+  }
+  input.required = required && schema.type !== 'boolean';
+  field.append(input);
+  return field;
+}
+
+function collectElicitation(card) {
+  const content = {};
+  for (const field of card.querySelectorAll('.elicitation-field')) {
+    const input = field.querySelector('.elicitation-answer');
+    const type = field.dataset.fieldType;
+    if (type === 'boolean') content[field.dataset.fieldName] = input.checked;
+    else if (type === 'array') content[field.dataset.fieldName] = [...input.selectedOptions].map((option) => option.value);
+    else if (input.value !== '') content[field.dataset.fieldName] = type === 'number' ? Number(input.value) : type === 'integer' ? Number.parseInt(input.value, 10) : input.value;
+  }
+  return content;
+}
+
+async function respondElicitation(id, action, content, button) {
+  button.disabled = true;
+  try {
+    render(await invoke('codex_respond_elicitation', { id, action, content }));
+  } catch (error) {
+    statusCopy.textContent = String(error);
+    button.disabled = false;
+  }
+}
+
+function renderElicitations(requests) {
+  elicitationList.replaceChildren();
+  for (const request of requests) {
+    const card = node('form', 'approval-item input-item elicitation-item');
+    card.append(node('h3', '', `${request.serverName || 'MCP 工具'} 需要你的输入`));
+    if (request.message) card.append(node('p', '', request.message));
+    if (request.mode === 'url') {
+      const link = node('a', 'elicitation-link', request.url || '打开授权页面');
+      link.href = request.url;
+      link.target = '_blank';
+      link.rel = 'noreferrer';
+      card.append(link);
+    } else {
+      const required = new Set(request.schema?.required || []);
+      for (const [name, schema] of Object.entries(request.schema?.properties || {})) {
+        card.append(elicitationField(name, schema, required.has(name)));
+      }
+    }
+    const actions = node('div', 'approval-actions');
+    const decline = node('button', 'quiet danger', '拒绝');
+    const accept = node('button', 'primary', request.mode === 'url' ? '已完成，继续' : '提交');
+    decline.type = 'button';
+    accept.type = 'submit';
+    decline.addEventListener('click', () => respondElicitation(request.id, 'decline', {}, decline));
+    actions.append(decline, accept);
+    card.append(actions);
+    card.addEventListener('submit', (event) => {
+      event.preventDefault();
+      respondElicitation(request.id, 'accept', request.mode === 'url' ? {} : collectElicitation(card), accept);
+    });
+    elicitationList.append(card);
+  }
+}
+
+function questionField(question) {
+  const field = node('div', 'question-field');
+  field.dataset.questionId = question.id;
+  field.append(node('label', '', question.header ? `${question.header}：${question.question}` : question.question));
+  if (question.options?.length) {
+    const select = node('select', 'question-answer');
+    select.setAttribute('aria-label', question.question);
+    select.append(new Option('请选择', ''));
+    for (const option of question.options) {
+      select.append(new Option(option.label, option.label));
+    }
+    if (question.is_other) select.append(new Option('其他…', '__other__'));
+    field.append(select);
+    const other = node('input', 'question-other');
+    other.type = question.is_secret ? 'password' : 'text';
+    other.placeholder = '请输入其他回答';
+    other.hidden = true;
+    select.addEventListener('change', () => {
+      other.hidden = select.value !== '__other__';
+      if (!other.hidden) other.focus();
+    });
+    field.append(other);
+    const descriptions = question.options.map((option) => `${option.label}：${option.description}`).filter((value) => !value.endsWith('：'));
+    if (descriptions.length) field.append(node('small', '', descriptions.join('；')));
+  } else {
+    const input = node('input', 'question-answer');
+    input.type = question.is_secret ? 'password' : 'text';
+    input.autocomplete = question.is_secret ? 'off' : 'on';
+    field.append(input);
+  }
+  return field;
+}
+
+function collectAnswers(card) {
+  const answers = {};
+  for (const field of card.querySelectorAll('.question-field')) {
+    const answer = field.querySelector('.question-answer');
+    let value = answer.value;
+    if (value === '__other__') value = field.querySelector('.question-other').value;
+    answers[field.dataset.questionId] = value.trim() ? [value.trim()] : [];
+  }
+  return answers;
+}
+
+function renderInputRequests(requests) {
+  inputList.replaceChildren();
+  for (const request of requests) {
+    const card = node('form', 'approval-item input-item');
+    card.append(node('h3', '', 'Codex 需要你的回答'));
+    for (const question of request.questions) card.append(questionField(question));
+    const submit = node('button', 'primary', '提交回答');
+    submit.type = 'submit';
+    card.append(submit);
+    card.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      submit.disabled = true;
+      try {
+        render(await invoke('codex_respond_user_input', { id: request.id, answers: collectAnswers(card) }));
+      } catch (error) {
+        statusCopy.textContent = String(error);
+        submit.disabled = false;
+      }
+    });
+    inputList.append(card);
+  }
+}
+
+function render(snapshot) {
+  latest = snapshot;
+  runtimeState.dataset.status = snapshot.status;
+  const labels = {
+    disconnected: '尚未连接', starting: '正在启动', ready: '已连接', working: '正在执行',
+    thinking: '正在回复', waiting: '等待确认', completed: '已完成', error: '连接异常',
+  };
+  runtimeLabel.textContent = labels[snapshot.status] || snapshot.status;
+  statusCopy.textContent = snapshot.statusMessage;
+  const connected = Boolean(snapshot.threadId);
+  const runtimeStarted = Boolean(snapshot.binary) && snapshot.status !== 'disconnected';
+  setupCard.hidden = runtimeStarted;
+  if (!workspacePath.value && snapshot.cwd) workspacePath.value = snapshot.cwd;
+  const busy = Boolean(snapshot.turnId) || ['starting', 'working', 'thinking', 'waiting'].includes(snapshot.status);
+  messageInput.disabled = !connected || busy;
+  sendButton.disabled = !connected || busy;
+  interruptButton.hidden = !snapshot.turnId;
+  refreshThreadsButton.disabled = !runtimeStarted;
+  newThreadButton.disabled = !connected || busy;
+  const active = (snapshot.threads || []).find((thread) => thread.id === snapshot.threadId);
+  conversationTitle.textContent = active?.name || active?.preview || (snapshot.model ? `Codex · ${snapshot.model}` : '和 Codex 一起工作');
+  renderThreads(snapshot.threads || [], snapshot.threadId);
+  renderMessages(snapshot.messages || []);
+  renderApprovals(snapshot.approvals || []);
+  renderInputRequests(snapshot.inputRequests || []);
+  renderElicitations(snapshot.elicitations || []);
+  turnDiffCard.hidden = !snapshot.turnDiff;
+  turnDiff.textContent = snapshot.turnDiff || '';
+  approvalCount.textContent = `${(snapshot.approvals?.length || 0) + (snapshot.inputRequests?.length || 0) + (snapshot.elicitations?.length || 0)} 项等待处理`;
+}
+
+startRuntimeButton.addEventListener('click', async () => {
+  startRuntimeButton.disabled = true;
+  setupError.hidden = true;
+  try {
+    render(await invoke('codex_start_runtime', { cwd: workspacePath.value }));
+  } catch (error) {
+    setupError.textContent = String(error);
+    setupError.hidden = false;
+  } finally {
+    startRuntimeButton.disabled = false;
+  }
+});
+
+refreshThreadsButton.addEventListener('click', async () => {
+  refreshThreadsButton.disabled = true;
+  try {
+    render(await invoke('codex_list_threads'));
+  } catch (error) {
+    statusCopy.textContent = String(error);
+  }
+});
+
+newThreadButton.addEventListener('click', async () => {
+  newThreadButton.disabled = true;
+  try {
+    render(await invoke('codex_new_thread', { cwd: latest?.cwd || workspacePath.value }));
+  } catch (error) {
+    statusCopy.textContent = String(error);
+    newThreadButton.disabled = false;
+  }
+});
+
+composer.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const message = messageInput.value.trim();
+  if (!message) return;
+  messageInput.disabled = sendButton.disabled = true;
+  try {
+    render(await invoke('codex_start_turn', { message }));
+    messageInput.value = '';
+  } catch (error) {
+    statusCopy.textContent = String(error);
+    messageInput.disabled = sendButton.disabled = false;
+  }
+});
+
+messageInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    composer.requestSubmit();
+  }
+});
+
+interruptButton.addEventListener('click', async () => {
+  interruptButton.disabled = true;
+  try {
+    render(await invoke('codex_interrupt_turn'));
+  } catch (error) {
+    statusCopy.textContent = String(error);
+  } finally {
+    interruptButton.disabled = false;
+  }
+});
+
+const stopRuntime = await listen('codex-runtime', (event) => render(event.payload));
+window.addEventListener('beforeunload', stopRuntime, { once: true });
+
+try {
+  render(await invoke('codex_runtime_status'));
+} catch (error) {
+  runtimeLabel.textContent = '状态不可用';
+  statusCopy.textContent = String(error);
+}

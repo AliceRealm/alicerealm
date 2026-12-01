@@ -10,6 +10,8 @@
     "core:event:allow-listen",
     "allow-ack-pet-interaction",
     "allow-confirm-pet-action",
-    "allow-cancel-pet-action"
+    "allow-cancel-pet-action",
+    "allow-get-desktop-pet-preferences",
+    "allow-desktop-agent-link-status"
   ]
 }

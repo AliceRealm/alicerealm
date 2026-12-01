@@ -14,9 +14,101 @@
         <div>
           <p class="eyebrow">ALICEREALM DESKTOP</p>
           <h1>桌面端设置</h1>
-          <p class="intro">查看当前版本，并安全地获取 AliceRealm 官方更新。</p>
+          <p class="intro">管理桌宠、Agent 授权与 AliceRealm 官方更新。</p>
         </div>
       </header>
+
+      <section class="update-card pet-control-card" aria-labelledby="pet-control-title">
+        <div class="card-heading">
+          <div>
+            <p class="section-label">DESKTOP PET</p>
+            <h2 id="pet-control-title">桌宠控制中心</h2>
+          </div>
+          <span id="pet-status-badge" class="version-badge">正在读取状态…</span>
+        </div>
+        <p id="pet-status-copy" class="release-notes pet-status-copy">正在检查这台电脑的桌宠状态。</p>
+        <div class="pet-control-grid">
+          <button id="pair-pet" class="primary" type="button">连接这台电脑</button>
+          <button id="toggle-pet" class="secondary" type="button">显示桌宠</button>
+          <button id="toggle-pet-input" class="secondary" type="button">开启鼠标穿透</button>
+        </div>
+        <div class="pet-appearance" aria-labelledby="pet-appearance-title">
+          <div class="subheading">
+            <h3 id="pet-appearance-title">外观与动画</h3>
+            <span id="pet-preference-state">已保存</span>
+          </div>
+          <div id="pet-library" class="pet-library" role="radiogroup" aria-label="桌宠素材"></div>
+          <div class="pet-preference-grid">
+            <label>大小
+              <select id="pet-size">
+                <option value="small">小</option>
+                <option value="medium">中</option>
+                <option value="large">大</option>
+              </select>
+            </label>
+            <label>动态效果
+              <select id="pet-motion">
+                <option value="full">完整动画</option>
+                <option value="reduced">减少动画</option>
+              </select>
+            </label>
+            <label class="speed-control">动画速度 <output id="pet-speed-value">1.00×</output>
+              <input id="pet-speed" type="range" min="0.5" max="1.5" step="0.05" value="1" />
+            </label>
+          </div>
+          <div class="agent-link-settings" aria-labelledby="agent-link-title">
+            <div class="subheading">
+              <h3 id="agent-link-title">本机 Agent 联动</h3>
+              <span id="agent-link-state">等待 Agent 状态</span>
+            </div>
+            <label class="toggle-row"><input id="agent-link-enabled" type="checkbox" checked /> 允许本机 Agent 驱动桌宠状态</label>
+            <div class="pet-preference-grid">
+              <label>当前控制器
+                <select id="agent-controller"><option value="auto">自动选择最近活动的 Agent</option></select>
+              </label>
+              <label>无活动后恢复休息
+                <select id="agent-idle-timeout">
+                  <option value="30">30 秒</option>
+                  <option value="60">1 分钟</option>
+                  <option value="90">90 秒</option>
+                  <option value="180">3 分钟</option>
+                  <option value="300">5 分钟</option>
+                </select>
+              </label>
+            </div>
+            <div class="agent-alert-grid">
+              <label class="toggle-row"><input id="agent-completion-alerts" type="checkbox" checked /> 完成任务时显示强化提示</label>
+              <label class="toggle-row"><input id="agent-do-not-disturb" type="checkbox" /> 勿扰模式（保留动作，隐藏提示）</label>
+            </div>
+            <p id="agent-link-copy" class="agent-link-copy">Agent 状态只在本机 App 内处理，不会发送到 AliceRealm 服务器。</p>
+            <div class="agent-host-setup" aria-labelledby="codex-hook-title">
+              <div class="subheading">
+                <h3 id="codex-hook-title">Codex 对话与兼容连接</h3>
+                <span id="codex-hook-state">正在检查…</span>
+              </div>
+              <p>推荐直接在 AliceRealm App 内启动 Codex。对话、权限确认和桌宠状态会使用 Codex app-server 的正式协议。</p>
+              <div class="appearance-actions"><button id="open-codex-agent" class="primary" type="button">打开 Agent 对话</button></div>
+              <p id="codex-hook-copy">Hook 只用于兼容在 AliceRealm 之外单独打开的 Codex 窗口。</p>
+              <code id="codex-hook-command" class="agent-hook-command"></code>
+              <div class="appearance-actions"><button id="refresh-agent-hooks" class="secondary" type="button">刷新外部窗口连接</button></div>
+            </div>
+          </div>
+          <div class="appearance-actions"><button id="save-pet-preferences" class="primary" type="button">保存桌宠设置</button></div>
+        </div>
+        <p class="pet-control-help">连接后，好友和已授权的本机 Agent 才能按你的权限设置发起桌宠互动。鼠标穿透开启时，请回到这里或托盘菜单恢复拖动。</p>
+      </section>
+
+      <section class="update-card approval-card" aria-labelledby="approval-title">
+        <div class="card-heading">
+          <div>
+            <p class="section-label">AGENT APPROVAL</p>
+            <h2 id="approval-title">Agent 安装与权限</h2>
+          </div>
+          <span id="approval-count" class="version-badge">0 项待确认</span>
+        </div>
+        <p class="release-notes approval-intro">当 Agent 请求安装 AliceRealm 或设置权限时，请在这里核对具体操作。</p>
+        <div id="approval-list" class="approval-list" aria-live="polite"></div>
+      </section>
 
       <section class="update-card" aria-labelledby="update-title">
         <div class="card-heading">

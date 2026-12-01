@@ -34,7 +34,8 @@ send the same pending choice to both surfaces, infer approval from App startup,
 or treat App approval as a host or operating-system approval. Required native
 prompts still apply and denials remain authoritative.
 
-Scheduling and execution permission are required separately. Prefill is optional.
+Scheduling and execution permission are required separately. Onboarding does
+not collect or prefill profile information.
 The scheduling choice covers recurring checks (every 12 hours by default for
 Codex, every two hours for other hosts) and
 one read-only initial network check for the website's review-only projection.
@@ -42,7 +43,7 @@ Use `schedule`; an affirmative answer grants only this scope. Preserve a
 user-selected cadence. Do not create the trigger yet.
 
 Then resolve execution permission below. Either refusal renders `paused` and
-stops setup before context retrieval, identity initialization, provisioning or
+stops setup before identity initialization, provisioning or
 trigger creation. Preserve completed installation and existing state. Do not
 persuade again or propose a partially working connection. No answer is not
 agreement. For an ambiguous permission reply use `clarify_permission` for only
@@ -149,27 +150,20 @@ gate or add speculative restart response branches. If a subsequent command
 actually fails, report that concrete failure without guessing its cause.
 
 If history is unavailable, inspect authoritative installation/scheduler state
-and ask only for missing choices. Generic continuation grants no missing Rules
-or Prefill permission. If Home, server or permission scope changes, resolve it
+and ask only for missing choices. Generic continuation grants no missing Rules.
+If Home, server or permission scope changes, resolve it
 and obtain any missing authority for the new scope. A user-disabled trigger is
 not missing; never re-enable it by assumption.
 
-## Optional profile choice
+## Continue without profile collection
 
-After the required gates and any requested manual restart return, use
-`prefill_choice` for every user. Do not branch on context availability or list
-sources before consent. An affirmative Prefill answer authorizes retrieving
-relevant available conversation/memory context, privacy-filtered drafting and
-submission for website review. Honor any narrower user scope; never claim
-access to unavailable sources. Do not retrieve unrelated sources.
-
-A manual choice continues without retrieval or inference. Generic continuation,
-no reply or ambiguity never grants Prefill; clarify that choice only. Reuse a
-confirmed choice on retries without asking per source, field or submission.
-When preparation requires a wait, use `preparing_draft` or `preparing_manual`
-without exposing context or draft values. Read `prefill.md` for supported context discovery, retrieval and schema/privacy
-constraints. Host-native denials remain
-execution failures, not reasons to repeat the business authorization question.
+After the required gates and any requested manual restart return, continue to
+identity initialization and website setup without asking a profile question.
+Do not inspect conversation history or memory, infer profile values, prepare a
+profile draft, or request the user to fill profile fields during installation.
+Provisioning uses the fixed empty registration draft defined in `connection.md`.
+Profile editing remains an optional post-registration action owned by
+`ar-profile`.
 
 ## Persist exactly one recurring trigger
 
@@ -203,7 +197,7 @@ equivalent `--runtime-mode` argument. Preserve task identity, thread, Home,
 server, cadence, enabled/paused state, and unrelated instructions. Read it back.
 Do not guess missing or conflicting modes. Respect host approval requirements;
 if update is blocked, retain the original task and report the limitation.
-Never restart onboarding, repeat accepted consent or Prefill, create a duplicate,
+Never restart onboarding, repeat accepted consent, create a duplicate,
 or reactivate a user-paused task. Handle actual host-output conflicts separately
 with a targeted correction, not a blanket template replacement.
 

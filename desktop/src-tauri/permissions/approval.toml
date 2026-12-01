@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-desktop-approval-requests"
+description = "Allows the packaged settings window to list fixed AliceRealm Agent approval requests received on loopback."
+commands.allow = ["desktop_approval_requests"]
+
+[[permission]]
+identifier = "allow-decide-desktop-approval"
+description = "Allows the packaged settings window to approve or deny one pending fixed AliceRealm request."
+commands.allow = ["decide_desktop_approval"]

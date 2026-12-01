@@ -2,6 +2,17 @@
   font-family: Inter, "Segoe UI", sans-serif;
   color: #12345f;
   background: transparent;
+  --pet-hover-duration: 3.2s;
+  --pet-blink-duration: 5s;
+  --pet-pulse-duration: 1.2s;
+  --pet-wave-duration: .68s;
+  --pet-arm-duration: .42s;
+  --pet-high-five-duration: .5s;
+  --pet-knock-duration: .46s;
+  --pet-celebrate-duration: .6s;
+  --pet-gentle-no-duration: .55s;
+  --pet-gift-duration: .62s;
+  --pet-scale: 1;
 }
 
 * {
@@ -27,6 +38,17 @@ body {
   padding: 22px 18px 16px;
 }
 
+.pet-visual {
+  width: 174px;
+  height: 174px;
+  transform: scale(var(--pet-scale));
+  transform-origin: bottom center;
+  transition: transform 180ms ease;
+}
+
+:root[data-pet-size="small"] { --pet-scale: .78; }
+:root[data-pet-size="large"] { --pet-scale: 1.18; }
+
 .pet {
   position: relative;
   width: 174px;
@@ -41,7 +63,7 @@ body {
     0 18px 44px rgb(0 0 0 / 42%),
     inset 0 0 34px rgb(113 255 205 / 18%);
   cursor: grab;
-  animation: hover 3.2s ease-in-out infinite;
+  animation: hover var(--pet-hover-duration) ease-in-out infinite;
 }
 
 .pet:active {
@@ -107,7 +129,7 @@ body {
   border-radius: 50%;
   background: #d9fff1;
   box-shadow: 0 0 12px #7effcd;
-  animation: blink 5s infinite;
+  animation: blink var(--pet-blink-duration) infinite;
 }
 
 .eye-left { left: 20px; }
@@ -139,7 +161,7 @@ body {
   border-radius: 50%;
   background: #79f6c7;
   box-shadow: 0 0 10px #79f6c7;
-  animation: pulse 1.2s ease-in-out infinite;
+  animation: pulse var(--pet-pulse-duration) ease-in-out infinite;
 }
 
 .core i:nth-child(2) { animation-delay: 0.2s; }
@@ -169,32 +191,32 @@ body {
 }
 
 .pet[data-state="wave"] {
-  animation: wave 0.68s ease-in-out 2;
+  animation: wave var(--pet-wave-duration) ease-in-out 2;
 }
 
 .pet[data-state="wave"] .arm-right,
 .pet[data-state="high_five"] .arm-right {
-  animation: arm-wave 0.42s ease-in-out 3;
+  animation: arm-wave var(--pet-arm-duration) ease-in-out 3;
 }
 
 .pet[data-state="high_five"] {
-  animation: high-five 0.5s ease-in-out 2;
+  animation: high-five var(--pet-high-five-duration) ease-in-out 2;
 }
 
 .pet[data-state="visit_request"] {
-  animation: knock 0.46s ease-in-out 3;
+  animation: knock var(--pet-knock-duration) ease-in-out 3;
 }
 
 .pet[data-state="visit_accept"] {
-  animation: celebrate 0.6s ease-in-out 3;
+  animation: celebrate var(--pet-celebrate-duration) ease-in-out 3;
 }
 
 .pet[data-state="visit_decline"] {
-  animation: gentle-no 0.55s ease-in-out 2;
+  animation: gentle-no var(--pet-gentle-no-duration) ease-in-out 2;
 }
 
 .pet[data-state="gift"] {
-  animation: gift-bounce 0.62s ease-in-out 2;
+  animation: gift-bounce var(--pet-gift-duration) ease-in-out 2;
 }
 
 .pet[data-state="emote"] .mouth {
@@ -307,6 +329,34 @@ body {
   }
 }
 
+.pet-sprite {
+  position: absolute;
+  inset: 0;
+  display: none;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+:root[data-pet-renderer="sprite-grid-v1"] .pet {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+:root[data-pet-renderer="sprite-grid-v1"] .pet-sprite { display: block; }
+:root[data-pet-renderer="sprite-grid-v1"] .ear,
+:root[data-pet-renderer="sprite-grid-v1"] .arm,
+:root[data-pet-renderer="sprite-grid-v1"] .face,
+:root[data-pet-renderer="sprite-grid-v1"] .core { display: none; }
+
+:root[data-pet-motion="reduced"] *,
+:root[data-pet-motion="reduced"] *::before,
+:root[data-pet-motion="reduced"] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}
+
 /* Blue-and-white AliceRealm pet */
 .pet {
   border-color: rgba(70, 143, 235, .58);
@@ -325,3 +375,17 @@ body {
 .pet-action-confirmation button { color: #245482; border-color: #c1daf7; background: #f7fbff; }
 .pet-action-confirmation button:last-child { color: #ffffff; background: #1769e0; }
 .pet[data-state="emote"] .mouth { border-color: #1769e0; border-top: 0; }
+
+/* Built-in package: Realm Night. Package selection changes presentation only. */
+:root[data-pet-id="realm-night"] .pet {
+  border-color: rgba(126, 166, 255, .65);
+  background:
+    radial-gradient(circle at 38% 30%, rgba(255,255,255,.72), transparent 8%),
+    radial-gradient(circle at 50% 42%, #315797 0, #132a62 48%, #08132f 100%);
+  box-shadow: 0 18px 44px rgba(5,15,46,.44), inset 0 0 34px rgba(122,169,255,.3);
+}
+:root[data-pet-id="realm-night"] .ear { border-color: rgba(126,166,255,.52); background: linear-gradient(145deg, #315797, #08132f 82%); }
+:root[data-pet-id="realm-night"] .arm { border-color: rgba(126,166,255,.46); background: #1d3f7d; }
+:root[data-pet-id="realm-night"] .eye { background: #eff6ff; box-shadow: 0 0 12px #7aa9ff; }
+:root[data-pet-id="realm-night"] .mouth { border-bottom-color: #dceaff; }
+:root[data-pet-id="realm-night"] .core i { background: #7aa9ff; box-shadow: 0 0 12px #7aa9ff; }

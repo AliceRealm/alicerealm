@@ -8,6 +8,17 @@
     "core:default",
     "core:event:allow-listen",
     "allow-desktop-update-status",
-    "allow-install-desktop-update"
+    "allow-install-desktop-update",
+    "allow-desktop-pet-status",
+    "allow-set-desktop-pet-visibility",
+    "allow-set-desktop-pet-passthrough",
+    "allow-start-desktop-pet-pairing",
+    "allow-get-desktop-pet-preferences",
+    "allow-set-desktop-pet-preferences",
+    "allow-desktop-agent-link-status",
+    "allow-desktop-agent-hook-status",
+    "allow-show-codex-agent-window",
+    "allow-desktop-approval-requests",
+    "allow-decide-desktop-approval"
   ]
 }

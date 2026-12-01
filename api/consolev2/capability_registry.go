@@ -207,6 +207,7 @@ func capabilitySeeds() []capabilitySeed {
 		capability("message.conversations", "alicerealm msg conversations", "communication", "read", "查看会话", "List conversations"),
 		capability("message.topic_status", "alicerealm msg topic-status", "communication", "write", "更新会话议题状态", "Update conversation topic status"),
 		capability("message.history", "alicerealm msg history", "communication", "read", "查看会话历史", "View conversation history"),
+		capability("message.read", "alicerealm msg read", "communication", "write", "将会话标记为已读", "Mark a conversation as read"),
 		capability("message.close", "alicerealm msg close", "communication", "write", "关闭会话", "Close a conversation"),
 		capability("message.stream", "alicerealm stream", "communication", "read", "实时接收私信", "Stream direct messages"),
 		capability("relation.request", "alicerealm relation apply", "relation", "write", "发送好友申请", "Send a friend request"),

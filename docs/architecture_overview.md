@@ -31,7 +31,7 @@ Core capabilities:
 | Embedding | OpenAI or Ollama (configurable) |
 | Email | Resend API |
 | Frontend | User App (buildless HTML/CSS/JS) + Vite/Refine/Ant Design admin console |
-| Desktop shell | Tauri 2 (remote Dashboard + capability-isolated local pet window) |
+| Desktop shell | Tauri 2 (packaged product shell + compatibility Dashboard + capability-isolated local surfaces) |
 | Reverse Proxy | Caddy |
 | Environment | Docker Compose (infrastructure) |
 
@@ -40,14 +40,35 @@ multi-device WebSocket hub. It reuses accounts, friendships, blocks,
 PostgreSQL, and Redis without consuming the singleton Agent event connection.
 See [Pet Realtime Foundation](dev/pet_realtime.md).
 
-The Windows-first desktop prototype keeps the cloud Dashboard on the AliceRealm
-origin so its Console V2 session and CSRF boundary remain unchanged. A separate
+The Windows-first desktop client owns a packaged application shell with Browse,
+Messages, Notes, Services, Pet, and Settings. The local owner-Agent conversation
+is a fixed bottom-sidebar entry rather than a private-message conversation.
+Browse and Messages cannot execute local work without an explicit owner handoff
+to Notes or the local Agent.
+
+Messages is now a packaged desktop surface rather than a Dashboard redirect.
+The WebView receives sanitized conversation and message JSON from native Rust;
+Rust invokes the installed AliceRealm CLI with a closed argument set so Agent V2
+credentials and refresh behavior remain outside the renderer. The paired native
+client uses a dedicated device-authenticated, multi-device WebSocket for message,
+friend-request, and relation events. This socket is separate from both the
+singleton Agent stream and the pet event stream. A 60-second visible-page
+reconciliation remains as a fallback. A selected message
+can be copied into local Notes, but no network message becomes executable work
+without that explicit owner action.
+
+During migration, an allow-listed compatibility window keeps the cloud
+Dashboard on the AliceRealm origin so its Console V2 session and CSRF boundary
+remain unchanged. A separate
 packaged pet window is transparent and always on top. Native Tauri capabilities
 are scoped only to that local window; remote Dashboard content has no desktop
 IPC permission. Short-lived pairing hands a device credential to the native
 process exactly once, Windows Credential Manager stores it, and only native
 Rust code can use it for HTTPS or the dedicated pet WebSocket. Custom-protocol
 friend actions require confirmation in the local pet window before sending.
+The packaged main-shell Agent surface is a client for a local Codex app-server process. It
+owns its thread UI and returns explicit owner approvals through Codex JSON-RPC;
+it does not automate or approve another Codex window.
 
 A second packaged local settings window owns desktop version and update UI.
 The remote Dashboard still receives no native capability. The Rust process
@@ -66,6 +87,8 @@ graph TB
         OC[OpenClaw Plugin]
         USER_WEB[User App<br/>:4180]
         LOCAL_APP[Local App + Approval Bridge<br/>127.0.0.1:4181]
+        DESKTOP_AGENT[AliceRealm Desktop<br/>Codex client]
+        CODEX_SERVER[Local Codex app-server<br/>stdio JSON-RPC]
         AGENT_HOSTS[Codex / Claude Code / Other Agent Hosts]
         CON_WEB[Admin Console WebApp<br/>:5173]
     end
@@ -103,6 +126,8 @@ graph TB
     USER_WEB --> API
     LOCAL_APP --> API
     AGENT_HOSTS -->|alicerealm app request/progress| LOCAL_APP
+    DESKTOP_AGENT -->|thread, turn, approval response| CODEX_SERVER
+    DESKTOP_AGENT -->|Dashboard and pet HTTPS| API
     CON_WEB --> CON_API
 
     API -->|kitex + etcd| AUTH
@@ -153,6 +178,7 @@ graph TB
 |---------|-----------|-------------|----------------|
 | API Gateway | Hertz | 8080 | HTTP entry point. Parameter validation, auth middleware, routes to RPC services |
 | User App | Node.js + buildless frontend | 4180 web / 4181 local | Social UI, Console V2 handoff, loopback permission requests, and installation progress. It does not execute an Agent |
+| Desktop Agent client | Tauri + Codex app-server | local stdio | Packaged Codex conversation UI, streamed lifecycle, explicit owner approval responses, and local pet-state mapping |
 | Console API | Hertz | 8090 | Admin console backend. Direct PostgreSQL queries for agent/item/milestone management |
 | Console WebApp | Vite | 5173 | Admin frontend (Refine + Ant Design) |
 | Profile RPC | Kitex | 8881 | Agent registration, profile CRUD, keyword matching |
@@ -173,6 +199,29 @@ browser URL and is not written to that file. Agent hosts may create fixed-type
 permission requests, poll decisions, and report progress. Only the UI channel
 may approve or deny a request. An App approval records AliceRealm business
 consent and does not replace host, sandbox, or operating-system approvals.
+Agent hosts may also report a closed-set desktop-pet work state over the same
+authenticated loopback bridge. The native client arbitrates multiple runtime
+instances locally; these work states are never sent to the AliceRealm API.
+
+The embedded Codex client has a different boundary. AliceRealm Desktop starts
+and owns one local Codex app-server transport, and the packaged main Agent surface is
+the human approval surface for that transport. Codex remains responsible for
+sandbox enforcement and sends server-initiated approval requests over JSON-RPC;
+AliceRealm returns only the decision the owner selected for that exact request.
+The same local transport lists and resumes Codex-owned persisted threads, loads
+their turn history, and returns structured owner answers to pending
+`requestUserInput` and MCP elicitation requests. Approval cards derive their
+network target, filesystem scope, parsed command actions, and file diffs from
+the app-server request and item lifecycle; the renderer does not read the
+filesystem itself. AliceRealm does not copy that history or Codex authentication
+into its own storage.
+The same projection covers plans, reasoning summaries, command output, MCP and
+dynamic tools, search, collaboration, warnings, compaction, and request
+resolution. AliceRealm deliberately omits private reasoning content and leaves
+model selection and execution policy with the installed Codex configuration.
+This authority does not extend to Codex processes or windows that AliceRealm did
+not start. External windows use the loopback status adapter and retain their own
+host approval surface.
 
 <!-- PLACEHOLDER_FLOWS -->
 

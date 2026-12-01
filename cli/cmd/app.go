@@ -67,7 +67,16 @@ func appBridgeStatePath() string {
 
 func loadAppBridge() (appBridgeState, error) {
 	var state appBridgeState
-	data, err := os.ReadFile(appBridgeStatePath())
+	path := appBridgeStatePath()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		if userHome, homeErr := os.UserHomeDir(); homeErr == nil {
+			defaultPath := filepath.Join(userHome, ".alicerealm", "app", "bridge.json")
+			if !strings.EqualFold(filepath.Clean(path), filepath.Clean(defaultPath)) {
+				data, err = os.ReadFile(defaultPath)
+			}
+		}
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return state, errors.New("AliceRealm App is not running; open the local App first")
@@ -283,7 +292,38 @@ func newAppCommand() *cobra.Command {
 		},
 	}
 
-	root.AddCommand(status, request, progress, login)
+	petStatus := &cobra.Command{
+		Use:   "pet-status",
+		Short: "Report this local Agent runtime state to the AliceRealm desktop pet",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			agentID, _ := cmd.Flags().GetString("agent-id")
+			runtimeInstanceID, _ := cmd.Flags().GetString("runtime-instance-id")
+			status, _ := cmd.Flags().GetString("status")
+			label, _ := cmd.Flags().GetString("agent-label")
+			state, err := loadAppBridge()
+			if err != nil {
+				return err
+			}
+			data, err := appBridgeJSON[map[string]interface{}](cmd.Context(), state, http.MethodPost, "/bridge/v1/pet/status", map[string]string{
+				"agent_id": agentID, "runtime_instance_id": runtimeInstanceID, "status": status, "agent_label": label,
+			})
+			if err != nil {
+				return err
+			}
+			output.PrintData(data, resolveFormat())
+			return nil
+		},
+	}
+	petStatus.Flags().String("agent-id", "", "stable local Agent identifier")
+	petStatus.Flags().String("runtime-instance-id", "", "unique identifier for this running Agent process or session")
+	petStatus.Flags().String("status", "", "working|waiting|completed|blocked|thinking|resting")
+	petStatus.Flags().String("agent-label", "current Agent", "short user-visible Agent label")
+	_ = petStatus.MarkFlagRequired("agent-id")
+	_ = petStatus.MarkFlagRequired("runtime-instance-id")
+	_ = petStatus.MarkFlagRequired("status")
+
+	root.AddCommand(status, request, progress, login, petStatus, newAppPetHookCommand(), newAppPetHookSetupCommand())
 	return root
 }
 

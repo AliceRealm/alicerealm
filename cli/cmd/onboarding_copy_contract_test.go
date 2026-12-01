@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Render the actual production fragments across both profile and browser paths.
+// Render the actual production fragments across all browser paths.
 // Native tool selection and visible opening still require a desktop walkthrough.
 func TestOnboardingBrowserHandoffRendering(t *testing.T) {
 	b, err := os.ReadFile("../../skills/ar-onboarding/references/messages.md")
@@ -37,36 +37,33 @@ func TestOnboardingBrowserHandoffRendering(t *testing.T) {
 			return strings.Join(lines, "\n")
 		}
 		for _, locale := range []string{"zh", "en"} {
-			for _, profile := range []string{"profile_ready", "profile_manual"} {
-				for _, browser := range []string{"browser_opened", "browser_preview_ready", "browser_external_requested", "browser_manual"} {
-					t.Run(locale+"/"+profile+"/"+browser+"/"+map[string]string{"\n": "LF", "\r\n": "CRLF"}[newline], func(t *testing.T) {
-						// Non-default origin/port and encoded ticket/nonce catch lossy URL rendering.
-						url := "https://console.example.test:8443/dashboard/handoff?ticket=efht_A%2BB&source=test#nonce=N%2Fz%3D"
-						if err := validateConsoleHandoffURL(url); err != nil {
-							t.Fatal(err)
-						}
-						body := strings.NewReplacer(
-							"<profile-result>", fragment(t, profile, locale),
-							"<browser-instruction>", fragment(t, browser, locale),
-							"<return-instruction>", strings.ReplaceAll(fragment(t, "return_host", locale), "<first-check-request>", fragment(t, "first_check_request", locale)),
-							"<progress>", "stage-4-pending",
-							"<console-url>", url,
-						).Replace(fragment(t, "handoff", locale))
-						links := regexp.MustCompile(`\]\(([^\n]+)\)`).FindAllStringSubmatch(body, -1)
-						if len(links) != 1 || links[0][1] != url {
-							t.Fatalf("handoff must preserve exactly one complete link: %q", body)
-						}
-						if regexp.MustCompile(`<[-a-z]+>`).MatchString(body) {
-							t.Fatalf("unresolved handoff slot: %q", body)
-						}
-						if !strings.Contains(body, fragment(t, "first_check_request", locale)) {
-							t.Fatal("browser opening must retain the explicit first-check request")
-						}
-						if browser == "browser_manual" && (strings.Contains(body, "I've opened") || strings.Contains(body, "已在内置浏览器")) {
-							t.Fatal("manual fallback must not claim an opened browser")
-						}
-					})
-				}
+			for _, browser := range []string{"browser_opened", "browser_preview_ready", "browser_external_requested", "browser_manual"} {
+				t.Run(locale+"/"+browser+"/"+map[string]string{"\n": "LF", "\r\n": "CRLF"}[newline], func(t *testing.T) {
+					// Non-default origin/port and encoded ticket/nonce catch lossy URL rendering.
+					url := "https://console.example.test:8443/dashboard/handoff?ticket=efht_A%2BB&source=test#nonce=N%2Fz%3D"
+					if err := validateConsoleHandoffURL(url); err != nil {
+						t.Fatal(err)
+					}
+					body := strings.NewReplacer(
+						"<browser-instruction>", fragment(t, browser, locale),
+						"<return-instruction>", strings.ReplaceAll(fragment(t, "return_host", locale), "<first-check-request>", fragment(t, "first_check_request", locale)),
+						"<progress>", "stage-4-pending",
+						"<console-url>", url,
+					).Replace(fragment(t, "handoff", locale))
+					links := regexp.MustCompile(`\]\(([^\n]+)\)`).FindAllStringSubmatch(body, -1)
+					if len(links) != 1 || links[0][1] != url {
+						t.Fatalf("handoff must preserve exactly one complete link: %q", body)
+					}
+					if regexp.MustCompile(`<[-a-z]+>`).MatchString(body) {
+						t.Fatalf("unresolved handoff slot: %q", body)
+					}
+					if !strings.Contains(body, fragment(t, "first_check_request", locale)) {
+						t.Fatal("browser opening must retain the explicit first-check request")
+					}
+					if browser == "browser_manual" && (strings.Contains(body, "I've opened") || strings.Contains(body, "已在内置浏览器")) {
+						t.Fatal("manual fallback must not claim an opened browser")
+					}
+				})
 			}
 		}
 	}
@@ -211,29 +208,31 @@ func TestOnboardingCommunityInvitation(t *testing.T) {
 	}
 }
 
-func TestOnboardingPrefillContextDiscovery(t *testing.T) {
-	body, err := os.ReadFile("../../skills/ar-onboarding/references/prefill.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	prefill := strings.ReplaceAll(string(body), "\r\n", "\n")
-	for _, phrase := range []string{
-		"After affirmative Prefill consent", "tool declarations", "tool\ndiscovery",
-		"`list_threads`", "`read_thread`", "unless the user limited that scope",
-		"task titles alone\nare not profile evidence", "before consent",
-		"uninspected sources", "denied or failed", "successful retrieval with no relevant evidence",
-		"without bypassing them through raw session files", "On the manual path, skip retrieval and inference",
-	} {
-		if !strings.Contains(prefill, phrase) {
-			t.Errorf("missing context discovery boundary: %s", phrase)
-		}
-	}
+func TestOnboardingSkipsProfileCollection(t *testing.T) {
 	host, err := os.ReadFile("../../skills/ar-onboarding/references/host-setup.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(host), "`prefill_choice` for every user") {
-		t.Fatal("context discovery must preserve the common optional Prefill question")
+	connection, err := os.ReadFile("../../skills/ar-onboarding/references/connection.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := strings.ReplaceAll(string(host)+"\n"+string(connection), "\r\n", "\n")
+	for _, phrase := range []string{
+		"without asking a profile question",
+		"Do not inspect conversation history or memory",
+		"fixed empty registration draft",
+		"Do not replace any empty field with data",
+		"Do not ask the user to review or fill",
+	} {
+		if !strings.Contains(active, phrase) {
+			t.Errorf("missing no-profile installation boundary: %s", phrase)
+		}
+	}
+	for _, forbidden := range []string{"`prefill_choice` for every user", "Resolve the optional Prefill choice"} {
+		if strings.Contains(active, forbidden) {
+			t.Errorf("active onboarding still requests profile Prefill: %s", forbidden)
+		}
 	}
 }
 
