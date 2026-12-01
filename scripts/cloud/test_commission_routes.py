@@ -193,6 +193,7 @@ class CommissionRoutesTest(unittest.TestCase):
             "/ws/pm?token=fixture",
             "/api/v2/agent/events/ws",
             "/api/v2/pet/events/ws?token=fixture&cursor=0",
+            "/api/v2/desktop/messages/ws",
         ):
             with self.subTest(path=path):
                 self.assertEqual(
