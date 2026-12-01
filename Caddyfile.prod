@@ -76,7 +76,7 @@ alicerealm.com {
 stream.alicerealm.com {
 	# Keep Agent and pet streams on the WS service. Pet devices have their own
 	# multi-device connection lifecycle and must not consume the Agent singleton.
-	@ws path /ws /ws/* /api/v2/agent/events/ws /api/v2/pet/events/ws
+	@ws path /ws /ws/* /api/v2/agent/events/ws /api/v2/pet/events/ws /api/v2/desktop/messages/ws
 	handle @ws {
 		reverse_proxy 127.0.0.1:8088
 	}
