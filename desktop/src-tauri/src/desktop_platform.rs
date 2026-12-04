@@ -296,6 +296,7 @@ pub async fn desktop_order_detail(order_id: String) -> Result<Value, String> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn desktop_create_service_draft(
     title: String,
     capability_description: String,

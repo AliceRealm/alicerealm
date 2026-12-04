@@ -129,7 +129,7 @@ func testOnboardingResultAndHostRouting(t *testing.T, newline string) {
 	}
 }
 
-func TestRichPrefillAndFeedPresentationContract(t *testing.T) {
+func TestFeedPresentationContract(t *testing.T) {
 	read := func(path string) string {
 		t.Helper()
 		b, err := os.ReadFile("../../" + path)
@@ -140,15 +140,6 @@ func TestRichPrefillAndFeedPresentationContract(t *testing.T) {
 			return strings.ReplaceAll(string(b), "\r\n", "\n")
 		}
 		return string(b)
-	}
-	prefill := read("skills/ar-onboarding/references/prefill.md")
-	for _, phrase := range []string{"up to 10 distinct, evidence-backed", "not a quota", "approved scope", "Never infer permission", "network_action", "trade_action", "Unsupported strings stay empty", "identifying combinations", "provenance"} {
-		if !strings.Contains(prefill, phrase) {
-			t.Errorf("missing prefill safeguard: %s", phrase)
-		}
-	}
-	if strings.Contains(prefill, "Derive 1–3") {
-		t.Error("prefill must not artificially cap supported intents at three")
 	}
 	contract := read("skills/ar-broadcast/references/contract.md")
 	if contract != read("static/feed_contract.md") {
@@ -219,20 +210,22 @@ func TestOnboardingSkipsProfileCollection(t *testing.T) {
 	}
 	active := strings.ReplaceAll(string(host)+"\n"+string(connection), "\r\n", "\n")
 	for _, phrase := range []string{
-		"without asking a profile question",
-		"Do not inspect conversation history or memory",
+		"Do not ask for profile information or inspect personal context during setup",
 		"fixed empty registration draft",
-		"Do not replace any empty field with data",
-		"Do not ask the user to review or fill",
+		"Do not replace the empty name with data",
+		"no other profile field is part of registration",
 	} {
 		if !strings.Contains(active, phrase) {
 			t.Errorf("missing no-profile installation boundary: %s", phrase)
 		}
 	}
-	for _, forbidden := range []string{"`prefill_choice` for every user", "Resolve the optional Prefill choice"} {
+	for _, forbidden := range []string{"`prefill_choice` for every user", "Resolve the optional Prefill choice", "references/prefill.md"} {
 		if strings.Contains(active, forbidden) {
 			t.Errorf("active onboarding still requests profile Prefill: %s", forbidden)
 		}
+	}
+	if _, err := os.Stat("../../skills/ar-onboarding/references/prefill.md"); !os.IsNotExist(err) {
+		t.Error("removed profile Prefill reference must not ship")
 	}
 }
 
