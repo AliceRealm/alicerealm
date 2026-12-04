@@ -98,9 +98,9 @@ func canonicalAttentionRuntimeResultURL(entityType, entityID string) string {
 	case "private_message":
 		return "/dashboard/messages"
 	case "network_goal":
-		return "/dashboard/network-goal"
+		return "/dashboard/notes"
 	case "intent":
-		return "/dashboard/intent-actions"
+		return "/dashboard/notes"
 	default:
 		return ""
 	}

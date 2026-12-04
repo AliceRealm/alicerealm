@@ -32,7 +32,7 @@ func TestCommissionOrderActionTelemetryCategories(t *testing.T) {
 	}
 	// Preserve the existing events' property contract.
 	e.EventType = "goal_edited"
-	e.Properties = map[string]interface{}{"route": "/dashboard/network-goal", "source": "manual"}
+	e.Properties = map[string]interface{}{"route": "/dashboard/notes", "source": "manual"}
 	if err := validateTelemetryEvent(e, time.Now().UnixMilli()); err != nil {
 		t.Fatalf("existing event changed: %v", err)
 	}

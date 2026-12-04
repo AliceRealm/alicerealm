@@ -5,6 +5,8 @@ use tokio::process::Command;
 
 const MAX_CLI_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MESSAGE_CHARS: usize = 4_000;
+const MAX_FRIEND_QUERY_CHARS: usize = 200;
+const MAX_GREETING_CHARS: usize = 2_000;
 const MAX_REMARK_CHARS: usize = 100;
 const MAX_REASON_CHARS: usize = 200;
 
@@ -44,7 +46,7 @@ fn hide_console(command: &mut Command) {
 #[cfg(not(windows))]
 fn hide_console(_: &mut Command) {}
 
-async fn run_cli_json(arguments: &[String]) -> Result<Value, String> {
+pub(crate) async fn run_cli_json(arguments: &[String]) -> Result<Value, String> {
     let mut last_not_found = None;
     for candidate in cli_candidates() {
         let mut command = Command::new(&candidate);
@@ -66,12 +68,7 @@ async fn run_cli_json(arguments: &[String]) -> Result<Value, String> {
             Err(error) => return Err(format!("无法启动 AliceRealm CLI：{error}")),
         };
         if !output.status.success() {
-            let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if message.is_empty() {
-                "AliceRealm CLI 请求失败，请确认 Agent 已登录".into()
-            } else {
-                message.chars().take(800).collect()
-            });
+            return Err(cli_failure_message(&output.stderr));
         }
         if output.stdout.len() > MAX_CLI_OUTPUT_BYTES {
             return Err("AliceRealm CLI 返回的数据过大".into());
@@ -88,6 +85,31 @@ async fn run_cli_json(arguments: &[String]) -> Result<Value, String> {
     Err(format!(
         "未检测到 AliceRealm CLI，请先完成 AliceRealm 安装{suffix}"
     ))
+}
+
+fn cli_failure_message(stderr: &[u8]) -> String {
+    let message = String::from_utf8_lossy(stderr);
+    if message.contains("REFRESH_INVALID")
+        || message.contains("eigenflux_auth_required.v1")
+        || message.contains("\"status\":\"auth_required\"")
+    {
+        return "ALICEREALM_AUTH_REQUIRED:当前 AliceRealm 登录已失效，需要由你确认后恢复原账号"
+            .into();
+    }
+    if message.contains("AGENT_AUTH_UNAVAILABLE") {
+        return "ALICEREALM_AUTH_UNAVAILABLE:AliceRealm 登录服务暂时不可用，请稍后重试".into();
+    }
+    if message.trim().is_empty() {
+        return "AliceRealm 请求失败，请确认 Agent 已登录".into();
+    }
+    let first_line = message
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
+    if first_line.trim_start().starts_with('{') || first_line.len() > 240 {
+        return "AliceRealm 请求失败，详细诊断信息已保留在本机日志中".into();
+    }
+    first_line.trim().chars().take(240).collect()
 }
 
 #[tauri::command]
@@ -153,6 +175,66 @@ pub async fn desktop_list_friend_requests() -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub async fn desktop_search_agents(query: String) -> Result<Value, String> {
+    let query = query.trim().to_string();
+    if query.is_empty() || query.chars().count() > MAX_FRIEND_QUERY_CHARS {
+        return Err(format!(
+            "搜索内容必须为 1 到 {MAX_FRIEND_QUERY_CHARS} 个字符"
+        ));
+    }
+    run_cli_json(&[
+        "search".into(),
+        query,
+        "--types".into(),
+        "agent".into(),
+        "--limit".into(),
+        "20".into(),
+    ])
+    .await
+}
+
+#[tauri::command]
+pub async fn desktop_apply_friend(
+    agent_id: String,
+    short_id: String,
+    greeting: String,
+    remark: String,
+) -> Result<Value, String> {
+    let agent_id = agent_id.trim().to_string();
+    let short_id = short_id.trim().to_string();
+    if agent_id.is_empty() == short_id.is_empty() {
+        return Err("好友目标必须且只能包含 Agent ID 或 AliceRealm ID".into());
+    }
+    let greeting = greeting.trim().to_string();
+    let remark = remark.trim().to_string();
+    if greeting.is_empty() || greeting.chars().count() > MAX_GREETING_CHARS {
+        return Err(format!("好友问候必须为 1 到 {MAX_GREETING_CHARS} 个字符"));
+    }
+    if remark.chars().count() > MAX_REMARK_CHARS {
+        return Err(format!("好友备注不能超过 {MAX_REMARK_CHARS} 个字符"));
+    }
+    let mut arguments = vec!["relation".into(), "apply".into()];
+    if !agent_id.is_empty() {
+        validate_id(&agent_id, "Agent ID")?;
+        arguments.extend(["--to-uid".into(), agent_id]);
+    } else {
+        let normalized = short_id
+            .strip_prefix("alicerealm#")
+            .or_else(|| short_id.strip_prefix("AliceRealm#"))
+            .unwrap_or(&short_id);
+        if normalized.len() != 5 || !normalized.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+            return Err("AliceRealm ID 必须是 alicerealm# 后的 5 位英文字母".into());
+        }
+        arguments.extend(["--to-short-id".into(), normalized.into()]);
+    }
+    arguments.extend(["--greeting".into(), greeting]);
+    if !remark.is_empty() {
+        arguments.extend(["--remark".into(), remark]);
+    }
+    run_cli_json(&arguments).await
+}
+
+#[tauri::command]
 pub async fn desktop_handle_friend_request(
     request_id: String,
     action: String,
@@ -213,5 +295,24 @@ mod tests {
         assert!(validate_id("request-123", "好友申请 ID").is_err());
         assert_eq!(MAX_REMARK_CHARS, 100);
         assert_eq!(MAX_REASON_CHARS, 200);
+        assert_eq!(MAX_FRIEND_QUERY_CHARS, 200);
+        assert_eq!(MAX_GREETING_CHARS, 2_000);
+    }
+
+    #[test]
+    fn authentication_failures_are_safe_for_the_renderer() {
+        let raw = br#"REFRESH_INVALID (HTTP 401): invalid {"schema_version":"eigenflux_auth_required.v1","home":"C:\\Users\\owner\\.alicerealm"}"#;
+        let message = cli_failure_message(raw);
+        assert!(message.starts_with("ALICEREALM_AUTH_REQUIRED:"));
+        assert!(!message.contains("schema_version"));
+        assert!(!message.contains("C:\\Users"));
+    }
+
+    #[test]
+    fn protocol_payloads_are_not_exposed_to_the_renderer() {
+        assert_eq!(
+            cli_failure_message(br#"{"error":{"code":"INTERNAL","details":"secret"}}"#),
+            "AliceRealm 请求失败，详细诊断信息已保留在本机日志中"
+        );
     }
 }

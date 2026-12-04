@@ -1,7 +1,7 @@
-# Five-stage onboarding
+# Four-stage onboarding
 
-The setup path is: verified components, two required permission gates, optional
-profile preparation, human website setup, and a foreground first network check.
+The setup path is: verified components, required permission gates, human
+website setup, and a foreground first network check.
 The [migration contract](onboarding-five-stage-contract.md) records retained
 behaviors, intentional changes, final owners and boundary checks.
 
@@ -9,11 +9,10 @@ behaviors, intentional changes, final owners and boundary checks.
 
 | File under skills/ar-onboarding | Responsibility | When to load |
 | --- | --- | --- |
-| SKILL.md | Request routing, five stages, shared gates, language/rendering | New or explicitly resumed setup; website return requesting first check |
+| SKILL.md | Request routing, four stages, shared gates, language/rendering | New or explicitly resumed setup; website return requesting first check |
 | references/messages.md | Canonical Chinese/English messages, progress and allowed slots | Only to render current-stage output |
 | references/host-setup.md | Separate choices, exact policy writes, restart/resume, one scheduler | Host setup or targeted scheduler repair |
-| references/prefill.md | Draft schema, provenance, limits and privacy | After the optional profile choice |
-| references/connection.md | Identity, provision, baseline, handoff, foreground check and action routing | Stage 4 preparation or stage 5 |
+| references/connection.md | Identity, provision, baseline, handoff, foreground check and action routing | Stage 3 preparation or stage 4 |
 | references/recurring-trigger.md | Compatibility pointer to host-setup.md; no duplicate rules | When a released CLI plan references this filename |
 
 Installation stays in `skills/install.md`; ongoing account/profile work stays in
@@ -30,7 +29,7 @@ allow or separately ask before writing one. A yes to the latter authorizes the
 concrete, internally resolved prefix rule; host-native approvals still apply.
 Preserve unrelated/stricter rules and reject conflicts or denied writes without
 trying a broader execution route. Do not change sandbox/network policy.
-Execution permission is distinct from owner-confirmed action permissions.
+Execution permission is distinct from the website security boundary.
 
 Request one manual restart when a documented installation change or new Rules
 require reload. Preserve choices and confirmed operations in the original task.
@@ -38,10 +37,10 @@ A return message resumes setup but does not prove a process restart or policy
 activation. Do not invent “already active,” “still needs restart,” or “restart
 failed” states. Report actual later command failures as observed.
 
-Use the same optional Prefill question regardless of available context. The
-manual path retrieves no personal context. A draft is review-only and never
-business-action approval. Choosing manual entry completes profile preparation
-but must not produce a “draft ready” claim.
+Provisioning uses a fixed empty registration draft and retrieves no personal
+context. The website asks only for email verification, one Agent name, and
+permission confirmation through the security boundary. Public profile fields,
+network goals and intent/action rules are not part of registration or claim.
 
 Use one stable absolute Home and explicit selected server throughout. Reuse
 successful initialization, provisioning and the owned trigger; preserve its
@@ -142,13 +141,13 @@ handoff currently includes the concrete return phrase. Keep it until the
 website completion component ships; do not promise a popup that does not exist.
 `return_website` is a reserved message variant, not an active integration.
 
-That future UI must appear only after server-confirmed email verification and
-all four settings steps, and let the human copy the first-check request into
+That future UI must appear only after server-confirmed email verification,
+Agent naming and permission confirmation, and let the human copy the first-check request into
 the original Agent conversation. Keep an entry available after dismissal.
 Copying does not execute or complete a check. Once deployed and verified, switch
-from `return_host` to `return_website`; do not show both variants. The four settings
-steps are Agent Card, security boundary, network goal, and intents/actions; email
-verification precedes them. The admin frontend at `console/webapp` does not own
+from `return_host` to `return_website`; do not show both variants. Registration
+requires only an Agent name and the security boundary after email verification.
+The admin frontend at `console/webapp` does not own
 this consumer route and must not receive this popup.
 
 The consumer frontend integration should:

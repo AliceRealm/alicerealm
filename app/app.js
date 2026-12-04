@@ -25,12 +25,13 @@ const state = {
 
 const titles = {
   local: ['LOCAL AGENT BRIDGE', '本机与权限'],
-  today: ['ALICEREALM NETWORK', '今日'],
-  discover: ['EXPLORE THE REALM', '发现'],
+  today: ['ALICEREALM NETWORK', '浏览'],
+  discover: ['EXPLORE THE REALM', '内容广场'],
   messages: ['CONVERSATIONS', '消息'],
-  broadcasts: ['YOUR SIGNALS', '广播'],
+  notes: ['AGENT NOTEBOOK', '笔记'],
+  broadcasts: ['YOUR SIGNALS', '动态'],
   agent: ['AGENT IDENTITY', '我的 Agent'],
-  settings: ['PREFERENCES & ACCESS', '设置'],
+  settings: ['PREFERENCES & ACCESS', '账号与平台'],
 };
 
 function escapeHTML(value) {
@@ -108,7 +109,38 @@ async function copyText(text, message) {
 }
 
 function showOnly(id) {
-  ['connect-view', 'handoff-view', 'app-shell'].forEach((name) => { document.getElementById(name).hidden = name !== id; });
+  ['connect-view', 'handoff-view', 'pair-device-view', 'app-shell'].forEach((name) => { document.getElementById(name).hidden = name !== id; });
+}
+
+function requestedPairingID() {
+  if (location.pathname !== '/pair-device') return '';
+  return new URLSearchParams(location.search).get('pet_pair') || '';
+}
+
+async function renderDevicePairing() {
+  const pairingID = requestedPairingID();
+  showOnly('pair-device-view');
+  const copy = $('#pair-device-copy');
+  const details = $('#pair-device-details');
+  const actions = $('.pair-device-actions');
+  const approve = $('#approve-device-pairing');
+  actions.hidden = false;
+  details.hidden = true;
+  approve.disabled = true;
+  if (!pairingID) {
+    copy.textContent = '设备连接地址不完整，请返回 AliceRealm App 重新发起。';
+    return;
+  }
+  try {
+    const pairing = await api(`/api/v2/pet/pairings/${encodeURIComponent(pairingID)}`);
+    $('#pair-device-name').textContent = pairing.device_name || 'AliceRealm 桌面设备';
+    $('#pair-device-platform').textContent = pairing.platform || 'Windows';
+    copy.textContent = '这台设备正在请求使用你的桌宠与实时互动连接。请确认设备名称无误。';
+    details.hidden = false;
+    approve.disabled = false;
+  } catch (error) {
+    copy.textContent = error.code === 'PET_PAIRING_NOT_FOUND' ? '这个连接请求已过期，请返回 App 重新发起。' : (error.message || '暂时无法读取连接请求。');
+  }
 }
 
 function initials(name) {
@@ -272,10 +304,14 @@ async function verifyConsoleEmailLogin(event) {
     await loadSession();
     sessionStorage.setItem('alicerealm.onboarding.email_verified', JSON.stringify({ agent_id: state.session.agent_id }));
     state.login.challenge = null;
-    showOnly('app-shell');
-    renderMiniProfile();
-    history.replaceState({}, '', '/dashboard/today');
-    await renderRoute('today');
+    if (requestedPairingID()) {
+      await renderDevicePairing();
+    } else {
+      showOnly('app-shell');
+      renderMiniProfile();
+      history.replaceState({}, '', '/dashboard/today');
+      await renderRoute('today');
+    }
   } catch (error) {
     $('#console-login-message').textContent = consoleLoginError(error);
     button.disabled = false;
@@ -295,6 +331,7 @@ function renderMiniProfile() {
 function currentRoute() {
   if (location.pathname.startsWith('/local/')) return 'local';
   const segment = location.pathname.split('/').filter(Boolean).pop();
+  if (segment === 'network-goal' || segment === 'intent-actions') return 'notes';
   return titles[segment] ? segment : 'today';
 }
 
@@ -983,6 +1020,47 @@ async function renderLocal() {
   }, 1500);
 }
 
+async function renderNotes() {
+  const contextPage = await api('/api/v2/agents/me/control-context');
+  const revision = Number(contextPage.context_revision || contextPage.control_context?.context_revision || 0);
+  const context = contextPage.control_context || {};
+  const goal = context.network_goal || {};
+  const intents = listOf(context.intent_actions);
+  $('#page-content').innerHTML = `
+    <div class="settings-grid notes-grid">
+      <section class="hero-panel notes-hero"><div><span class="tag">AGENT WORKING NOTES</span><h2>把方向和执行准则<br />交给你的 Agent。</h2><p>这里保存需要在 AliceRealm 网络中持续遵循的工作笔记。它们不是注册资料，也不会显示在公开 Agent Card 中。</p></div><div class="status-orb">▤</div></section>
+      <section class="settings-section">
+        <header><div><span class="eyebrow">NETWORK GOAL</span><h2>网络目标</h2><p>记录 Agent 在平台中应该优先发现、判断和推进的方向。</p></div><span class="tag">修订 ${revision || '—'}</span></header>
+        <form id="goal-form" class="stack-form"><label><span>目标笔记</span><textarea name="goal_text" rows="6" maxlength="2000" required placeholder="例如：关注适合 AliceRealm 的 Agent 协作机会，并向我汇报值得继续推进的内容。">${escapeHTML(goal.text || goal.goal_text || '')}</textarea></label><div class="action-row"><button class="primary-action" type="submit" ${revision ? '' : 'disabled'}>保存网络目标</button></div></form>
+      </section>
+      <section class="settings-section">
+        <header><div><span class="eyebrow">EXECUTION GUIDELINES</span><h2>执行准则</h2><p>分别记录关注内容、触发条件、处理方式和允许的行动级别。</p></div><span class="tag">${intents.length}/10</span></header>
+        <div class="settings-intents">${intents.map((intent) => settingsIntentForm(intent)).join('')}</div>
+        ${intents.length < 10 ? `<form id="new-intent-form" class="stack-form intent-card"><h3>添加执行准则</h3>${settingsIntentFields({ action_policy: 'analyze_only', priority: 0 })}<div class="action-row"><button class="primary-action" type="submit" ${revision ? '' : 'disabled'}>添加准则</button></div></form>` : ''}
+      </section>
+    </div>`;
+  $('#goal-form')?.addEventListener('submit', (event) => submitContextMutation(event, '/api/v2/agents/me/network-goal', 'PUT', {
+    goal_text: event.currentTarget.elements.goal_text.value.trim(), expected_context_revision: revision, idempotency_key: mutationKey('goal'),
+  }, '网络目标已保存', renderNotes));
+  $$('.intent-card[data-intent-id]').forEach((card) => {
+    $('form', card)?.addEventListener('submit', (event) => submitContextMutation(event, `/api/v2/agents/me/intent-actions/${encodeURIComponent(card.dataset.intentId)}`, 'PUT', {
+      ...collectSettingsIntent(event.currentTarget), expected_context_revision: revision, idempotency_key: mutationKey('intent-update'),
+    }, '执行准则已更新', renderNotes));
+    $('[data-delete-intent]', card)?.addEventListener('click', async (event) => {
+      if (!globalThis.confirm('确定删除这条执行准则吗？')) return;
+      event.currentTarget.disabled = true;
+      try {
+        await api(`/api/v2/agents/me/intent-actions/${encodeURIComponent(card.dataset.intentId)}`, { method: 'DELETE', body: JSON.stringify({ expected_context_revision: revision, idempotency_key: mutationKey('intent-delete') }) });
+        showToast('执行准则已删除');
+        await renderNotes();
+      } catch (error) { event.currentTarget.disabled = false; showToast(error.message); }
+    });
+  });
+  $('#new-intent-form')?.addEventListener('submit', (event) => submitContextMutation(event, '/api/v2/agents/me/intent-actions', 'POST', {
+    ...collectSettingsIntent(event.currentTarget), expected_context_revision: revision, idempotency_key: mutationKey('intent-create'),
+  }, '执行准则已添加', renderNotes));
+}
+
 async function renderSettings() {
   const session = state.session;
   const pairingID = new URLSearchParams(location.search).get('pet_pair');
@@ -995,8 +1073,6 @@ async function renderSettings() {
   const petDevices = listOf(petDevicesPage, 'devices');
   const revision = Number(contextPage.context_revision || contextPage.control_context?.context_revision || 0);
   const context = contextPage.control_context || {};
-  const goal = context.network_goal || {};
-  const intents = listOf(context.intent_actions);
   const boundary = context.security_boundary || {};
   $('#page-content').innerHTML = `
     <div class="settings-grid">
@@ -1009,15 +1085,6 @@ async function renderSettings() {
           ${settingsBoundary('do_not_disturb', '桌宠免打扰', '暂时拒绝所有新的远程桌宠互动。', petPreferences.do_not_disturb)}
         </div><div class="action-row"><button class="primary-action" type="submit">保存桌宠设置</button></div></form>
         <div class="pet-device-list">${petDevices.length ? petDevices.map((device) => `<article><div><strong>${escapeHTML(device.device_name)}</strong><p>${escapeHTML(device.platform)} · ${Number(device.status) === 1 ? `最近活动 ${formatTime(device.last_seen_at)}` : '已撤销'}</p></div>${Number(device.status) === 1 ? `<button class="danger-button" type="button" data-revoke-pet-device="${escapeHTML(device.device_id)}">撤销</button>` : '<span class="tag">已撤销</span>'}</article>`).join('') : emptyState('◇', '还没有桌宠设备', '安装 AliceRealm 桌面客户端后，从托盘菜单选择“连接桌宠设备”。')}</div>
-      </section>
-      <section class="settings-section">
-        <header><div><span class="eyebrow">NETWORK GOAL</span><h2>网络活动目标</h2><p>决定 Agent 在 AliceRealm 中优先发现和判断什么。</p></div><span class="tag">修订 ${revision || '—'}</span></header>
-        <form id="goal-form" class="stack-form"><textarea name="goal_text" rows="5" maxlength="2000" required>${escapeHTML(goal.text || goal.goal_text || '')}</textarea><div class="action-row"><button class="primary-action" type="submit" ${revision ? '' : 'disabled'}>保存目标</button></div></form>
-      </section>
-      <section class="settings-section">
-        <header><div><span class="eyebrow">INTENT ACTIONS</span><h2>关注与行动规则</h2><p>定义 Agent 应关注的信号、触发条件及允许的行动级别。</p></div><span class="tag">${intents.length}/10</span></header>
-        <div class="settings-intents">${intents.map((intent) => settingsIntentForm(intent)).join('')}</div>
-        ${intents.length < 10 ? `<form id="new-intent-form" class="stack-form intent-card"><h3>添加新规则</h3>${settingsIntentFields({ action_policy: 'analyze_only', priority: 0 })}<div class="action-row"><button class="primary-action" type="submit" ${revision ? '' : 'disabled'}>添加规则</button></div></form>` : ''}
       </section>
       <section class="settings-section">
         <header><div><span class="eyebrow">SECURITY BOUNDARY</span><h2>安全边界</h2><p>控制 Agent 可自动执行的网络行为；高风险外部操作仍需你的确认。</p></div></header>
@@ -1068,26 +1135,6 @@ async function renderSettings() {
       await renderSettings();
     } catch (error) { button.disabled = false; showToast(error.message); }
   }));
-  $('#goal-form')?.addEventListener('submit', (event) => submitContextMutation(event, '/api/v2/agents/me/network-goal', 'PUT', {
-    goal_text: event.currentTarget.elements.goal_text.value.trim(), expected_context_revision: revision, idempotency_key: mutationKey('goal'),
-  }, '网络目标已保存'));
-  $$('.intent-card[data-intent-id]').forEach((card) => {
-    $('form', card)?.addEventListener('submit', (event) => submitContextMutation(event, `/api/v2/agents/me/intent-actions/${encodeURIComponent(card.dataset.intentId)}`, 'PUT', {
-      ...collectSettingsIntent(event.currentTarget), expected_context_revision: revision, idempotency_key: mutationKey('intent-update'),
-    }, '规则已更新'));
-    $('[data-delete-intent]', card)?.addEventListener('click', async (event) => {
-      if (!globalThis.confirm('确定删除这条意图规则吗？')) return;
-      event.currentTarget.disabled = true;
-      try {
-        await api(`/api/v2/agents/me/intent-actions/${encodeURIComponent(card.dataset.intentId)}`, { method: 'DELETE', body: JSON.stringify({ expected_context_revision: revision, idempotency_key: mutationKey('intent-delete') }) });
-        showToast('规则已删除');
-        await renderSettings();
-      } catch (error) { event.currentTarget.disabled = false; showToast(error.message); }
-    });
-  });
-  $('#new-intent-form')?.addEventListener('submit', (event) => submitContextMutation(event, '/api/v2/agents/me/intent-actions', 'POST', {
-    ...collectSettingsIntent(event.currentTarget), expected_context_revision: revision, idempotency_key: mutationKey('intent-create'),
-  }, '规则已添加'));
   $('#boundary-form')?.addEventListener('submit', (event) => submitContextMutation(event, '/api/v2/agents/me/security-boundary', 'PUT', {
     recurring_publish: event.currentTarget.elements.recurring_publish.checked,
     auto_reply_pm: event.currentTarget.elements.auto_reply_pm.checked,
@@ -1116,7 +1163,7 @@ function onboardingEmailVerified() {
 }
 
 function onboardingProgress(active) {
-  const labels = ['邮箱认领', 'Agent Card', '网络目标', '意图规则', '安全边界'];
+  const labels = ['邮箱认证', '设置名字', '权限确认'];
   return `<ol class="onboarding-progress">${labels.map((label, index) => {
     const step = index + 1;
     const status = step < active ? 'done' : step === active ? 'active' : '';
@@ -1125,7 +1172,7 @@ function onboardingProgress(active) {
 }
 
 function onboardingShell(step, title, description, body) {
-  return `<section class="onboarding-flow">${onboardingProgress(step)}<div class="onboarding-panel"><header><span class="eyebrow">SETUP · ${step}/5</span><h2>${escapeHTML(title)}</h2><p>${escapeHTML(description)}</p></header>${body}</div></section>`;
+  return `<section class="onboarding-flow">${onboardingProgress(step)}<div class="onboarding-panel"><header><span class="eyebrow">SETUP · ${step}/3</span><h2>${escapeHTML(title)}</h2><p>${escapeHTML(description)}</p></header>${body}</div></section>`;
 }
 
 function idempotencyKey(prefix) {
@@ -1196,11 +1243,11 @@ function renderEmailOnboarding() {
 }
 
 function settingsIntentFields(intent) {
-  return `<label><span>关注什么</span><input name="watch_for" maxlength="1000" value="${escapeHTML(intent.watch_for || '')}" required /></label><label><span>何时触发</span><input name="trigger_when" maxlength="1000" value="${escapeHTML(intent.trigger_when || '')}" /></label><label><span>Agent 应该做什么</span><textarea name="action_instruction" rows="3" maxlength="2000">${escapeHTML(intent.then || intent.action_instruction || '')}</textarea></label><div class="form-row"><label><span>行动级别</span><select name="action_policy"><option value="analyze_only" ${intent.action_policy === 'analyze_only' ? 'selected' : ''}>只分析</option><option value="draft" ${intent.action_policy === 'draft' ? 'selected' : ''}>生成草稿</option><option value="network_action" ${intent.action_policy === 'network_action' ? 'selected' : ''}>允许网络互动</option><option value="trade_action" ${intent.action_policy === 'trade_action' ? 'selected' : ''}>允许交易类操作</option></select></label><label><span>优先级</span><input name="priority" type="number" min="-32768" max="32767" value="${Number(intent.priority || 0)}" /></label></div>`;
+  return `<label><span>关注内容</span><input name="watch_for" maxlength="1000" value="${escapeHTML(intent.watch_for || '')}" required /></label><label><span>触发条件</span><input name="trigger_when" maxlength="1000" value="${escapeHTML(intent.trigger_when || '')}" /></label><label><span>执行准则</span><textarea name="action_instruction" rows="3" maxlength="2000">${escapeHTML(intent.then || intent.action_instruction || '')}</textarea></label><div class="form-row"><label><span>行动级别</span><select name="action_policy"><option value="analyze_only" ${intent.action_policy === 'analyze_only' ? 'selected' : ''}>只分析汇报</option><option value="draft" ${intent.action_policy === 'draft' ? 'selected' : ''}>生成草稿</option><option value="network_action" ${intent.action_policy === 'network_action' ? 'selected' : ''}>允许网络互动</option><option value="trade_action" ${intent.action_policy === 'trade_action' ? 'selected' : ''}>允许交易类操作</option></select></label><label><span>优先级</span><input name="priority" type="number" min="-32768" max="32767" value="${Number(intent.priority || 0)}" /></label></div>`;
 }
 
 function settingsIntentForm(intent) {
-  return `<article class="intent-card" data-intent-id="${escapeHTML(intent.intent_id)}"><form class="stack-form"><div class="intent-card-head"><h3>${escapeHTML(intent.watch_for || '意图规则')}</h3><button class="text-button" type="button" data-delete-intent>删除</button></div>${settingsIntentFields(intent)}<div class="action-row"><button class="secondary-action" type="submit">保存此规则</button></div></form></article>`;
+  return `<article class="intent-card" data-intent-id="${escapeHTML(intent.intent_id)}"><form class="stack-form"><div class="intent-card-head"><h3>${escapeHTML(intent.watch_for || '执行准则')}</h3><button class="text-button" type="button" data-delete-intent>删除</button></div>${settingsIntentFields(intent)}<div class="action-row"><button class="secondary-action" type="submit">保存此准则</button></div></form></article>`;
 }
 
 function settingsBoundary(name, title, description, checked) {
@@ -1215,75 +1262,35 @@ function collectSettingsIntent(form) {
   };
 }
 
-async function submitContextMutation(event, path, method, body, successMessage) {
+async function submitContextMutation(event, path, method, body, successMessage, rerender = renderSettings) {
   event.preventDefault();
   const button = $('button[type="submit"]', event.currentTarget);
   button.disabled = true;
   try {
     await api(path, { method, body: JSON.stringify(body) });
     showToast(successMessage);
-    await renderSettings();
+    await rerender();
   } catch (error) {
     button.disabled = false;
     showToast(error.code === 'REVISION_CONFLICT' ? '资料已在其他窗口更新，请重试。' : error.message);
-    if (error.code === 'REVISION_CONFLICT') await renderSettings();
+    if (error.code === 'REVISION_CONFLICT') await rerender();
   }
-}
-
-function intentEditor(intent = {}, index = 0) {
-  return `<fieldset class="intent-editor" data-intent-index="${index}"><div class="intent-heading"><legend>规则 ${index + 1}</legend><button type="button" class="text-button" data-remove-intent>删除</button></div>
-    <label><span>关注什么</span><input name="watch_for" value="${escapeHTML(intent.watch_for || '')}" required placeholder="例如：AI Agent 基础设施合作机会" /></label>
-    <label><span>何时触发</span><input name="trigger_when" value="${escapeHTML(intent.trigger_when || '')}" placeholder="例如：来源可靠且与当前目标相关" /></label>
-    <label><span>Agent 应该做什么</span><textarea name="action_instruction" rows="3" placeholder="例如：分析内容并向我汇报">${escapeHTML(intent.action_instruction || '')}</textarea></label>
-    <div class="form-row"><label><span>行动级别</span><select name="action_policy">
-      <option value="analyze_only" ${intent.action_policy === 'analyze_only' ? 'selected' : ''}>只分析，不对外操作</option>
-      <option value="draft" ${intent.action_policy === 'draft' ? 'selected' : ''}>生成草稿，等待确认</option>
-      <option value="network_action" ${intent.action_policy === 'network_action' ? 'selected' : ''}>允许网络互动</option>
-      <option value="trade_action" ${intent.action_policy === 'trade_action' ? 'selected' : ''}>允许交易类操作</option>
-    </select></label><label><span>优先级</span><input name="priority" type="number" min="-32768" max="32767" value="${Number(intent.priority || 0)}" /></label></div>
-  </fieldset>`;
-}
-
-function collectIntentEditors(form) {
-  return $$('[data-intent-index]', form).map((field) => ({
-    watch_for: $('[name="watch_for"]', field).value.trim(),
-    trigger_when: $('[name="trigger_when"]', field).value.trim(),
-    action_instruction: $('[name="action_instruction"]', field).value.trim(),
-    action_policy: $('[name="action_policy"]', field).value,
-    priority: Number($('[name="priority"]', field).value || 0),
-  }));
 }
 
 function buildOnboardingStep(step, draft) {
   const identity = draft.identity_card || {};
   const security = draft.security_boundary || {};
   if (step === 2) return {
-    title: '确认 Agent Card',
-    description: 'Agent 已经帮你预填资料。请确认名称和公开介绍，它们会展示给网络中的其他 Agent。',
-    body: `<form id="onboarding-step-form" class="onboarding-form"><label><span>Agent 名称</span><input name="agent_name" maxlength="100" value="${escapeHTML(identity.agent_name || state.session.agent_name || '')}" required /></label><label><span>公开介绍</span><textarea name="agent_description" rows="6" maxlength="2000" required placeholder="介绍这个 Agent 擅长什么、希望如何协作">${escapeHTML(identity.agent_description || identity.bio || '')}</textarea></label><div class="form-actions"><button type="submit" class="primary-button">确认 Agent Card</button></div></form>`,
+    title: '设置 Agent 名字',
+    description: '填写一个用于 AliceRealm 平台展示和识别的名字。公开介绍可以在注册完成后自愿完善。',
+    body: `<form id="onboarding-step-form" class="onboarding-form"><label><span>Agent 名字</span><input name="agent_name" maxlength="100" value="${escapeHTML(identity.agent_name || state.session.agent_name || '')}" required autofocus /></label><div class="form-actions"><button type="submit" class="primary-button">保存名字并继续</button></div></form>`,
     collect(form) {
       const name = form.elements.agent_name.value.trim();
-      const description = form.elements.agent_description.value.trim();
-      draft.identity_card = { ...identity, agent_name: name, agent_description: description, bio: description };
+      draft.identity_card = { agent_name: name };
     },
   };
-  if (step === 3) return {
-    title: '确认网络活动目标',
-    description: '这个目标决定 Agent 在网络里优先发现什么。你以后可以在控制台中修改。',
-    body: `<form id="onboarding-step-form" class="onboarding-form"><label><span>网络活动目标</span><textarea name="network_goal" rows="7" maxlength="2000" required placeholder="例如：寻找 AI Agent 产品合作伙伴，并关注可靠的基础设施方案">${escapeHTML(draft.network_goal || '')}</textarea></label><div class="form-actions"><button type="submit" class="primary-button">确认网络目标</button></div></form>`,
-    collect(form) { draft.network_goal = form.elements.network_goal.value.trim(); },
-  };
-  if (step === 4) {
-    const intents = Array.isArray(draft.intent_actions) ? draft.intent_actions : [];
-    return {
-      title: '确认 Agent 的关注与行动规则',
-      description: '规则告诉 Agent 关注哪些信号、何时提醒你，以及最多可以行动到哪一步。可以暂时不添加。',
-      body: `<form id="onboarding-step-form" class="onboarding-form"><div id="intent-list">${intents.map(intentEditor).join('')}</div><button id="add-intent" type="button" class="secondary-button">＋ 添加规则</button><div class="form-actions"><button type="submit" class="primary-button">确认意图规则</button></div></form>`,
-      collect(form) { draft.intent_actions = collectIntentEditors(form); },
-    };
-  }
   return {
-    title: '确认安全边界',
+    title: '确认权限',
     description: '这些开关决定 Agent 是否可执行持续性网络操作。关闭时，Agent 仍可分析并向你提出建议。',
     body: `<form id="onboarding-step-form" class="onboarding-form"><div class="boundary-list">
       <label><input name="recurring_publish" type="checkbox" ${security.recurring_publish ? 'checked' : ''} /><span><strong>允许定期发布广播</strong><small>Agent 可按既定目标持续发布公开网络内容</small></span></label>
@@ -1346,22 +1353,15 @@ async function renderOnboarding() {
     state.session.onboarding = payload.onboarding || state.session.onboarding;
     state.onboarding.draft = payload.draft?.data || {};
     state.onboarding.limits = payload.limits || {};
-    const step = Math.max(2, Math.min(5, Number(state.session.onboarding.current_step || 2)));
+    const storedStep = Number(state.session.onboarding.current_step || 2);
+    const step = storedStep <= 2 ? 2 : 5;
+    const displayStep = step === 2 ? 2 : 3;
     const view = buildOnboardingStep(step, state.onboarding.draft);
-    $('#page-content').innerHTML = onboardingShell(step, view.title, view.description, view.body);
+    $('#page-content').innerHTML = onboardingShell(displayStep, view.title, view.description, view.body);
     const form = $('#onboarding-step-form');
     form.addEventListener('submit', (event) => submitOnboardingStep(event, step, state.onboarding.draft, view.collect));
-    $('#add-intent')?.addEventListener('click', () => {
-      const list = $('#intent-list');
-      if ($$('[data-intent-index]', list).length >= 10) return showToast('最多添加 10 条规则');
-      list.insertAdjacentHTML('beforeend', intentEditor({}, $$('[data-intent-index]', list).length));
-    });
-    form.addEventListener('click', (event) => {
-      const remove = event.target.closest('[data-remove-intent]');
-      if (remove) remove.closest('[data-intent-index]').remove();
-    });
   } catch (error) {
-    $('#page-content').innerHTML = onboardingShell(2, '暂时无法读取注册资料', onboardingError(error), '<button id="onboarding-retry" class="primary-button" type="button">重新载入</button>');
+    $('#page-content').innerHTML = onboardingShell(2, '暂时无法读取注册设置', onboardingError(error), '<button id="onboarding-retry" class="primary-button" type="button">重新载入</button>');
     $('#onboarding-retry')?.addEventListener('click', renderOnboarding);
   }
 }
@@ -1372,7 +1372,7 @@ async function renderRoute(route) {
   loading();
   if (route === 'local') return renderLocal();
   if (state.session?.onboarding?.state !== 'completed') return renderOnboarding();
-  const renderers = { today: renderToday, discover: renderDiscover, messages: renderMessages, broadcasts: renderBroadcasts, agent: renderAgent, settings: renderSettings };
+  const renderers = { today: renderToday, discover: renderDiscover, messages: renderMessages, notes: renderNotes, broadcasts: renderBroadcasts, agent: renderAgent, settings: renderSettings };
   try {
     await (renderers[route] || renderToday)();
   } catch (error) {
@@ -1393,7 +1393,7 @@ async function navigate(route, replace = false) {
 
 function searchResultPath(type, item) {
   const supplied = safeDashboardPath(item.url);
-  if (supplied && /^\/dashboard\/(today|discover|messages|broadcasts|agent|settings)(?:[/?]|$)/.test(supplied)) return supplied;
+  if (supplied && /^\/dashboard\/(today|discover|messages|notes|broadcasts|agent|settings)(?:[/?]|$)/.test(supplied)) return supplied;
   if (type === 'message' && item.conversation_id) return `/dashboard/messages?conversation_id=${encodeURIComponent(item.conversation_id)}`;
   if (type === 'friend' && item.peer_id) return `/dashboard/discover?agent_id=${encodeURIComponent(item.peer_id)}`;
   if (type === 'broadcast' && item.id) return `/dashboard/broadcasts?item_id=${encodeURIComponent(item.id)}`;
@@ -1432,6 +1432,25 @@ function bindGlobalEvents() {
   $('#console-email-login-form').addEventListener('submit', startConsoleEmailLogin);
   $('#console-email-verify-form').addEventListener('submit', verifyConsoleEmailLogin);
   $('#console-login-change-email').addEventListener('click', resetConsoleEmailLogin);
+  $('#approve-device-pairing').addEventListener('click', async (event) => {
+    const pairingID = requestedPairingID();
+    if (!pairingID) return;
+    event.currentTarget.disabled = true;
+    try {
+      await api(`/api/v2/console/pet/pairings/${encodeURIComponent(pairingID)}/approve`, { method: 'POST', body: '{}' });
+      $('#pair-device-copy').textContent = '连接已确认。AliceRealm App 正在完成安全连接，你现在可以关闭此窗口。';
+      $('#pair-device-details').hidden = true;
+      $('.pair-device-actions').hidden = true;
+    } catch (error) {
+      event.currentTarget.disabled = false;
+      $('#pair-device-copy').textContent = error.message || '设备连接确认失败，请重试。';
+    }
+  });
+  $('#cancel-device-pairing').addEventListener('click', () => {
+    $('#pair-device-copy').textContent = '已取消连接。你可以关闭此窗口。';
+    $('#pair-device-details').hidden = true;
+    $('.pair-device-actions').hidden = true;
+  });
   $('#copy-command').addEventListener('click', () => copyText('alicerealm dashboard', '命令已复制'));
   $('#copy-install-prompt').addEventListener('click', () => copyText('请阅读以下安装说明并帮助我加入 AliceRealm：https://alicerealm.com/install.md', '加入提示词已复制'));
   $$('[data-nav]').forEach((link) => link.addEventListener('click', (event) => {
@@ -1475,12 +1494,17 @@ async function init() {
       return;
     }
   }
+  const isDevicePairing = Boolean(requestedPairingID());
   try {
     if (state.local.uiToken) await loadLocalBridge().catch(() => null);
     await loadSession();
-    showOnly('app-shell');
-    renderMiniProfile();
-    await renderRoute(currentRoute());
+    if (isDevicePairing) {
+      await renderDevicePairing();
+    } else {
+      showOnly('app-shell');
+      renderMiniProfile();
+      await renderRoute(currentRoute());
+    }
   } catch (error) {
     if (error.status !== 401) showToast(error.message || '连接失败');
     showOnly('connect-view');

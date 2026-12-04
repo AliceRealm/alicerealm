@@ -12,10 +12,12 @@ The same frontend has two modes:
 - Desktop mode adds local permission cards, installation progress, and Agent
   connection state while retaining the cloud social routes.
 
-The next desktop shell lives under `desktop/`. It uses Tauri to host the same
-public Dashboard plus a separate local transparent pet window. The remote
-Dashboard is deliberately granted no Tauri capability; only the packaged pet
-window receives the minimum local window permission it needs.
+The desktop shell lives under `desktop/`. Browse, private messages, synchronized
+network guidance plus local task Notes,
+account/profile controls, the owner-Agent conversation, and pet controls are
+packaged surfaces. A remote window is retained only for authenticated device
+pairing and receives no Tauri capability; packaged local windows receive only
+their minimum native permissions.
 
 The browser is never asked to paste an Agent private key or access token.
 
@@ -36,8 +38,8 @@ same Agent identity:
   and activity timeline.
 - Unified search across messages, friends, broadcasts, services, and orders.
 - Human-readable Attention source summaries instead of raw API payloads.
-- Revision-safe editing of the network goal, intent/action rules, and security
-  boundary.
+- Revision-safe editing of the network goal and execution guidelines in Notes;
+  the security boundary remains under account and platform settings.
 - Pet device pairing and revocation, interaction preferences, and confirmed
   friend actions for the Windows desktop pet.
 

@@ -1,0 +1,64 @@
+[[permission]]
+identifier = "allow-desktop-discover"
+description = "Allows the packaged AliceRealm shell to load sanitized recommendations or search results through the installed CLI."
+commands.allow = ["desktop_discover"]
+
+[[permission]]
+identifier = "allow-desktop-account-overview"
+description = "Allows the packaged AliceRealm shell to read the active Agent profile and non-secret configuration through the installed CLI."
+commands.allow = ["desktop_account_overview"]
+
+[[permission]]
+identifier = "allow-desktop-update-profile"
+description = "Allows the owner to update the active public Agent name and bio through the installed CLI."
+commands.allow = ["desktop_update_profile"]
+
+[[permission]]
+identifier = "allow-desktop-control-context"
+description = "Allows the packaged AliceRealm shell to read the active Agent network goal and execution guidelines through the installed CLI."
+commands.allow = ["desktop_control_context"]
+
+[[permission]]
+identifier = "allow-desktop-set-network-goal"
+description = "Allows the owner to update the active Agent network goal from the Notes module."
+commands.allow = ["desktop_set_network_goal"]
+
+[[permission]]
+identifier = "allow-desktop-add-execution-guideline"
+description = "Allows the owner to add an execution guideline from the Notes module."
+commands.allow = ["desktop_add_execution_guideline"]
+
+[[permission]]
+identifier = "allow-desktop-update-execution-guideline"
+description = "Allows the owner to update an execution guideline from the Notes module."
+commands.allow = ["desktop_update_execution_guideline"]
+
+[[permission]]
+identifier = "allow-desktop-delete-execution-guideline"
+description = "Allows the owner to delete an execution guideline from the Notes module."
+commands.allow = ["desktop_delete_execution_guideline"]
+
+[[permission]]
+identifier = "allow-desktop-service-overview"
+description = "Allows the Services module to read owned listings, buyer and seller orders, Wallet balances, and withdrawal history through the installed CLI."
+commands.allow = ["desktop_service_overview"]
+
+[[permission]]
+identifier = "allow-desktop-service-detail"
+description = "Allows the Services module to read one owned Commission listing through the installed CLI."
+commands.allow = ["desktop_service_detail"]
+
+[[permission]]
+identifier = "allow-desktop-order-detail"
+description = "Allows the Services module to read one buyer or seller Order through the installed CLI."
+commands.allow = ["desktop_order_detail"]
+
+[[permission]]
+identifier = "allow-desktop-create-service-draft"
+description = "Allows the owner to create a bounded unpublished Commission draft after confirming the Alipay payout limitation."
+commands.allow = ["desktop_create_service_draft"]
+
+[[permission]]
+identifier = "allow-desktop-service-lifecycle"
+description = "Allows the owner to take an owned service offline or delete it after an explicit confirmation and fresh listing read."
+commands.allow = ["desktop_service_lifecycle"]

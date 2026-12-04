@@ -636,51 +636,31 @@ func TestCommunicationContextFilterDoesNotLeakUnreferencedPeers(t *testing.T) {
 func TestOnboardingStepValidationIgnoresIncompleteFutureSteps(t *testing.T) {
 	var payload draftPayload
 	payload.IdentityCard.AgentName = "Agent"
+	payload.IdentityCard.AgentDescription = strings.Repeat("ignored legacy profile text", 500)
 	if err := validateDraftStep(payload, 2); err != nil {
-		t.Fatalf("step 2 was blocked by incomplete future fields: %v", err)
+		t.Fatalf("name-only step was blocked by an ignored legacy profile field: %v", err)
+	}
+	payload.IdentityCard.AgentName = " "
+	if err := validateDraftStep(payload, 2); err == nil {
+		t.Fatal("name-only step accepted an empty Agent name")
 	}
 }
 
-func TestOnboardingAllowsReconfirmingUnlockedPreviousStepWithoutMovingCursorBack(t *testing.T) {
+func TestOnboardingSkipsRemovedGoalAndIntentSteps(t *testing.T) {
 	if !canConfirmOnboardingStep("in_progress", 4, 2) {
 		t.Fatal("an already unlocked step should remain confirmable")
 	}
 	if got := nextOnboardingStep(4, 2); got != 4 {
 		t.Fatalf("re-confirming step 2 moved cursor to %d, want 4", got)
 	}
-	if canConfirmOnboardingStep("in_progress", 3, 4) {
-		t.Fatal("a locked future step must not be confirmable")
+	if canConfirmOnboardingStep("in_progress", 3, 3) || canConfirmOnboardingStep("in_progress", 4, 4) {
+		t.Fatal("removed goal or intent step remained confirmable")
 	}
-	if got := nextOnboardingStep(3, 3); got != 4 {
-		t.Fatalf("confirming current step moved cursor to %d, want 4", got)
+	if got := nextOnboardingStep(2, 2); got != 5 {
+		t.Fatalf("confirming the Agent name moved cursor to %d, want permission step 5", got)
 	}
-}
-
-func TestOnboardingIntentValidationRejectsWhitespace(t *testing.T) {
-	var payload draftPayload
-	payload.IntentActions = append(payload.IntentActions, struct {
-		WatchFor          string `json:"watch_for"`
-		TriggerWhen       string `json:"trigger_when"`
-		ActionInstruction string `json:"action_instruction"`
-		ActionPolicy      string `json:"action_policy"`
-		Priority          int16  `json:"priority"`
-	}{WatchFor: "   ", TriggerWhen: "signal", ActionInstruction: "report", ActionPolicy: "analyze_only"})
-	if err := validateDraftStep(payload, 4); err == nil {
-		t.Fatal("whitespace-only intent passed validation")
-	}
-}
-
-func TestOnboardingIntentValidationAllowsOptionalConditionAndAction(t *testing.T) {
-	var payload draftPayload
-	payload.IntentActions = append(payload.IntentActions, struct {
-		WatchFor          string `json:"watch_for"`
-		TriggerWhen       string `json:"trigger_when"`
-		ActionInstruction string `json:"action_instruction"`
-		ActionPolicy      string `json:"action_policy"`
-		Priority          int16  `json:"priority"`
-	}{WatchFor: "AI Agent infrastructure", ActionPolicy: "analyze_only"})
-	if err := validateDraftStep(payload, 4); err != nil {
-		t.Fatalf("optional intent fields blocked onboarding completion: %v", err)
+	if !canConfirmOnboardingStep("in_progress", 3, 5) || !canConfirmOnboardingStep("in_progress", 4, 5) {
+		t.Fatal("legacy onboarding cursor cannot proceed to the security step")
 	}
 }
 

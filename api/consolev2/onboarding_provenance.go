@@ -310,7 +310,7 @@ func confirmStepProvenance(draft map[string]interface{}, provenance map[string]f
 	paths := onboardingDraftFieldPaths
 	switch step {
 	case 2:
-		paths = onboardingDraftFieldPaths[:12]
+		paths = onboardingDraftFieldPaths[:1]
 	case 3:
 		paths = onboardingDraftFieldPaths[16:17]
 	case 4:

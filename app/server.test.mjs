@@ -26,7 +26,7 @@ test.before(async () => {
 test.after(() => { appServer?.close(); api?.close(); });
 
 test('serves the user platform shell and SPA routes', async () => {
-  for (const path of ['/', '/dashboard/today', '/dashboard/handoff?ticket=test#nonce=test']) {
+  for (const path of ['/', '/dashboard/today', '/dashboard/handoff?ticket=test#nonce=test', '/pair-device?pet_pair=test']) {
     const response = await fetch(`http://127.0.0.1:${port}${path}`);
     assert.equal(response.status, 200);
     const shell = await response.text();

@@ -95,16 +95,20 @@ func TestConfirmStepProvenancePreservesOriginAndLocksAgentRetries(t *testing.T) 
 		"identity_card.geo": fieldSourceAgentUserContext,
 	}, 1)
 	confirmed := confirmStepProvenance(draft, provenance, 2, 2)
-	entry := confirmed["identity_card.geo"]
-	if entry.OriginSource != fieldSourceAgentUserContext || entry.ValueSource != fieldSourceAgentUserContext || !entry.HumanConfirmed {
+	entry := confirmed["identity_card.agent_name"]
+	if entry.OriginSource != fieldSourceAgentInferred || entry.ValueSource != fieldSourceAgentInferred || !entry.HumanConfirmed {
 		t.Fatalf("confirmation did not preserve origin: %#v", entry)
 	}
+	if confirmed["identity_card.geo"].HumanConfirmed {
+		t.Fatalf("removed registration field was confirmed: %#v", confirmed["identity_card.geo"])
+	}
 
-	retry := mustDraftObject(t, `{"identity_card":{"agent_name":"Atlas","geo":"SG"}}`)
+	retry := mustDraftObject(t, `{"identity_card":{"agent_name":"Agent overwrite","geo":"SG"}}`)
 	merged, _, blocked := mergeOnboardingDraft(draft, retry, confirmed, provenanceAgent, nil, 3)
+	name, _ := draftPathValue(merged, "identity_card.agent_name")
 	geo, _ := draftPathValue(merged, "identity_card.geo")
-	if geo != "CN" || !reflect.DeepEqual(blocked, []string{"identity_card.agent_name", "identity_card.geo"}) {
-		t.Fatalf("confirmed fields were not protected: geo=%v blocked=%v", geo, blocked)
+	if name != "Atlas" || geo != "SG" || !reflect.DeepEqual(blocked, []string{"identity_card.agent_name"}) {
+		t.Fatalf("only confirmed registration fields should be protected: name=%v geo=%v blocked=%v", name, geo, blocked)
 	}
 }
 

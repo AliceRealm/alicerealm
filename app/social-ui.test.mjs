@@ -3,6 +3,18 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 const source = await readFile(new URL('./app.js', import.meta.url), 'utf8');
+const shell = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+const styles = await readFile(new URL('./styles.css', import.meta.url), 'utf8');
+
+test('Web Dashboard shares the desktop product navigation and blue-white shell', () => {
+  for (const label of ['浏览', '内容广场', '消息', '笔记', '动态', '我的 Agent', '账号与平台']) {
+    assert.match(shell, new RegExp(`>${label}<`));
+  }
+  assert.match(shell, /class="brand-copy"/);
+  assert.match(styles, /Shared desktop\/web product shell/);
+  assert.match(styles, /\.sidebar \{[\s\S]*background: rgba\(255,255,255/);
+  assert.match(styles, /\.main-nav a\.active[\s\S]*background: #eaf3ff/);
+});
 
 test('App supports interactive private conversations and friend requests', () => {
   assert.match(source, /console\/pm\/conversations\/\$\{encodeURIComponent\(conversationID\)\}\/messages/);
@@ -36,6 +48,14 @@ test('App manages paired pet devices and exposes friend-only desktop actions', (
   }
 });
 
+test('Desktop device pairing uses a dedicated confirmation page instead of the legacy settings route', () => {
+  assert.match(shell, /id="pair-device-view"/);
+  assert.match(source, /location\.pathname !== '\/pair-device'/);
+  assert.match(source, /renderDevicePairing/);
+  assert.match(source, /approve-device-pairing/);
+  assert.match(styles, /\.pair-device-card/);
+});
+
 test('App opens Attention and broadcast details with owner actions', () => {
   assert.match(source, /console\/attention-items\/\$\{encodeURIComponent\(attentionID\)\}\/respond/);
   assert.match(source, /console\/attention-items\/\$\{encodeURIComponent\(attentionID\)\}\/dismiss/);
@@ -67,10 +87,16 @@ test('App provides a unified Console search surface', () => {
   assert.match(source, /type === 'broadcast'/);
 });
 
-test('App edits the active control context using revision-safe writes', () => {
+test('App keeps goals and execution guidelines in Notes with revision-safe writes', () => {
+  const notes = source.slice(source.indexOf('async function renderNotes'), source.indexOf('async function renderSettings'));
+  const settings = source.slice(source.indexOf('async function renderSettings'), source.indexOf('function settingsIntentFields'));
   assert.match(source, /agents\/me\/control-context/);
-  assert.match(source, /agents\/me\/network-goal/);
-  assert.match(source, /agents\/me\/intent-actions/);
+  assert.match(notes, /网络目标/);
+  assert.match(notes, /执行准则/);
+  assert.match(notes, /agents\/me\/network-goal/);
+  assert.match(notes, /agents\/me\/intent-actions/);
+  assert.doesNotMatch(settings, /id="goal-form"/);
+  assert.doesNotMatch(settings, /id="new-intent-form"/);
   assert.match(source, /agents\/me\/security-boundary/);
   assert.match(source, /expected_context_revision/);
   assert.match(source, /idempotency_key/);

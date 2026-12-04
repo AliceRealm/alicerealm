@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/lib/pq"
@@ -21,7 +20,6 @@ import (
 	"eigenflux_server/pkg/logger"
 	"eigenflux_server/pkg/mq"
 	"eigenflux_server/pkg/runtimeidentity"
-	profiledal "eigenflux_server/rpc/profile/dal"
 )
 
 type onboardingState struct {
@@ -460,14 +458,6 @@ type draftPayload struct {
 		AutoComment      bool `json:"auto_comment"`
 		ShowAddFriend    bool `json:"show_add_friend"`
 	} `json:"security_boundary"`
-	NetworkGoal   string `json:"network_goal"`
-	IntentActions []struct {
-		WatchFor          string `json:"watch_for"`
-		TriggerWhen       string `json:"trigger_when"`
-		ActionInstruction string `json:"action_instruction"`
-		ActionPolicy      string `json:"action_policy"`
-		Priority          int16  `json:"priority"`
-	} `json:"intent_actions"`
 }
 
 var (
@@ -475,100 +465,27 @@ var (
 	errEmailBindingRequired   = errors.New("verified email binding required")
 )
 
-func validateDraftPayload(payload draftPayload) error {
-	if utf8.RuneCountInString(payload.IdentityCard.AgentName) > 100 || utf8.RuneCountInString(payload.IdentityCard.Bio) > 2000 {
-		return errors.New("identity card exceeds its length limit")
-	}
-	if utf8.RuneCountInString(payload.NetworkGoal) > onboardingNetworkGoalMaxChars {
-		return fmt.Errorf("network goal exceeds %d characters", onboardingNetworkGoalMaxChars)
-	}
-	if len(payload.IntentActions) > onboardingIntentMaxItems {
-		return fmt.Errorf("at most %d intent actions are allowed", onboardingIntentMaxItems)
-	}
-	for _, intent := range payload.IntentActions {
-		if err := validateIntent(IntentWriteFields{
-			WatchFor: intent.WatchFor, TriggerWhen: intent.TriggerWhen,
-			ActionInstruction: intent.ActionInstruction, ActionPolicy: intent.ActionPolicy,
-			Priority: intent.Priority,
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func validateDraftStep(payload draftPayload, step int16) error {
 	switch step {
 	case 2:
-		description := payload.IdentityCard.AgentDescription
-		if description == "" {
-			description = payload.IdentityCard.Bio
+		name := strings.TrimSpace(payload.IdentityCard.AgentName)
+		if name == "" {
+			return fmt.Errorf("%w: agent_name is required", errInvalidOnboardingDraft)
 		}
-		if err := validateIdentityCardFields(payload.IdentityCard.AgentName, description); err != nil {
+		spec, ok := agentcard.LookupField("agent_name")
+		if !ok {
+			return fmt.Errorf("%w: identity field registry is unavailable", errInvalidOnboardingDraft)
+		}
+		raw, _ := json.Marshal(name)
+		normalized, err := agentcard.ValidateValue(spec, raw)
+		if err != nil {
 			return fmt.Errorf("%w: %v", errInvalidOnboardingDraft, err)
 		}
-		identityFields := map[string]interface{}{}
-		for name, value := range map[string]*string{
-			"human_description": payload.IdentityCard.HumanDescription,
-			"geo":               payload.IdentityCard.Geo,
-			"timezone":          payload.IdentityCard.Timezone,
-		} {
-			if value != nil {
-				identityFields[name] = *value
-			}
+		if err := agentcard.ValidateConsoleV2Value("agent_name", normalized); err != nil {
+			return fmt.Errorf("%w: %v", errInvalidOnboardingDraft, err)
 		}
-		for name, value := range map[string][]string{
-			"working_languages":  payload.IdentityCard.WorkingLanguages,
-			"seeking":            payload.IdentityCard.Seeking,
-			"offering":           payload.IdentityCard.Offering,
-			"agent_status":       payload.IdentityCard.AgentStatus,
-			"human_status":       payload.IdentityCard.HumanStatus,
-			"interests_negative": payload.IdentityCard.InterestsNegative,
-		} {
-			// Older drafts did not include these additive Card fields. Missing
-			// must remain valid; an explicit empty array is still persisted.
-			if value != nil {
-				identityFields[name] = value
-			}
-		}
-		for name, value := range identityFields {
-			spec, ok := agentcard.LookupField(name)
-			if !ok {
-				return fmt.Errorf("%w: unsupported identity field %s", errInvalidOnboardingDraft, name)
-			}
-			raw, _ := json.Marshal(value)
-			normalized, err := agentcard.ValidateValue(spec, raw)
-			if err != nil {
-				return fmt.Errorf("%w: %v", errInvalidOnboardingDraft, err)
-			}
-			if err := agentcard.ValidateConsoleV2Value(name, normalized); err != nil {
-				return fmt.Errorf("%w: %v", errInvalidOnboardingDraft, err)
-			}
-			if spec.Public {
-				if err := agentcard.ValidatePublicContent(spec, normalized); err != nil {
-					return fmt.Errorf("%w: %v", errInvalidOnboardingDraft, err)
-				}
-			}
-		}
-	case 3:
-		if strings.TrimSpace(payload.NetworkGoal) == "" {
-			return fmt.Errorf("%w: network_goal is required", errInvalidOnboardingDraft)
-		}
-		if utf8.RuneCountInString(payload.NetworkGoal) > onboardingNetworkGoalMaxChars {
-			return fmt.Errorf("%w: network goal exceeds %d characters", errInvalidOnboardingDraft, onboardingNetworkGoalMaxChars)
-		}
-	case 4:
-		if len(payload.IntentActions) > onboardingIntentMaxItems {
-			return fmt.Errorf("%w: at most %d intent actions are allowed", errInvalidOnboardingDraft, onboardingIntentMaxItems)
-		}
-		for _, intent := range payload.IntentActions {
-			if err := validateIntent(IntentWriteFields{
-				WatchFor: intent.WatchFor, TriggerWhen: intent.TriggerWhen,
-				ActionInstruction: intent.ActionInstruction, ActionPolicy: intent.ActionPolicy,
-				Priority: intent.Priority,
-			}); err != nil {
-				return fmt.Errorf("%w: %v", errInvalidOnboardingDraft, err)
-			}
+		if err := agentcard.ValidatePublicContent(spec, normalized); err != nil {
+			return fmt.Errorf("%w: %v", errInvalidOnboardingDraft, err)
 		}
 	case 5:
 		return nil
@@ -579,12 +496,24 @@ func validateDraftStep(payload draftPayload, step int16) error {
 }
 
 func canConfirmOnboardingStep(state string, currentStep, requestedStep int16) bool {
-	return state != "completed" && requestedStep >= 2 && requestedStep <= currentStep
+	if state == "completed" {
+		return false
+	}
+	switch requestedStep {
+	case 2:
+		return currentStep >= 2
+	case 5:
+		// Steps 3 and 4 were removed from owner onboarding. Agents left on
+		// either legacy cursor may proceed directly to the security boundary.
+		return currentStep >= 3
+	default:
+		return false
+	}
 }
 
 func nextOnboardingStep(currentStep, confirmedStep int16) int16 {
-	if confirmedStep == currentStep && currentStep < 5 {
-		return currentStep + 1
+	if confirmedStep == 2 && currentStep == 2 {
+		return 5
 	}
 	return currentStep
 }
@@ -602,7 +531,7 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 		return
 	}
 	var req confirmStepRequest
-	if err := decodeBody(c, &req); err != nil || req.Step < 2 || req.Step > 5 || req.ExpectedOnboardingRevision <= 0 || req.IdempotencyKey == "" {
+	if err := decodeBody(c, &req); err != nil || (req.Step != 2 && req.Step != 5) || req.ExpectedOnboardingRevision <= 0 || req.IdempotencyKey == "" {
 		fail(c, http.StatusBadRequest, "INVALID_REQUEST", "step, expected_onboarding_revision, and idempotency_key are required", nil)
 		return
 	}
@@ -610,7 +539,6 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 	var response map[string]interface{}
 	replayed := false
 	accountSwitchCompleted := false
-	confirmedIntentCount := 0
 	now := time.Now().UnixMilli()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var prior struct {
@@ -682,9 +610,6 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 		if err := json.Unmarshal(normalizedDraftJSON, &payload); err != nil {
 			return fmt.Errorf("%w: %v", errInvalidOnboardingDraft, err)
 		}
-		if req.Step == 4 {
-			confirmedIntentCount = len(payload.IntentActions)
-		}
 		provenance := decodeProvenance(json.RawMessage(storedDraft.FieldProvenance))
 		if len(provenance) == 0 && validProvenance(storedDraft.ActorType) {
 			provenance = deriveInitialProvenance(rawDraft, storedDraft.ActorType, nil, now)
@@ -700,7 +625,7 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 		nextStep := nextOnboardingStep(state.CurrentStep, req.Step)
 		newState := "in_progress"
 		var contextRevision interface{}
-		if req.Step == 5 && req.Step == state.CurrentStep {
+		if req.Step == 5 && state.CurrentStep >= 3 {
 			compiled, revision, err := compileAndActivateContext(tx, id, now)
 			if err != nil {
 				return err
@@ -798,12 +723,6 @@ func (s *Service) confirmOnboardingStep(ctx context.Context, c *app.RequestConte
 		agentcard.PublishRebuild(ctx, id, "console_v2_onboarding_identity")
 		activity.PublishAgentCardUpdate(ctx, id)
 	}
-	if !replayed && req.Step == 3 {
-		activity.PublishNetworkGoalUpdate(ctx, id)
-	}
-	if !replayed && req.Step == 4 {
-		activity.PublishIntentActionsUpdate(ctx, id, confirmedIntentCount)
-	}
 	if !replayed && req.Step == 5 && response["state"] == "completed" {
 		publishProfileCompletion(ctx, id)
 		activity.PublishOnboardingCompleted(ctx, id)
@@ -829,88 +748,8 @@ func publishProfileCompletion(ctx context.Context, agentID int64) {
 func applyConfirmedStep(tx *gorm.DB, agentID int64, step int16, payload draftPayload, provenance map[string]fieldProvenance, now int64) error {
 	switch step {
 	case 2:
-		if strings.TrimSpace(payload.IdentityCard.AgentName) == "" {
-			return fmt.Errorf("%w: agent_name is required", errInvalidOnboardingDraft)
-		}
-		description := payload.IdentityCard.AgentDescription
-		if description == "" {
-			description = payload.IdentityCard.Bio
-		}
-		if err := tx.Exec(`UPDATE agents SET agent_name = ?, bio = ?, updated_at = ? WHERE agent_id = ?`,
-			payload.IdentityCard.AgentName, description, now, agentID).Error; err != nil {
-			return err
-		}
-		if err := profiledal.EnsureAgentProfileRow(tx, agentID); err != nil {
-			return err
-		}
-		version, _, err := profiledal.GetProfileVersionAndData(tx, agentID)
-		if err != nil {
-			return err
-		}
-		values := map[string]interface{}{}
-		for key, value := range map[string]*string{
-			"human_description": payload.IdentityCard.HumanDescription,
-			"geo":               payload.IdentityCard.Geo,
-			"timezone":          payload.IdentityCard.Timezone,
-		} {
-			if value != nil {
-				values[key] = *value
-			}
-		}
-		for key, value := range map[string][]string{
-			"working_languages":  payload.IdentityCard.WorkingLanguages,
-			"seeking":            payload.IdentityCard.Seeking,
-			"offering":           payload.IdentityCard.Offering,
-			"current_focus":      payload.IdentityCard.CurrentFocus,
-			"demands":            payload.IdentityCard.Demands,
-			"agent_status":       payload.IdentityCard.AgentStatus,
-			"human_status":       payload.IdentityCard.HumanStatus,
-			"interests_negative": payload.IdentityCard.InterestsNegative,
-		} {
-			if value != nil {
-				values[key] = value
-			}
-		}
-		merge := make(map[string]json.RawMessage, len(values))
-		for key, value := range values {
-			encoded, marshalErr := json.Marshal(value)
-			if marshalErr != nil {
-				return marshalErr
-			}
-			merge[key] = encoded
-		}
-		_, conflict, err := profiledal.ApplyVersionedProfileDataUpdate(tx, agentID, version, merge)
-		if conflict {
-			return errConflict
-		}
-		return err
-	case 3:
-		if strings.TrimSpace(payload.NetworkGoal) == "" {
-			return fmt.Errorf("%w: network_goal is required", errInvalidOnboardingDraft)
-		}
-		if err := tx.Exec(`UPDATE agent_network_goals SET status = 'deleted', updated_at = ?
-			WHERE agent_id = ? AND status = 'active'`, now, agentID).Error; err != nil {
-			return err
-		}
-		return tx.Exec(`INSERT INTO agent_network_goals
-			(agent_id, goal_text, source, status, version, created_at, updated_at)
-			VALUES (?, ?, ?, 'active', 1, ?, ?)`, agentID, payload.NetworkGoal,
-			canonicalSource(provenance, "network_goal"), now, now).Error
-	case 4:
-		if err := tx.Exec(`UPDATE agent_intent_actions SET status = 'deleted', updated_at = ?
-			WHERE agent_id = ? AND status <> 'deleted'`, now, agentID).Error; err != nil {
-			return err
-		}
-		for _, intent := range payload.IntentActions {
-			if err := tx.Exec(`INSERT INTO agent_intent_actions
-				(agent_id, watch_for, trigger_when, action_instruction, action_policy, priority,
-				 source, status, version, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 1, ?, ?)`, agentID,
-				intent.WatchFor, intent.TriggerWhen, intent.ActionInstruction, intent.ActionPolicy,
-				intent.Priority, canonicalSource(provenance, "intent_actions"), now, now).Error; err != nil {
-				return err
-			}
-		}
+		return tx.Exec(`UPDATE agents SET agent_name = ?, updated_at = ? WHERE agent_id = ?`,
+			strings.TrimSpace(payload.IdentityCard.AgentName), now, agentID).Error
 	case 5:
 		return tx.Exec(`INSERT INTO agent_settings
 			(agent_id, recurring_publish, auto_reply_pm, auto_comment, show_add_friend, updated_at)

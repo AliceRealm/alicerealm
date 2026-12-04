@@ -18,7 +18,7 @@
         </div>
       </header>
 
-      <section class="update-card pet-control-card" aria-labelledby="pet-control-title">
+      <section id="desktop-settings-pet" class="update-card pet-control-card" aria-labelledby="pet-control-title">
         <div class="card-heading">
           <div>
             <p class="section-label">DESKTOP PET</p>
@@ -86,7 +86,7 @@
                 <h3 id="codex-hook-title">Codex 对话与兼容连接</h3>
                 <span id="codex-hook-state">正在检查…</span>
               </div>
-              <p>推荐直接在 AliceRealm App 内启动 Codex。对话、权限确认和桌宠状态会使用 Codex app-server 的正式协议。</p>
+              <p>AliceRealm App 启动后会自动连接 Alice。对话、权限确认和桌宠状态会使用 Codex app-server 的正式协议。</p>
               <div class="appearance-actions"><button id="open-codex-agent" class="primary" type="button">打开 Agent 对话</button></div>
               <p id="codex-hook-copy">Hook 只用于兼容在 AliceRealm 之外单独打开的 Codex 窗口。</p>
               <code id="codex-hook-command" class="agent-hook-command"></code>
@@ -98,7 +98,7 @@
         <p class="pet-control-help">连接后，好友和已授权的本机 Agent 才能按你的权限设置发起桌宠互动。鼠标穿透开启时，请回到这里或托盘菜单恢复拖动。</p>
       </section>
 
-      <section class="update-card approval-card" aria-labelledby="approval-title">
+      <section id="desktop-settings-approvals" class="update-card approval-card" aria-labelledby="approval-title">
         <div class="card-heading">
           <div>
             <p class="section-label">AGENT APPROVAL</p>
@@ -110,7 +110,7 @@
         <div id="approval-list" class="approval-list" aria-live="polite"></div>
       </section>
 
-      <section class="update-card" aria-labelledby="update-title">
+      <section id="desktop-settings-update" class="update-card" aria-labelledby="update-title">
         <div class="card-heading">
           <div>
             <p class="section-label">应用更新</p>

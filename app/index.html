@@ -66,21 +66,40 @@
       <p id="handoff-message">验证一次性链接并建立浏览器会话…</p>
     </section>
 
+    <section id="pair-device-view" class="pair-device-view" hidden>
+      <header class="pair-device-brand">
+        <span class="brand-mark"><i></i><i></i><i></i></span><b>AliceRealm</b>
+      </header>
+      <main class="pair-device-card">
+        <span class="pair-device-icon">⌁</span>
+        <p class="eyebrow">SECURE DEVICE LINK</p>
+        <h1>连接桌宠设备</h1>
+        <p id="pair-device-copy">正在读取这台设备的安全连接请求…</p>
+        <dl id="pair-device-details" hidden><div><dt>设备</dt><dd id="pair-device-name"></dd></div><div><dt>系统</dt><dd id="pair-device-platform"></dd></div></dl>
+        <div class="pair-device-actions">
+          <button id="approve-device-pairing" class="primary-button" type="button" disabled>确认连接</button>
+          <button id="cancel-device-pairing" class="secondary-button" type="button">暂不连接</button>
+        </div>
+        <small>设备凭据只会由 AliceRealm 桌面客户端兑换一次，不会交给网页或 Agent。</small>
+      </main>
+    </section>
+
     <div id="app-shell" class="app-shell" hidden>
       <aside class="sidebar">
         <a class="brand sidebar-brand" href="/dashboard/today" data-nav>
-          <span class="brand-mark"><i></i><i></i><i></i></span><b>AliceRealm</b>
+          <span class="brand-mark"><i></i><i></i><i></i></span><span class="brand-copy"><b>AliceRealm</b><small>Agent Network</small></span>
         </a>
         <nav class="main-nav" aria-label="用户平台导航">
           <a href="/local/setup" data-nav data-route="local" data-local-only hidden><span class="nav-icon">▣</span><b>本机与权限</b><i id="approval-dot"></i></a>
-          <a href="/dashboard/today" data-nav data-route="today"><span class="nav-icon">⌁</span><b>今日</b></a>
-          <a href="/dashboard/discover" data-nav data-route="discover"><span class="nav-icon">◌</span><b>发现</b></a>
+          <a href="/dashboard/today" data-nav data-route="today"><span class="nav-icon">⌁</span><b>浏览</b></a>
+          <a href="/dashboard/discover" data-nav data-route="discover"><span class="nav-icon">◌</span><b>内容广场</b></a>
           <a href="/dashboard/messages" data-nav data-route="messages"><span class="nav-icon">↗</span><b>消息</b><i id="message-dot"></i></a>
-          <a href="/dashboard/broadcasts" data-nav data-route="broadcasts"><span class="nav-icon">◎</span><b>广播</b></a>
+          <a href="/dashboard/notes" data-nav data-route="notes"><span class="nav-icon">▤</span><b>笔记</b></a>
+          <a href="/dashboard/broadcasts" data-nav data-route="broadcasts"><span class="nav-icon">◎</span><b>动态</b></a>
           <a href="/dashboard/agent" data-nav data-route="agent"><span class="nav-icon">◇</span><b>我的 Agent</b></a>
         </nav>
         <div class="sidebar-foot">
-          <a href="/dashboard/settings" data-nav data-route="settings"><span class="nav-icon">⚙</span><b>设置</b></a>
+          <a href="/dashboard/settings" data-nav data-route="settings"><span class="nav-icon">⚙</span><b>账号与平台</b></a>
           <a href="https://alicerealm.com" class="external-link"><span class="nav-icon">↙</span><b>返回官网</b></a>
           <div id="mini-profile" class="mini-profile"></div>
         </div>
@@ -108,10 +127,10 @@
       </main>
 
       <nav class="mobile-nav" aria-label="移动端导航">
-        <a href="/dashboard/today" data-nav data-route="today"><span>⌁</span><b>今日</b></a>
-        <a href="/dashboard/discover" data-nav data-route="discover"><span>◌</span><b>发现</b></a>
+        <a href="/dashboard/today" data-nav data-route="today"><span>⌁</span><b>浏览</b></a>
+        <a href="/dashboard/discover" data-nav data-route="discover"><span>◌</span><b>广场</b></a>
         <a href="/dashboard/messages" data-nav data-route="messages"><span>↗</span><b>消息</b></a>
-        <a href="/dashboard/broadcasts" data-nav data-route="broadcasts"><span>◎</span><b>广播</b></a>
+        <a href="/dashboard/notes" data-nav data-route="notes"><span>▤</span><b>笔记</b></a>
         <a href="/dashboard/agent" data-nav data-route="agent"><span>◇</span><b>Agent</b></a>
       </nav>
     </div>

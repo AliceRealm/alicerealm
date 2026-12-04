@@ -64,7 +64,7 @@ function proxyAPI(request, response, url) {
 
 function resolveAsset(pathname) {
   const requested = pathname.replace(/^\/+/, '');
-  if (!requested || pathname.startsWith('/dashboard') || pathname.startsWith('/local/')) return join(root, 'index.html');
+  if (!requested || pathname === '/pair-device' || pathname.startsWith('/dashboard') || pathname.startsWith('/local/')) return join(root, 'index.html');
   const safePath = normalize(requested).replace(/^(\.\.(\/|\\|$))+/, '');
   const candidate = join(root, safePath);
   if (!candidate.startsWith(root) || !existsSync(candidate) || !statSync(candidate).isFile()) return null;

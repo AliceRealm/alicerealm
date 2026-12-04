@@ -1,16 +1,24 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
 
 const runtimeState = document.querySelector('.runtime-state');
 const runtimeLabel = document.querySelector('#runtime-label');
-const conversationTitle = document.querySelector('#conversation-title');
+const agentLayout = document.querySelector('#agent-layout');
+const threadPanel = document.querySelector('#thread-panel');
+const approvalPanel = document.querySelector('#approval-panel');
+const toggleThreadsButton = document.querySelector('#toggle-threads');
+const toggleControlsButton = document.querySelector('#toggle-controls');
+const controlCount = document.querySelector('#control-count');
+const toggleAgentMenuButton = document.querySelector('#toggle-agent-menu');
+const agentMoreMenu = document.querySelector('#agent-more-menu');
 const threadList = document.querySelector('#thread-list');
 const refreshThreadsButton = document.querySelector('#refresh-threads');
 const newThreadButton = document.querySelector('#new-thread');
-const setupCard = document.querySelector('#setup-card');
-const workspacePath = document.querySelector('#workspace-path');
-const startRuntimeButton = document.querySelector('#start-runtime');
-const setupError = document.querySelector('#setup-error');
+const authorizeProjectButton = document.querySelector('#authorize-project');
+const projectAccess = document.querySelector('#project-access');
+const projectAccessCopy = document.querySelector('#project-access-copy');
+const clearProjectAccessButton = document.querySelector('#clear-project-access');
 const messageList = document.querySelector('#message-list');
 const composer = document.querySelector('#composer');
 const messageInput = document.querySelector('#message-input');
@@ -25,6 +33,19 @@ const turnDiffCard = document.querySelector('#turn-diff-card');
 const turnDiff = document.querySelector('#turn-diff');
 
 let latest = null;
+let pendingProjectPath = null;
+let lastPendingCount = 0;
+
+function setPanel(panel, open) {
+  const isThreads = panel === 'threads';
+  const target = isThreads ? threadPanel : approvalPanel;
+  const button = isThreads ? toggleThreadsButton : toggleControlsButton;
+  const className = isThreads ? 'threads-open' : 'controls-open';
+  target.hidden = !open;
+  agentLayout.classList.toggle(className, open);
+  button.classList.toggle('active', open);
+  button.setAttribute('aria-expanded', String(open));
+}
 
 function node(name, className, text) {
   const value = document.createElement(name);
@@ -37,7 +58,7 @@ function renderMessages(messages) {
   const nearBottom = messageList.scrollHeight - messageList.scrollTop - messageList.clientHeight < 80;
   messageList.replaceChildren();
   if (!messages.length) {
-    messageList.append(node('p', 'message-empty', '这里会显示你与 Codex 的对话、执行命令和实时进度。'));
+    messageList.append(node('p', 'message-empty', '这里会显示你与 Alice 的对话、执行命令和实时进度。'));
     return;
   }
   for (const message of messages) {
@@ -290,23 +311,23 @@ function render(snapshot) {
   latest = snapshot;
   runtimeState.dataset.status = snapshot.status;
   const labels = {
-    disconnected: '尚未连接', starting: '正在启动', ready: '已连接', working: '正在执行',
-    thinking: '正在回复', waiting: '等待确认', completed: '已完成', error: '连接异常',
+    disconnected: '正在连接 Alice', starting: '正在连接 Alice', ready: 'Alice 已连接', working: 'Alice 正在执行',
+    thinking: 'Alice 正在回复', waiting: 'Alice 等待确认', completed: 'Alice 已连接', error: 'Alice 连接异常',
   };
   runtimeLabel.textContent = labels[snapshot.status] || snapshot.status;
   statusCopy.textContent = snapshot.statusMessage;
   const connected = Boolean(snapshot.threadId);
   const runtimeStarted = Boolean(snapshot.binary) && snapshot.status !== 'disconnected';
-  setupCard.hidden = runtimeStarted;
-  if (!workspacePath.value && snapshot.cwd) workspacePath.value = snapshot.cwd;
   const busy = Boolean(snapshot.turnId) || ['starting', 'working', 'thinking', 'waiting'].includes(snapshot.status);
+  composer.dataset.busy = String(busy);
+  composer.classList.toggle('busy', busy);
+  messageInput.placeholder = busy ? 'Alice 正在处理当前消息，完成后可继续发送…' : '给 Alice 发送消息…';
   messageInput.disabled = !connected || busy;
   sendButton.disabled = !connected || busy;
+  authorizeProjectButton.disabled = !connected || busy;
   interruptButton.hidden = !snapshot.turnId;
   refreshThreadsButton.disabled = !runtimeStarted;
   newThreadButton.disabled = !connected || busy;
-  const active = (snapshot.threads || []).find((thread) => thread.id === snapshot.threadId);
-  conversationTitle.textContent = active?.name || active?.preview || (snapshot.model ? `Codex · ${snapshot.model}` : '和 Codex 一起工作');
   renderThreads(snapshot.threads || [], snapshot.threadId);
   renderMessages(snapshot.messages || []);
   renderApprovals(snapshot.approvals || []);
@@ -314,20 +335,46 @@ function render(snapshot) {
   renderElicitations(snapshot.elicitations || []);
   turnDiffCard.hidden = !snapshot.turnDiff;
   turnDiff.textContent = snapshot.turnDiff || '';
-  approvalCount.textContent = `${(snapshot.approvals?.length || 0) + (snapshot.inputRequests?.length || 0) + (snapshot.elicitations?.length || 0)} 项等待处理`;
+  const pendingCount = (snapshot.approvals?.length || 0) + (snapshot.inputRequests?.length || 0) + (snapshot.elicitations?.length || 0);
+  approvalCount.textContent = `${pendingCount} 项等待处理`;
+  controlCount.textContent = String(pendingCount);
+  controlCount.hidden = pendingCount === 0;
+  if (pendingCount > 0 && lastPendingCount === 0) setPanel('controls', true);
+  if (pendingCount === 0) setPanel('controls', false);
+  lastPendingCount = pendingCount;
 }
 
-startRuntimeButton.addEventListener('click', async () => {
-  startRuntimeButton.disabled = true;
-  setupError.hidden = true;
-  try {
-    render(await invoke('codex_start_runtime', { cwd: workspacePath.value }));
-  } catch (error) {
-    setupError.textContent = String(error);
-    setupError.hidden = false;
-  } finally {
-    startRuntimeButton.disabled = false;
-  }
+function renderProjectAccess() {
+  projectAccess.hidden = !pendingProjectPath;
+  projectAccessCopy.textContent = pendingProjectPath
+    ? `仅下一项任务可使用：${pendingProjectPath}`
+    : '';
+  authorizeProjectButton.textContent = pendingProjectPath ? '更换项目文件夹' : '授权项目文件夹';
+}
+
+authorizeProjectButton.addEventListener('click', async () => {
+  agentMoreMenu.hidden = true;
+  toggleAgentMenuButton.classList.remove('active');
+  toggleAgentMenuButton.setAttribute('aria-expanded', 'false');
+  const selected = await open({ directory: true, multiple: false, title: '授权 Alice 使用一个项目文件夹' });
+  if (!selected) return;
+  pendingProjectPath = selected;
+  renderProjectAccess();
+  messageInput.focus();
+});
+
+toggleThreadsButton.addEventListener('click', () => setPanel('threads', threadPanel.hidden));
+toggleControlsButton.addEventListener('click', () => setPanel('controls', approvalPanel.hidden));
+toggleAgentMenuButton.addEventListener('click', () => {
+  const openMenu = agentMoreMenu.hidden;
+  agentMoreMenu.hidden = !openMenu;
+  toggleAgentMenuButton.classList.toggle('active', openMenu);
+  toggleAgentMenuButton.setAttribute('aria-expanded', String(openMenu));
+});
+
+clearProjectAccessButton.addEventListener('click', () => {
+  pendingProjectPath = null;
+  renderProjectAccess();
 });
 
 refreshThreadsButton.addEventListener('click', async () => {
@@ -342,7 +389,7 @@ refreshThreadsButton.addEventListener('click', async () => {
 newThreadButton.addEventListener('click', async () => {
   newThreadButton.disabled = true;
   try {
-    render(await invoke('codex_new_thread', { cwd: latest?.cwd || workspacePath.value }));
+    render(await invoke('codex_new_thread', { cwd: '' }));
   } catch (error) {
     statusCopy.textContent = String(error);
     newThreadButton.disabled = false;
@@ -355,8 +402,10 @@ composer.addEventListener('submit', async (event) => {
   if (!message) return;
   messageInput.disabled = sendButton.disabled = true;
   try {
-    render(await invoke('codex_start_turn', { message }));
+    render(await invoke('codex_start_turn', { message, cwd: pendingProjectPath }));
     messageInput.value = '';
+    pendingProjectPath = null;
+    renderProjectAccess();
   } catch (error) {
     statusCopy.textContent = String(error);
     messageInput.disabled = sendButton.disabled = false;
@@ -385,8 +434,13 @@ const stopRuntime = await listen('codex-runtime', (event) => render(event.payloa
 window.addEventListener('beforeunload', stopRuntime, { once: true });
 
 try {
-  render(await invoke('codex_runtime_status'));
+  const snapshot = await invoke('codex_runtime_status');
+  render(snapshot);
+  if (snapshot.status === 'disconnected' || snapshot.status === 'error') {
+    render(await invoke('codex_start_runtime', { cwd: '' }));
+  }
 } catch (error) {
-  runtimeLabel.textContent = '状态不可用';
+  runtimeState.dataset.status = 'error';
+  runtimeLabel.textContent = 'Alice 连接异常';
   statusCopy.textContent = String(error);
 }

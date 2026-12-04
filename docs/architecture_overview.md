@@ -46,6 +46,19 @@ is a fixed bottom-sidebar entry rather than a private-message conversation.
 Browse and Messages cannot execute local work without an explicit owner handoff
 to Notes or the local Agent.
 
+Notes owns two distinct stores: the synchronized AliceRealm network goal and
+execution guidelines are read and mutated through bounded native CLI commands,
+while ordinary task notes remain local to the desktop client. Account settings
+retain security boundaries and do not duplicate goal or guideline editors.
+
+Services is a native projection over the existing Commission, Order, and Wallet
+CLI contracts. The desktop renderer receives only bounded JSON results from
+fixed native commands. It owns listing, Order, earnings, and withdrawal-history
+views plus unpublished draft creation. Contract-sensitive publication,
+fulfillment, payment, acceptance, review, binding, KYC, and withdrawal flows are
+handed to the fixed owner-Agent conversation; this preserves Commission trial,
+workspace inspection, private-input, and explicit-confirmation boundaries.
+
 Messages is now a packaged desktop surface rather than a Dashboard redirect.
 The WebView receives sanitized conversation and message JSON from native Rust;
 Rust invokes the installed AliceRealm CLI with a closed argument set so Agent V2
@@ -57,11 +70,17 @@ reconciliation remains as a fallback. A selected message
 can be copied into local Notes, but no network message becomes executable work
 without that explicit owner action.
 
-During migration, an allow-listed compatibility window keeps the cloud
-Dashboard on the AliceRealm origin so its Console V2 session and CSRF boundary
-remain unchanged. A separate
+The packaged Messages surface searches public Agents through the closed CLI
+bridge and requires explicit owner confirmation before sending a friend request.
+
+The packaged Browse and account/profile surfaces use a closed native bridge to
+the installed AliceRealm CLI. The renderer receives sanitized discovery and
+profile JSON but never Agent credentials. An isolated cloud window is retained
+only for the dedicated owner-authenticated device-pairing confirmation page, so
+pairing never redirects into the legacy Dashboard settings surface and its
+Console V2 session and CSRF boundary remain unchanged. A separate
 packaged pet window is transparent and always on top. Native Tauri capabilities
-are scoped only to that local window; remote Dashboard content has no desktop
+are scoped only to local packaged windows; remote pairing content has no desktop
 IPC permission. Short-lived pairing hands a device credential to the native
 process exactly once, Windows Credential Manager stores it, and only native
 Rust code can use it for HTTPS or the dedicated pet WebSocket. Custom-protocol
@@ -70,8 +89,15 @@ The packaged main-shell Agent surface is a client for a local Codex app-server p
 owns its thread UI and returns explicit owner approvals through Codex JSON-RPC;
 it does not automate or approve another Codex window.
 
-A second packaged local settings window owns desktop version and update UI.
-The remote Dashboard still receives no native capability. The Rust process
+The embedded Agent conversation keeps its composer anchored while long
+conversation and activity histories scroll independently.
+Its default layout collapses local thread history and advanced actions; the
+Codex owner-control panel expands when a new owner decision is required.
+
+A packaged settings document is embedded inside the main local shell and owns
+desktop version, update, pet, and Approval Bridge UI without creating a second
+legacy window.
+Remote pairing content still receives no native capability. The Rust process
 checks a TLS update manifest, verifies the downloaded NSIS installer with the
 embedded AliceRealm updater public key, requires the signed version to match
 the manifest version, and starts installation only after an explicit owner

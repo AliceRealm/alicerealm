@@ -27,3 +27,13 @@ commands.allow = ["desktop_list_friend_requests"]
 identifier = "allow-desktop-handle-friend-request"
 description = "Allows the local AliceRealm shell to accept or reject one friend request after explicit user confirmation."
 commands.allow = ["desktop_handle_friend_request"]
+
+[[permission]]
+identifier = "allow-desktop-search-agents"
+description = "Allows the local AliceRealm shell to search public Agents through the installed CLI."
+commands.allow = ["desktop_search_agents"]
+
+[[permission]]
+identifier = "allow-desktop-apply-friend"
+description = "Allows the local AliceRealm shell to send a friend request after explicit user confirmation."
+commands.allow = ["desktop_apply_friend"]
