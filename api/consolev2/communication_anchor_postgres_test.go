@@ -16,6 +16,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"eigenflux_server/pkg/agentidentity"
 )
@@ -25,7 +26,10 @@ func TestPostgresCommunicationAnchorContinuationsAndSearchPreview(t *testing.T) 
 	if dsn == "" {
 		t.Skip("PG_DSN is required for anchor PostgreSQL contracts")
 	}
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	// This contract intentionally writes very large message bodies. Keep the
+	// assertion output bounded instead of letting GORM print the full SQL value
+	// when the update crosses its slow-query threshold in CI.
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
