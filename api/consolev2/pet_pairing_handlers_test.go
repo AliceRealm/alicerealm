@@ -53,7 +53,7 @@ func TestPetPairingPublicCreateAndOneTimeExchange(t *testing.T) {
 	pairing := data["pairing"].(map[string]interface{})
 	pairingID := pairing["pairing_id"].(string)
 	secret := data["pairing_secret"].(string)
-	if data["dashboard_url"] != "https://console.example.test/dashboard/settings?pet_pair="+pairingID {
+	if data["dashboard_url"] != "https://console.example.test/pair-device?pet_pair="+pairingID {
 		t.Fatalf("unexpected dashboard URL: %#v", data["dashboard_url"])
 	}
 

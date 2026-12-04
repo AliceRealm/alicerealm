@@ -392,4 +392,12 @@ func TestAttentionPublishFormatsMachineReadableRetry(t *testing.T) {
 	}
 }
 
+func TestAttentionContextEntitiesOpenNotes(t *testing.T) {
+	for _, entityType := range []string{"network_goal", "intent"} {
+		if got := canonicalAttentionRuntimeResultURL(entityType, "context-item"); got != "/dashboard/notes" {
+			t.Fatalf("%s should open the notes module, got %q", entityType, got)
+		}
+	}
+}
+
 func stringPointer(value string) *string { return &value }

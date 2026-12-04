@@ -2,6 +2,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { PET_CATALOG, normalizePetPreferences } from './pet-catalog.js';
 
+const embedded = new URLSearchParams(window.location.search).get('embedded') === '1';
+if (embedded) document.body.classList.add('embedded');
+
 const badge = document.querySelector('#version-badge');
 const state = document.querySelector('#update-state');
 const notes = document.querySelector('#release-notes');
@@ -41,6 +44,25 @@ let latestStatus = null;
 let latestPetStatus = null;
 let selectedPetId = PET_CATALOG[0].id;
 let latestAgentSnapshot = null;
+
+function reportEmbeddedHeight() {
+  if (!embedded) return;
+  window.parent.postMessage({ type: 'alicerealm-settings-height', height: document.documentElement.scrollHeight }, window.location.origin);
+}
+
+if (embedded) {
+  new ResizeObserver(reportEmbeddedHeight).observe(document.querySelector('.settings-shell'));
+  window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin || event.source !== window.parent || event.data?.type !== 'alicerealm-settings-focus') return;
+    const targets = {
+      pet: '#desktop-settings-pet',
+      approvals: '#desktop-settings-approvals',
+      update: '#desktop-settings-update',
+    };
+    const target = document.querySelector(targets[event.data.section]);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
 
 function element(name, className, text) {
   const node = document.createElement(name);
@@ -379,3 +401,4 @@ try {
   agentLinkCopy.textContent = String(error);
 }
 await checkForUpdate();
+reportEmbeddedHeight();

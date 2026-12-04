@@ -2,8 +2,3 @@
 identifier = "allow-show-desktop-settings"
 description = "Allows the packaged AliceRealm shell to open its local settings window."
 commands.allow = ["show_desktop_settings"]
-
-[[permission]]
-identifier = "allow-show-platform-route"
-description = "Allows the packaged AliceRealm shell to open an allow-listed AliceRealm platform route."
-commands.allow = ["show_platform_route"]

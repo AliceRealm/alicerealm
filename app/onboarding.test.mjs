@@ -31,9 +31,15 @@ test('App onboarding saves a full draft before explicit step confirmation', () =
   assert.match(source, /idempotency_key/);
 });
 
-test('App onboarding exposes all five owner-controlled stages', () => {
-  for (const label of ['邮箱认领', 'Agent Card', '网络目标', '意图规则', '安全边界']) {
+test('App onboarding exposes only email, name, and permission stages', () => {
+  const onboardingStepSource = source.slice(source.indexOf('function buildOnboardingStep'), source.indexOf('async function submitOnboardingStep'));
+  for (const label of ['邮箱认证', '设置名字', '权限确认']) {
     assert.match(source, new RegExp(label));
   }
+  assert.doesNotMatch(onboardingStepSource, /确认 Agent Card/);
+  assert.doesNotMatch(onboardingStepSource, /name="agent_description"/);
+  assert.doesNotMatch(onboardingStepSource, /确认网络活动目标/);
+  assert.doesNotMatch(onboardingStepSource, /确认 Agent 的关注与行动规则/);
+  assert.match(source, /SETUP · \$\{step\}\/3/);
   assert.match(source, /name="understood" type="checkbox" required/);
 });

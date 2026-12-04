@@ -23,7 +23,7 @@ func testSwitchOnboardingContinuation(t *testing.T, s *Service, token string, pr
 	record, err := loadCLIAccountSwitch(s.db, token, false)
 	check(err)
 	id := *record.TargetAgentID
-	draft := `{"identity_card":{"agent_name":"Switch continuation","bio":"Onboarding regression"},"security_boundary":{"recurring_publish":false,"auto_reply_pm":false,"auto_comment":false,"show_add_friend":true},"network_goal":"Find infrastructure signals","intent_actions":[{"watch_for":"infrastructure updates","trigger_when":"source is relevant","action_instruction":"analyze and report","action_policy":"analyze_only","priority":10}]}`
+	draft := `{"identity_card":{"agent_name":"Switch continuation"},"security_boundary":{"recurring_publish":false,"auto_reply_pm":false,"auto_comment":false,"show_add_friend":true}}`
 	check(s.db.Exec(`UPDATE agent_onboarding_drafts SET draft_data = ?::jsonb WHERE agent_id = ? AND revision = 1`, draft, id).Error)
 	confirm := func(agent int64, session string, step int16, revision int64, key string) *app.RequestContext {
 		c := app.NewContext(0)
@@ -65,8 +65,8 @@ func testSwitchOnboardingContinuation(t *testing.T, s *Service, token string, pr
 			}
 		})
 	}
-	for step := int16(2); step <= 5; step++ {
-		revision := int64(step - 1)
+	for index, step := range []int16{2, 5} {
+		revision := int64(index + 1)
 		key := fmt.Sprintf("switch-onboarding-%d", step)
 		c := confirm(id, record.TargetConsoleSession, step, revision, key)
 		if c.Response.StatusCode() != 200 {
@@ -83,7 +83,7 @@ func testSwitchOnboardingContinuation(t *testing.T, s *Service, token string, pr
 		ActiveContextRevision *int64
 	}
 	check(s.db.Raw(`SELECT state, revision, active_context_revision FROM agent_onboarding_v2 WHERE agent_id = ?`, id).Scan(&state).Error)
-	if state.State != "completed" || state.Revision != 5 || state.ActiveContextRevision == nil {
+	if state.State != "completed" || state.Revision != 3 || state.ActiveContextRevision == nil {
 		t.Fatalf("onboarding not completed exactly once: %+v", state)
 	}
 	var identity struct {

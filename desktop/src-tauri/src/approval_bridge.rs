@@ -259,7 +259,7 @@ fn emit_agent_snapshot(app: &AppHandle, shared: &BridgeShared, force: bool) {
     }
     *last = signature;
     drop(last);
-    if let Some(window) = app.get_webview_window("settings") {
+    if let Some(window) = app.get_webview_window("main") {
         let _ = window.emit("pet-agent-status", &snapshot);
     }
     if snapshot.enabled {
@@ -474,10 +474,11 @@ fn handle_connection(mut stream: TcpStream, shared: &Arc<BridgeShared>, app: &Ap
         if let Ok(mut requests) = shared.requests.lock() {
             requests.insert(request.id.clone(), request.clone());
         }
-        if let Some(window) = app.get_webview_window("settings") {
+        if let Some(window) = app.get_webview_window("main") {
             let _ = window.show();
             let _ = window.unminimize();
             let _ = window.set_focus();
+            let _ = window.emit("shell-navigate", "settings");
             let _ = window.emit("approval-requested", &request);
         }
         return response(&mut stream, 201, json!({"data":request}));
@@ -536,7 +537,7 @@ fn handle_connection(mut stream: TcpStream, shared: &Arc<BridgeShared>, app: &Ap
             created_at: now_ms(),
         });
         let snapshot = request.clone();
-        if let Some(window) = app.get_webview_window("settings") {
+        if let Some(window) = app.get_webview_window("main") {
             let _ = window.emit("approval-updated", &snapshot);
         }
         return response(&mut stream, 201, json!({"data":snapshot}));

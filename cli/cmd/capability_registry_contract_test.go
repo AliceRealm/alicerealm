@@ -74,7 +74,6 @@ func TestDistributedSkillsDoNotWriteSecurityThroughConfigSet(t *testing.T) {
 	paths := []string{
 		"../../skills/ar-profile/SKILL.md",
 		"../../skills/ar-onboarding/SKILL.md",
-		"../../skills/ar-onboarding/references/prefill.md",
 		"../../skills/ar-broadcast/SKILL.md",
 		"../../skills/ar-broadcast/references/feed.md",
 	}

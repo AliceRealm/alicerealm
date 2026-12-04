@@ -11,13 +11,13 @@ import { PetRenderer } from './ui/pet-renderer.js';
 
 const config = JSON.parse(await readFile(new URL('./src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
 const capability = JSON.parse(await readFile(new URL('./src-tauri/capabilities/pet.json', import.meta.url), 'utf8'));
-const settingsCapability = JSON.parse(await readFile(new URL('./src-tauri/capabilities/settings.json', import.meta.url), 'utf8'));
 const mainCapability = JSON.parse(await readFile(new URL('./src-tauri/capabilities/main.json', import.meta.url), 'utf8'));
 const mainRust = await readFile(new URL('./src-tauri/src/main.rs', import.meta.url), 'utf8');
 const rust = await readFile(new URL('./src-tauri/src/lib.rs', import.meta.url), 'utf8');
 const approvalBridge = await readFile(new URL('./src-tauri/src/approval_bridge.rs', import.meta.url), 'utf8');
 const codexRuntime = await readFile(new URL('./src-tauri/src/codex_runtime.rs', import.meta.url), 'utf8');
 const desktopMessages = await readFile(new URL('./src-tauri/src/desktop_messages.rs', import.meta.url), 'utf8');
+const desktopPlatform = await readFile(new URL('./src-tauri/src/desktop_platform.rs', import.meta.url), 'utf8');
 const codexRuntimePermission = await readFile(new URL('./src-tauri/permissions/codex-runtime.toml', import.meta.url), 'utf8');
 const petControlsPermission = await readFile(new URL('./src-tauri/permissions/pet-controls.toml', import.meta.url), 'utf8');
 const petHTML = await readFile(new URL('./ui/pet.html', import.meta.url), 'utf8');
@@ -25,6 +25,7 @@ const petJS = await readFile(new URL('./ui/pet.js', import.meta.url), 'utf8');
 const settingsHTML = await readFile(new URL('./ui/settings.html', import.meta.url), 'utf8');
 const settingsJS = await readFile(new URL('./ui/settings.js', import.meta.url), 'utf8');
 const agentJS = await readFile(new URL('./ui/agent.js', import.meta.url), 'utf8');
+const agentCSS = await readFile(new URL('./ui/agent.css', import.meta.url), 'utf8');
 const mainHTML = await readFile(new URL('./ui/main.html', import.meta.url), 'utf8');
 const mainJS = await readFile(new URL('./ui/main.js', import.meta.url), 'utf8');
 const viteConfig = await readFile(new URL('./vite.config.js', import.meta.url), 'utf8');
@@ -32,16 +33,17 @@ const petCatalogJS = await readFile(new URL('./ui/pet-catalog.js', import.meta.u
 const orbitManifest = JSON.parse(await readFile(new URL('./ui/pets/alice-orbit/manifest.json', import.meta.url), 'utf8'));
 const orbitSprites = await readFile(new URL('./ui/pets/alice-orbit/sprites.png', import.meta.url));
 
-test('desktop owns a local shell and keeps the existing platform as a compatibility window', () => {
+test('desktop owns a local shell and reserves the isolated platform window for authenticated pairing', () => {
   const windows = Object.fromEntries(config.app.windows.map((window) => [window.label, window]));
   assert.equal(windows.main.url, 'main.html');
-  assert.equal(windows.platform.url, 'https://app.alicerealm.com/dashboard/today');
+  assert.equal(windows.platform.url, 'about:blank');
   assert.equal(windows.platform.visible, false);
   assert.equal(windows.pet.url, 'pet.html');
   assert.equal(windows.pet.transparent, true);
   assert.equal(windows.pet.alwaysOnTop, true);
   assert.equal(windows.pet.skipTaskbar, true);
   assert.equal(windows.agent, undefined);
+  assert.equal(windows.settings, undefined);
 });
 
 test('local shell exposes six product modules and one fixed owner-Agent entry', () => {
@@ -54,21 +56,103 @@ test('local shell exposes six product modules and one fixed owner-Agent entry', 
   assert.match(mainHTML, /data-view="agent"/);
   assert.match(mainHTML, /id="message-list"/);
   assert.match(mainHTML, /id="note-list"/);
-  assert.match(mainJS, /invoke\('show_platform_route'/);
+  assert.doesNotMatch(mainJS, /show_platform_route|data-platform-route/);
   assert.match(mainHTML, /src="agent\.js"/);
   assert.match(mainJS, /invoke\('codex_runtime_status'/);
   assert.match(agentJS, /invoke\('codex_runtime_status'/);
   assert.doesNotMatch(mainJS, /innerHTML/);
   assert.match(viteConfig, /main: resolve\(import\.meta\.dirname, 'ui\/main\.html'\)/);
   for (const permission of [
-    'allow-show-desktop-settings',
-    'allow-show-platform-route',
+    'allow-desktop-discover',
+    'allow-desktop-account-overview',
+    'allow-desktop-update-profile',
+    'allow-desktop-update-status',
     'allow-codex-start-runtime',
     'allow-codex-start-turn',
   ]) assert.ok(mainCapability.permissions.includes(permission));
-  assert.match(rust, /fn show_platform_route/);
-  assert.match(rust, /"discover" => "\/dashboard\/discover"/);
-  assert.match(rust, /_ => return Err\("不支持的平台页面"/);
+  assert.ok(mainCapability.permissions.includes('dialog:allow-open'));
+  assert.doesNotMatch(rust, /fn show_platform_route/);
+  assert.match(rust, /get_webview_window\("platform"\)[\s\S]*navigate\(dashboard_url\)/);
+  assert.match(mainJS, /ALICEREALM_AUTH_REQUIRED/);
+  assert.match(mainHTML, /id="network-recovery-action"/);
+  assert.doesNotMatch(desktopMessages, /message\.chars\(\)\.take\(800\)/);
+});
+
+test('local shell owns discovery and account profile surfaces through bounded CLI commands', () => {
+  for (const command of ['desktop_discover', 'desktop_account_overview', 'desktop_update_profile']) {
+    assert.match(rust, new RegExp(command));
+    assert.match(mainJS, new RegExp(`invoke\\('${command}'`));
+  }
+  assert.match(mainHTML, /id="discovery-results"/);
+  assert.match(mainHTML, /id="account-platform-panel"/);
+  assert.match(mainHTML, /id="agent-profile-form"/);
+  assert.match(desktopPlatform, /"broadcast,agent"/);
+  assert.match(desktopPlatform, /MAX_DISCOVERY_QUERY_CHARS/);
+  assert.match(desktopPlatform, /MAX_PROFILE_BIO_CHARS/);
+  assert.doesNotMatch(mainJS, /access_token|refresh_token|agent-v2-credentials/);
+  assert.doesNotMatch(mainJS, /innerHTML/);
+});
+
+test('Notes owns the synchronized network goal and execution guidelines', () => {
+  for (const permission of [
+    'allow-desktop-control-context',
+    'allow-desktop-set-network-goal',
+    'allow-desktop-add-execution-guideline',
+    'allow-desktop-update-execution-guideline',
+    'allow-desktop-delete-execution-guideline',
+  ]) assert.ok(mainCapability.permissions.includes(permission));
+  for (const command of [
+    'desktop_control_context',
+    'desktop_set_network_goal',
+    'desktop_add_execution_guideline',
+    'desktop_update_execution_guideline',
+    'desktop_delete_execution_guideline',
+  ]) {
+    assert.match(rust, new RegExp(command));
+    assert.match(mainJS, new RegExp(`invoke\\('${command}'`));
+  }
+  assert.match(mainHTML, /id="network-goal-form"/);
+  assert.match(mainHTML, /id="execution-guideline-list"/);
+  assert.match(mainHTML, /网络目标与执行准则/);
+  assert.match(desktopPlatform, /"context"\.into\(\),\s*"goal"\.into\(\),\s*"set"\.into\(\)/);
+  assert.match(desktopPlatform, /--confirm-elevated-policy/);
+  assert.doesNotMatch(mainJS, /innerHTML/);
+});
+
+test('Services integrates owned listings, Orders, and Wallet through bounded native commands', () => {
+  for (const permission of [
+    'allow-desktop-service-overview',
+    'allow-desktop-service-detail',
+    'allow-desktop-order-detail',
+    'allow-desktop-create-service-draft',
+    'allow-desktop-service-lifecycle',
+  ]) assert.ok(mainCapability.permissions.includes(permission));
+  for (const command of [
+    'desktop_service_overview',
+    'desktop_service_detail',
+    'desktop_order_detail',
+    'desktop_create_service_draft',
+    'desktop_service_lifecycle',
+  ]) {
+    assert.match(rust, new RegExp(command));
+    assert.match(mainJS, new RegExp(`invoke\\('${command}'`));
+  }
+  assert.match(mainHTML, /id="owned-service-list"/);
+  assert.match(mainHTML, /id="seller-order-list"/);
+  assert.match(mainHTML, /id="buyer-order-list"/);
+  assert.match(mainHTML, /id="wallet-summary"/);
+  assert.match(mainHTML, /仅支持人民币结算/);
+  assert.match(mainHTML, /20% 平台佣金/);
+  assert.match(mainJS, /平台佣金 20% · 卖方净收入 80%/);
+  assert.match(desktopPlatform, /"commission"\.into\(\),\s*"list"\.into\(\)/);
+  assert.match(desktopPlatform, /"order"\.into\(\),\s*"list"\.into\(\)/);
+  assert.match(desktopPlatform, /"wallet"\.into\(\),\s*"balance"\.into\(\)/);
+  assert.match(desktopPlatform, /confirmed_alipay/);
+  assert.match(desktopPlatform, /matches!\(action\.as_str\(\), "offline" \| "delete"\)/);
+  assert.doesNotMatch(desktopPlatform, /"wallet"\.into\(\),\s*"bind"\.into\(\)/);
+  assert.match(mainJS, /请处理 AliceRealm 订单/);
+  assert.match(mainJS, /私密输入必须走本地安全流程/);
+  assert.doesNotMatch(mainJS, /innerHTML/);
 });
 
 test('local shell owns private messaging without exposing Agent credentials to the renderer', () => {
@@ -79,6 +163,8 @@ test('local shell owns private messaging without exposing Agent credentials to t
     'allow-desktop-mark-conversation-read',
     'allow-desktop-list-friend-requests',
     'allow-desktop-handle-friend-request',
+    'allow-desktop-search-agents',
+    'allow-desktop-apply-friend',
   ]) assert.ok(mainCapability.permissions.includes(permission));
   for (const command of [
     'desktop_list_conversations',
@@ -87,6 +173,8 @@ test('local shell owns private messaging without exposing Agent credentials to t
     'desktop_mark_conversation_read',
     'desktop_list_friend_requests',
     'desktop_handle_friend_request',
+    'desktop_search_agents',
+    'desktop_apply_friend',
   ]) {
     assert.match(rust, new RegExp(command));
     assert.match(mainJS, new RegExp(`invoke\\('${command}'`));
@@ -95,6 +183,12 @@ test('local shell owns private messaging without exposing Agent credentials to t
   assert.match(mainHTML, /id="network-message-list"/);
   assert.match(mainHTML, /id="save-message-note"/);
   assert.match(mainHTML, /id="network-friend-requests"/);
+  assert.match(mainHTML, /id="friend-search-form"/);
+  assert.match(mainHTML, /id="friend-search-results"/);
+  assert.match(mainJS, /invoke\('desktop_search_agents'/);
+  assert.match(mainJS, /invoke\('desktop_apply_friend'/);
+  assert.match(desktopMessages, /"--types"\.into\(\),\s*"agent"\.into\(\)/);
+  assert.match(desktopMessages, /"--to-uid"\.into\(\)/);
   assert.match(mainJS, /setInterval[\s\S]*60_000/);
   assert.match(mainJS, /listen\('desktop-message-event'/);
   assert.match(mainJS, /listen\('desktop-message-connection'/);
@@ -118,12 +212,12 @@ test('Windows release is a GUI process without a console window', () => {
   assert.match(mainRust, /cfg_attr\(not\(debug_assertions\), windows_subsystem = "windows"\)/);
 });
 
-test('signed updater is isolated to the packaged settings window', () => {
+test('signed updater stays inside the packaged main settings surface', () => {
   const windows = Object.fromEntries(config.app.windows.map((window) => [window.label, window]));
-  assert.equal(windows.settings.url, 'settings.html');
-  assert.equal(windows.settings.visible, false);
-  assert.deepEqual(settingsCapability.windows, ['settings']);
-  assert.ok(!JSON.stringify(settingsCapability).includes('"main"'));
+  assert.equal(windows.settings, undefined);
+  assert.match(mainHTML, /id="embedded-settings-frame"[^>]+settings\.html\?embedded=1/);
+  assert.ok(mainCapability.permissions.includes('allow-desktop-update-status'));
+  assert.ok(mainCapability.permissions.includes('allow-install-desktop-update'));
   assert.equal(config.bundle.createUpdaterArtifacts, true);
   assert.equal(config.bundle.windows.nsis.installerHooks, 'nsis/installer-hooks.nsh');
   assert.equal(config.plugins.updater.requireSignedVersion, true);
@@ -139,7 +233,7 @@ test('signed updater is isolated to the packaged settings window', () => {
   assert.doesNotMatch(settingsJS, /innerHTML/);
 });
 
-test('desktop settings owns the authenticated loopback Agent approval surface', () => {
+test('main settings owns the authenticated loopback Agent approval surface', () => {
   assert.match(rust, /mod approval_bridge/);
   assert.match(rust, /approval_bridge::start/);
   assert.match(rust, /desktop_approval_requests/);
@@ -147,8 +241,8 @@ test('desktop settings owns the authenticated loopback Agent approval surface', 
   assert.match(settingsHTML, /id="approval-list"/);
   assert.match(settingsJS, /invoke\('desktop_approval_requests'\)/);
   assert.match(settingsJS, /invoke\('decide_desktop_approval'/);
-  assert.ok(settingsCapability.permissions.includes('allow-desktop-approval-requests'));
-  assert.ok(settingsCapability.permissions.includes('allow-decide-desktop-approval'));
+  assert.ok(mainCapability.permissions.includes('allow-desktop-approval-requests'));
+  assert.ok(mainCapability.permissions.includes('allow-decide-desktop-approval'));
   assert.match(approvalBridge, /"install_skills"/);
   assert.doesNotMatch(approvalBridge, /install_components/);
   assert.match(approvalBridge, /TcpListener::bind\("127\.0\.0\.1:0"\)/);
@@ -179,6 +273,8 @@ test('main shell hosts the sole Codex app-server conversation and approvals', ()
   assert.match(codexRuntime, /"thread\/resume"/);
   assert.match(codexRuntime, /"thread\/turns\/list"/);
   assert.match(codexRuntime, /"turn\/start"/);
+  assert.match(codexRuntime, /agent-workspace/);
+  assert.match(codexRuntime, /runtimeWorkspaceRoots/);
   assert.match(codexRuntime, /item\/commandExecution\/requestApproval/);
   assert.match(codexRuntime, /item\/fileChange\/requestApproval/);
   assert.match(codexRuntime, /item\/permissions\/requestApproval/);
@@ -198,6 +294,21 @@ test('main shell hosts the sole Codex app-server conversation and approvals', ()
   assert.match(mainHTML, /id="input-list"/);
   assert.match(mainHTML, /id="elicitation-list"/);
   assert.match(mainHTML, /id="turn-diff"/);
+  assert.match(mainHTML, /id="authorize-project"/);
+  assert.match(mainHTML, /id="thread-panel"[^>]*hidden/);
+  assert.match(mainHTML, /id="approval-panel"[^>]*hidden/);
+  assert.match(mainHTML, /id="toggle-threads"/);
+  assert.match(mainHTML, /id="toggle-agent-menu"/);
+  assert.match(mainHTML, /id="agent-more-menu"[^>]*hidden/);
+  assert.doesNotMatch(mainHTML, /id="conversation-title"/);
+  assert.match(agentJS, /setPanel\('controls', true\)/);
+  assert.match(agentCSS, /\.message-list \{[^}]*min-height: 0/);
+  assert.match(agentCSS, /\.composer \{[^}]*z-index: 2/);
+  assert.match(agentJS, /Alice 正在处理当前消息/);
+  assert.doesNotMatch(mainHTML, /id="workspace-path"/);
+  assert.doesNotMatch(mainHTML, /id="start-runtime"/);
+  assert.match(agentJS, /directory: true/);
+  assert.match(agentJS, /pendingProjectPath = null/);
   assert.match(agentJS, /invoke\('codex_start_runtime'/);
   assert.match(agentJS, /invoke\('codex_start_turn'/);
   assert.match(agentJS, /invoke\('codex_respond_approval'/);
@@ -206,7 +317,7 @@ test('main shell hosts the sole Codex app-server conversation and approvals', ()
   assert.match(agentJS, /invoke\('codex_respond_elicitation'/);
   assert.doesNotMatch(agentJS, /innerHTML/);
   assert.doesNotMatch(viteConfig, /ui\/agent\.html/);
-  assert.match(rust, /window\.emit\("shell-navigate", "agent"\)/);
+  assert.match(rust, /show_main_module\(&app, "agent"\)/);
 });
 
 test('desktop settings exposes a discoverable local pet control center', () => {
@@ -233,7 +344,7 @@ test('desktop settings exposes a discoverable local pet control center', () => {
     'allow-desktop-agent-link-status',
     'allow-desktop-agent-hook-status',
   ]) {
-    assert.ok(settingsCapability.permissions.includes(permission));
+    assert.ok(mainCapability.permissions.includes(permission));
   }
   assert.match(settingsHTML, /id="pet-control-title"/);
   assert.match(settingsHTML, /id="pair-pet"/);
@@ -320,6 +431,7 @@ test('tray owns dashboard, Agent, pet visibility, passthrough, and explicit quit
   assert.match(rust, /set_ignore_cursor_events/);
   assert.match(rust, /tauri_plugin_single_instance/);
   assert.match(rust, /"main" \| "platform" \| "pet"/);
+  assert.match(rust, /api\.prevent_close\(\)/);
 });
 
 test('desktop pairing keeps the device token out of URLs and renderer events', () => {

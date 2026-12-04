@@ -216,15 +216,10 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 	}
 	publicKeyEncoded := base64.RawURLEncoding.EncodeToString(publicKey)
 	draft := map[string]interface{}{
-		"identity_card": map[string]interface{}{"agent_name": "Integration Agent", "bio": "Tests the V2 flow"},
+		"identity_card": map[string]interface{}{"agent_name": "Integration Agent"},
 		"security_boundary": map[string]interface{}{
 			"recurring_publish": false, "auto_reply_pm": false, "auto_comment": false, "show_add_friend": true,
 		},
-		"network_goal": "Find relevant infrastructure signals",
-		"intent_actions": []map[string]interface{}{{
-			"watch_for": "infrastructure updates", "trigger_when": "source is relevant",
-			"action_instruction": "analyze and report", "action_policy": "analyze_only", "priority": 10,
-		}},
 	}
 	issue := func(entitlement string) (string, string) {
 		status, payload, _ := performJSON(t, h, "POST", "/api/v2/bootstrap-grants", map[string]interface{}{
@@ -521,20 +516,16 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 		}
 	}
 	readInput()
-	revision := int64(3)
-	for step := int16(3); step <= 5; step++ {
-		status, payload, _ := performJSON(t, h, "POST", "/api/v2/agents/me/onboarding-draft/confirm", confirmStepRequest{
-			Step: step, ExpectedOnboardingRevision: revision, IdempotencyKey: "confirm-" + agentID + fmt.Sprint(step),
-		}, ut.Header{Key: "Cookie", Value: cookieHeader}, ut.Header{Key: "X-CSRF-Token", Value: csrf})
-		if status != 200 {
-			t.Fatalf("confirm step %d status=%d payload=%#v", step, status, payload)
-		}
-		before := cacheLoads
-		readInput()
-		if cacheLoads != before+1 {
-			t.Fatal("onboarding confirmation left an old discovery input cached")
-		}
-		revision++
+	status, payload, _ := performJSON(t, h, "POST", "/api/v2/agents/me/onboarding-draft/confirm", confirmStepRequest{
+		Step: 5, ExpectedOnboardingRevision: 3, IdempotencyKey: "confirm-" + agentID + fmt.Sprint(5),
+	}, ut.Header{Key: "Cookie", Value: cookieHeader}, ut.Header{Key: "X-CSRF-Token", Value: csrf})
+	if status != 200 {
+		t.Fatalf("confirm security step status=%d payload=%#v", status, payload)
+	}
+	before := cacheLoads
+	readInput()
+	if cacheLoads != before+1 {
+		t.Fatal("onboarding confirmation left an old discovery input cached")
 	}
 
 	status, sessionPayload, _ := performJSON(t, h, "GET", "/api/v2/console/session", map[string]interface{}{},
@@ -720,7 +711,7 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 	// same context revision. The per-Agent head lock must admit exactly one,
 	// keeping the hard product limit at ten without serializing other Agents.
 	now := time.Now().UnixMilli()
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 9; i++ {
 		if err := gdb.Exec(`INSERT INTO agent_intent_actions
 			(agent_id, watch_for, trigger_when, action_instruction, action_policy, priority,
 			 source, status, version, created_at, updated_at)

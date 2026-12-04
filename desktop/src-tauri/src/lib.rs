@@ -27,6 +27,7 @@ use uuid::Uuid;
 mod approval_bridge;
 mod codex_runtime;
 mod desktop_messages;
+mod desktop_platform;
 
 const API_ORIGIN: &str = "https://app.alicerealm.com";
 const PET_STREAM_URL: &str = "wss://stream.alicerealm.com/api/v2/pet/events/ws";
@@ -224,6 +225,20 @@ fn show_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
     }
 }
 
+fn show_main_module(app: &AppHandle, module: &str) {
+    show_window(app, "main");
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.emit("shell-navigate", module);
+    }
+}
+
+fn finish_platform_flow(app: &AppHandle, module: &str) {
+    if let Some(window) = app.get_webview_window("platform") {
+        let _ = window.hide();
+    }
+    show_main_module(app, module);
+}
+
 fn set_pet_passthrough<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
     let window = app
         .get_webview_window("pet")
@@ -308,7 +323,7 @@ fn emit_connection(app: &AppHandle, state: &'static str, message: impl Into<Stri
             *current = state.into();
         }
     }
-    for label in ["main", "pet", "settings"] {
+    for label in ["main", "pet"] {
         let Some(window) = app.get_webview_window(label) else {
             continue;
         };
@@ -451,7 +466,7 @@ fn handle_desktop_url(app: AppHandle, url: Url) {
         && url.host_str() == Some("settings")
         && matches!(url.path(), "" | "/" | "/updates")
     {
-        show_window(&app, "settings");
+        show_main_module(&app, "settings");
         return;
     }
     let action = match parse_pet_action(&url) {
@@ -501,13 +516,13 @@ async fn begin_pairing(app: AppHandle) -> Result<(), String> {
         .dashboard_url
         .parse()
         .map_err(|_| "桌宠配对地址无效".to_string())?;
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window("platform") {
         window
             .navigate(dashboard_url)
             .map_err(|error| error.to_string())?;
     }
-    show_window(&app, "main");
-    emit_connection(&app, "pairing", "请在 Dashboard 中确认连接");
+    show_window(&app, "platform");
+    emit_connection(&app, "pairing", "请在安全设备连接页中确认");
 
     for _ in 0..150 {
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -528,8 +543,13 @@ async fn begin_pairing(app: AppHandle) -> Result<(), String> {
             }
         };
         let status = response.status();
-        let envelope: ApiEnvelope<PairingExchange> =
-            response.json().await.map_err(|error| error.to_string())?;
+        let envelope: ApiEnvelope<PairingExchange> = match response.json().await {
+            Ok(envelope) => envelope,
+            Err(error) => {
+                finish_platform_flow(&app, "pet");
+                return Err(error.to_string());
+            }
+        };
         if status.is_success() {
             let exchange = envelope
                 .data
@@ -538,16 +558,22 @@ async fn begin_pairing(app: AppHandle) -> Result<(), String> {
             start_realtime(app.clone(), exchange.device_token.clone());
             start_message_realtime(app.clone(), exchange.device_token);
             emit_connection(&app, "connected", "桌宠设备已安全连接");
+            finish_platform_flow(&app, "pet");
             return Ok(());
         }
         match envelope.error.map(|error| error.code) {
             Some(code) if code == "PET_PAIRING_PENDING" => continue,
             Some(code) if code == "PET_PAIRING_EXPIRED" => {
-                return Err("桌宠配对已过期，请重新连接".into())
+                finish_platform_flow(&app, "pet");
+                return Err("桌宠配对已过期，请重新连接".into());
             }
-            _ => return Err("桌宠配对交换失败".into()),
+            _ => {
+                finish_platform_flow(&app, "pet");
+                return Err("桌宠配对交换失败".into());
+            }
         }
     }
+    finish_platform_flow(&app, "pet");
     Err("桌宠配对等待确认超时".into())
 }
 
@@ -842,7 +868,7 @@ async fn start_desktop_pet_pairing(
 }
 
 fn emit_update_progress(app: &AppHandle, progress: DesktopUpdateProgress) {
-    if let Some(window) = app.get_webview_window("settings") {
+    if let Some(window) = app.get_webview_window("main") {
         let _ = window.emit("desktop-update-progress", progress);
     }
 }
@@ -947,39 +973,12 @@ async fn install_desktop_update(
 
 #[tauri::command]
 fn show_codex_agent_window(app: AppHandle) {
-    show_window(&app, "main");
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.emit("shell-navigate", "agent");
-    }
+    show_main_module(&app, "agent");
 }
 
 #[tauri::command]
 fn show_desktop_settings(app: AppHandle) {
-    show_window(&app, "settings");
-}
-
-#[tauri::command]
-fn show_platform_route(app: AppHandle, route: String) -> Result<(), String> {
-    let path = match route.as_str() {
-        "today" => "/dashboard/today",
-        "discover" => "/dashboard/discover",
-        "messages" => "/dashboard/messages",
-        "broadcasts" => "/dashboard/broadcasts",
-        "agent" => "/dashboard/agent",
-        "settings" => "/dashboard/settings",
-        _ => return Err("不支持的平台页面".into()),
-    };
-    let url = Url::parse(API_ORIGIN)
-        .and_then(|origin| origin.join(path))
-        .map_err(|error| error.to_string())?;
-    let window = app
-        .get_webview_window("platform")
-        .ok_or_else(|| "平台窗口不可用".to_string())?;
-    window.navigate(url).map_err(|error| error.to_string())?;
-    let _ = window.show();
-    let _ = window.unminimize();
-    let _ = window.set_focus();
-    Ok(())
+    show_main_module(&app, "settings");
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -990,6 +989,7 @@ pub fn run() {
         .manage(UpdateRuntime::new())
         .manage(codex_runtime::CodexRuntime::new())
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(url) = args.iter().find_map(|arg| Url::parse(arg).ok()) {
@@ -1012,13 +1012,27 @@ pub fn run() {
             install_desktop_update,
             show_codex_agent_window,
             show_desktop_settings,
-            show_platform_route,
             desktop_messages::desktop_list_conversations,
             desktop_messages::desktop_conversation_history,
             desktop_messages::desktop_send_message,
             desktop_messages::desktop_mark_conversation_read,
             desktop_messages::desktop_list_friend_requests,
             desktop_messages::desktop_handle_friend_request,
+            desktop_messages::desktop_search_agents,
+            desktop_messages::desktop_apply_friend,
+            desktop_platform::desktop_discover,
+            desktop_platform::desktop_account_overview,
+            desktop_platform::desktop_update_profile,
+            desktop_platform::desktop_control_context,
+            desktop_platform::desktop_set_network_goal,
+            desktop_platform::desktop_add_execution_guideline,
+            desktop_platform::desktop_update_execution_guideline,
+            desktop_platform::desktop_delete_execution_guideline,
+            desktop_platform::desktop_service_overview,
+            desktop_platform::desktop_service_detail,
+            desktop_platform::desktop_order_detail,
+            desktop_platform::desktop_create_service_draft,
+            desktop_platform::desktop_service_lifecycle,
             approval_bridge::desktop_approval_requests,
             approval_bridge::decide_desktop_approval,
             approval_bridge::desktop_agent_link_status,
@@ -1109,7 +1123,7 @@ pub fn run() {
                     "pet_passthrough" => {
                         let _ = set_pet_passthrough(app, true);
                     }
-                    "check_updates" => show_window(app, "settings"),
+                    "check_updates" => show_main_module(app, "settings"),
                     "quit" => {
                         codex_runtime::stop_now(app);
                         app.exit(0)
@@ -1141,7 +1155,7 @@ pub fn run() {
                         if let Some(tray) = update_app.tray_by_id("alicerealm") {
                             let _ = tray.set_tooltip(Some("AliceRealm · 有新版本可用"));
                         }
-                        if let Some(window) = update_app.get_webview_window("settings") {
+                        if let Some(window) = update_app.get_webview_window("main") {
                             let _ = window.emit("desktop-update-available", status);
                         }
                     }
@@ -1157,7 +1171,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(window.label(), "main" | "platform" | "pet" | "settings") {
+            if matches!(window.label(), "main" | "platform" | "pet") {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = window.hide();

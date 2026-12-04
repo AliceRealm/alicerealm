@@ -79,7 +79,7 @@ func (s *Service) createPetPairing(ctx context.Context, c *app.RequestContext) {
 		fail(c, http.StatusServiceUnavailable, "PET_PAIRING_UNAVAILABLE", "pet pairing is temporarily unavailable", nil)
 		return
 	}
-	dashboardURL := s.publicURL + "/dashboard/settings?pet_pair=" + url.QueryEscape(grant.PairingID)
+	dashboardURL := s.publicURL + "/pair-device?pet_pair=" + url.QueryEscape(grant.PairingID)
 	reply(c, http.StatusCreated, map[string]interface{}{"pairing": grant.Pairing, "pairing_secret": grant.PairingSecret, "dashboard_url": dashboardURL})
 }
 

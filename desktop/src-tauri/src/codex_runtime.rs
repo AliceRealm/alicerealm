@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    env,
+    env, fs,
     path::PathBuf,
     process::Stdio,
     sync::{
@@ -179,7 +179,7 @@ impl Default for RuntimeState {
         Self {
             binary: String::new(),
             status: "disconnected".into(),
-            status_message: "尚未启动 Codex".into(),
+            status_message: "正在连接 Alice".into(),
             cwd: String::new(),
             thread_id: None,
             turn_id: None,
@@ -281,21 +281,22 @@ fn resolve_codex_binary() -> Option<PathBuf> {
     None
 }
 
-fn default_cwd() -> PathBuf {
-    env::current_dir()
-        .ok()
-        .filter(|path| path.is_dir())
-        .or_else(|| env::var_os("USERPROFILE").map(PathBuf::from))
-        .or_else(|| env::var_os("HOME").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."))
+fn agent_workspace(app: &AppHandle) -> Result<PathBuf, String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("无法定位 Alice 工作区：{error}"))?
+        .join("agent-workspace");
+    fs::create_dir_all(&path).map_err(|error| format!("无法创建 Alice 工作区：{error}"))?;
+    path.canonicalize()
+        .map_err(|error| format!("无法打开 Alice 工作区：{error}"))
 }
 
 fn validate_cwd(value: &str) -> Result<PathBuf, String> {
-    let path = if value.trim().is_empty() {
-        default_cwd()
-    } else {
-        PathBuf::from(value.trim())
-    };
+    if value.trim().is_empty() {
+        return Err("项目文件夹不能为空".into());
+    }
+    let path = PathBuf::from(value.trim());
     let path = path
         .canonicalize()
         .map_err(|error| format!("无法打开工作目录：{error}"))?;
@@ -303,6 +304,14 @@ fn validate_cwd(value: &str) -> Result<PathBuf, String> {
         return Err("工作目录必须是一个现有文件夹".into());
     }
     Ok(path)
+}
+
+fn resolve_cwd(app: &AppHandle, value: &str) -> Result<PathBuf, String> {
+    if value.trim().is_empty() {
+        agent_workspace(app)
+    } else {
+        validate_cwd(value)
+    }
 }
 
 fn snapshot(shared: &CodexShared) -> CodexSnapshot {
@@ -876,7 +885,7 @@ fn add_approval(state: &mut RuntimeState, rpc_id: Value, method: &str, params: V
         },
     );
     state.status = "waiting".into();
-    state.status_message = "等待你在 AliceRealm 中确认 Codex 权限".into();
+    state.status_message = "等待你确认 Alice 的操作权限".into();
 }
 
 async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Value) {
@@ -886,7 +895,7 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                 .state
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            state.status_message = "正在创建 Codex 对话".into();
+            state.status_message = "正在准备 Alice 对话".into();
             state.cwd.clone()
         };
         let _ = send_value(shared, json!({"method":"initialized","params":{}})).await;
@@ -921,7 +930,7 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                         if matches!(request, ClientRequest::ListTurns) {
                             state.status = "ready".into();
                         }
-                        state.status_message = format!("无法加载 Codex 历史记录：{error}");
+                        state.status_message = format!("无法加载 Alice 历史记录：{error}");
                     } else {
                         state.status = "error".into();
                         state.status_message = error;
@@ -954,7 +963,7 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                                 state.status_message = if resuming {
                                     "正在加载历史对话"
                                 } else {
-                                    "Codex 已连接，可以开始对话"
+                                    "Alice 已连接，可以开始对话"
                                 }
                                 .into();
                                 state.approvals.clear();
@@ -1070,7 +1079,7 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                 },
             );
             state.status = "waiting".into();
-            state.status_message = "Codex 正在等待你的回答".into();
+            state.status_message = "Alice 正在等待你的回答".into();
             drop(state);
             emit_snapshot(app, shared);
         }
@@ -1119,7 +1128,7 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                 .and_then(Value::as_str)
                 .map(str::to_string);
             state.status = "working".into();
-            state.status_message = "Codex 正在处理任务".into();
+            state.status_message = "Alice 正在处理任务".into();
         }
         "item/agentMessage/delta" => {
             let item_id = value_text(params.get("itemId"));
@@ -1127,7 +1136,7 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
             if !delta.is_empty() {
                 append_message_delta(&mut state, &item_id, "assistant", &delta);
                 state.status = "thinking".into();
-                state.status_message = "Codex 正在回复".into();
+                state.status_message = "Alice 正在回复".into();
             }
         }
         "item/plan/delta" => {
@@ -1139,7 +1148,7 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                 &value_raw_text(params.get("delta")),
             );
             state.status = "thinking".into();
-            state.status_message = "Codex 正在制定计划".into();
+            state.status_message = "Alice 正在制定计划".into();
         }
         "item/reasoning/summaryTextDelta" => {
             let item_id = value_text(params.get("itemId"));
@@ -1150,7 +1159,7 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                 &value_raw_text(params.get("delta")),
             );
             state.status = "thinking".into();
-            state.status_message = "Codex 正在思考".into();
+            state.status_message = "Alice 正在思考".into();
         }
         "item/commandExecution/outputDelta" => {
             let item_id = value_text(params.get("itemId"));
@@ -1365,7 +1374,7 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
             let turn_status = value_text(params.pointer("/turn/status"));
             if turn_status == "completed" {
                 state.status = "completed".into();
-                state.status_message = "Codex 已完成任务".into();
+                state.status_message = "Alice 已完成任务".into();
             } else if turn_status == "interrupted" {
                 state.status = "ready".into();
                 state.status_message = "任务已中断，可以继续对话".into();
@@ -1498,7 +1507,7 @@ pub async fn codex_new_thread(
     runtime: State<'_, CodexRuntime>,
     cwd: String,
 ) -> Result<CodexSnapshot, String> {
-    let cwd = validate_cwd(&cwd)?;
+    let cwd = resolve_cwd(&app, &cwd)?;
     {
         let mut state = runtime
             .0
@@ -1597,7 +1606,7 @@ pub async fn codex_start_runtime(
     let binary = resolve_codex_binary().ok_or_else(|| {
         "未找到 Codex CLI。请先安装或更新 Codex，并确认 codex 命令可用。".to_string()
     })?;
-    let cwd = validate_cwd(&cwd)?;
+    let cwd = resolve_cwd(&app, &cwd)?;
     let mut command = Command::new(&binary);
     command
         .arg("app-server")
@@ -1634,7 +1643,7 @@ pub async fn codex_start_runtime(
         *state = RuntimeState {
             binary: binary.to_string_lossy().into_owned(),
             status: "starting".into(),
-            status_message: "正在启动 Codex app-server".into(),
+            status_message: "正在连接 Alice".into(),
             cwd: cwd.to_string_lossy().into_owned(),
             ..RuntimeState::default()
         };
@@ -1697,7 +1706,7 @@ pub async fn codex_start_runtime(
             if state.status == "starting"
                 && matches!(
                     state.status_message.as_str(),
-                    "正在启动 Codex app-server" | "正在创建 Codex 对话"
+                    "正在连接 Alice" | "正在准备 Alice 对话"
                 )
             {
                 state.status = "error".into();
@@ -1726,6 +1735,7 @@ pub async fn codex_start_turn(
     app: AppHandle,
     runtime: State<'_, CodexRuntime>,
     message: String,
+    cwd: Option<String>,
 ) -> Result<CodexSnapshot, String> {
     let message = message.trim();
     if message.is_empty() {
@@ -1734,6 +1744,8 @@ pub async fn codex_start_turn(
     if message.chars().count() > 32_000 {
         return Err("单条消息不能超过 32000 个字符".into());
     }
+    let turn_cwd = resolve_cwd(&app, cwd.as_deref().unwrap_or_default())?;
+    let turn_cwd = turn_cwd.to_string_lossy().into_owned();
     let thread_id = {
         let mut state = runtime
             .0
@@ -1746,7 +1758,7 @@ pub async fn codex_start_turn(
         let thread_id = state
             .thread_id
             .clone()
-            .ok_or_else(|| "请先启动 Codex 对话".to_string())?;
+            .ok_or_else(|| "Alice 尚未连接，请稍后再试".to_string())?;
         push_message(
             &mut state,
             CodexMessage {
@@ -1757,8 +1769,9 @@ pub async fn codex_start_turn(
                 status: "completed".into(),
             },
         );
+        state.cwd = turn_cwd.clone();
         state.status = "working".into();
-        state.status_message = "消息已发送，等待 Codex".into();
+        state.status_message = "消息已发送，等待 Alice".into();
         thread_id
     };
     let id = runtime.0.next_id.fetch_add(1, Ordering::SeqCst);
@@ -1767,7 +1780,12 @@ pub async fn codex_start_turn(
         json!({
             "method":"turn/start",
             "id":id,
-            "params":{"threadId":thread_id,"input":[{"type":"text","text":message}]}
+            "params":{
+                "threadId":thread_id,
+                "input":[{"type":"text","text":message}],
+                "cwd":turn_cwd,
+                "runtimeWorkspaceRoots":[turn_cwd]
+            }
         }),
     )
     .await?;

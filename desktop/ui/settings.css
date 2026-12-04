@@ -11,6 +11,9 @@ body {
     radial-gradient(circle at 100% 0, rgba(91, 166, 255, .28), transparent 38%),
     linear-gradient(145deg, #e9f4ff 0%, #f8fbff 62%, #eaf4ff 100%);
 }
+body.embedded { min-height: 0; background: transparent; overflow: hidden; }
+body.embedded .settings-shell { max-width: none; padding: 0; }
+body.embedded .settings-shell > header { display: none; }
 
 .settings-shell { max-width: 640px; margin: 0 auto; padding: 34px; }
 header { display: flex; align-items: center; gap: 18px; margin-bottom: 28px; }

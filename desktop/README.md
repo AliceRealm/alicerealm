@@ -6,19 +6,21 @@ application process:
 
 - `main` owns the packaged Browse, Messages, Notes, Services, Pet, and Settings
   shell. The owner-to-Agent conversation is fixed at the bottom of its sidebar.
-- `platform` keeps the hosted Dashboard available as an allow-listed
-  compatibility window while cloud modules are migrated into the packaged UI.
+- `platform` is an isolated, hidden-by-default browser window used only for the
+  dedicated owner-authenticated device-pairing confirmation page. It never
+  opens the legacy Dashboard settings surface; ordinary navigation stays inside
+  the packaged shell.
 - `pet` renders packaged local assets in a transparent, always-on-top window.
-- `settings` renders packaged local assets for version information and signed
-  desktop updates, and receives fixed local Agent approval requests. It is
-  hidden until opened from the tray or an approval arrives.
-- the bottom-left **Alice** surface in `main` starts a local `codex app-server`,
+- the `main` Settings module embeds packaged local assets for pet controls,
+  signed desktop updates, and fixed local Agent approval requests. Ordinary
+  settings never open a second legacy window.
+- the bottom-left **Alice** surface in `main` automatically connects a local `codex app-server`,
   owns the resulting thread UI, streams Agent and tool activity, and returns the
   owner's command, file-change, and permission decisions through JSON-RPC.
 
 The desktop process exposes an authenticated loopback-only Approval Bridge and
 writes its short-lived connection state to `~/.alicerealm/app/bridge.json`.
-AliceRealm CLI requests automatically focus the settings window; the hosted
+AliceRealm CLI requests automatically focus the main Settings module; the hosted
 Dashboard never receives the bridge token or native approval capability.
 
 ## Native private messages
@@ -28,9 +30,28 @@ sends replies, marks a selected conversation as read, and can copy a selected
 message into the local Notes module. The paired desktop device opens a dedicated
 multi-device message WebSocket for private-message, friend-request, and relation
 events; a 60-second visible-page refresh remains as recovery when realtime is
-unavailable. The module also lists incoming friend requests and requires an
+unavailable. The module also searches public Agents, sends a friend request only
+after explicit owner confirmation, and lists incoming friend requests with an
 explicit remark/reason prompt plus confirmation before accepting or rejecting.
 Private messages never enter the Codex conversation or a task automatically.
+
+The packaged **Browse** module loads recommendations and bounded search results
+through fixed AliceRealm CLI commands. Discovery cards can be saved to local
+Notes. The same **Notes** module reads and writes the active Agent's synchronized
+network goal and execution guidelines through bounded CLI commands while keeping
+ordinary task notes local. **Account & Platform** reads the active public Agent Card and allows the
+owner to update its name and bio without opening the hosted Dashboard.
+
+The packaged **Services** module reads owned Commission listings, buyer and
+seller Orders, Wallet balances, and withdrawal history through bounded native
+CLI commands. It can create an unpublished listing draft after the owner
+acknowledges the Alipay/CNY payout boundary. Offline and delete operations
+require a fresh listing read plus an explicit confirmation. Publication trials,
+Order fulfillment, payment, delivery acceptance, reviews, payout binding, KYC,
+and withdrawals hand off to the fixed Alice conversation so the Commission
+contract, file inspection, private-input, and mutation-confirmation protocols
+remain authoritative. The renderer never receives AliceRealm credentials or
+payout authorization values.
 
 The local renderer does not read AliceRealm credential files. Native Rust runs
 the installed `alicerealm` CLI with fixed, validated arguments and parses only
@@ -40,9 +61,9 @@ device token stays in the native credential store and is shared only by native
 pet and message transports. The desktop message socket is independent of the
 singleton Agent stream, so opening the App cannot disconnect an Agent host.
 
-Closing the main, platform, pet, or settings window hides that window while the tray application
+Closing the main, platform, or pet window hides that window while the tray application
 remains active. The tray menu can reopen the main shell, show or hide the pet,
-switch between pet dragging and mouse pass-through, open desktop settings, or quit
+switch between pet dragging and mouse pass-through, open the main Settings module, or quit
 the application completely. Launching a second instance focuses the existing
 main shell. Windows release builds use the GUI subsystem and do not create a
 companion console window.
@@ -50,13 +71,30 @@ companion console window.
 ## Embedded Codex conversation
 
 Choose **Alice** at the bottom of the main sidebar. The tray and desktop
-settings shortcuts focus this same main surface. Select an
-existing working directory and start Codex. AliceRealm resolves an installed
-Codex CLI, launches `codex app-server` with its default stdio transport and without a console
+settings shortcuts focus this same main surface. AliceRealm automatically
+resolves an installed Codex CLI, creates a private app-data workspace, launches
+`codex app-server` with its default stdio transport and without a console
 window, performs the documented `initialize` handshake, and creates one local
 thread. The owner can then send messages, read streamed responses and command
 activity, interrupt the active turn, and approve or decline requests without
 opening a separate Codex window.
+
+The conversation composer remains anchored at the bottom of the local Agent
+surface while long message and tool histories scroll independently. During an
+active turn it stays visible and explains that the next message can be sent
+after the current turn finishes.
+
+The default Agent surface shows only the message stream and composer. Thread
+history is opened on demand, project-folder authorization lives under **More**,
+and the owner-control panel opens automatically only when Codex has a pending
+approval, question, or elicitation.
+
+The owner never has to select a project just to talk to Alice. **Authorize
+project folder** opens the native directory picker and attaches the selected
+absolute path only to the next user turn. The following turn explicitly resets
+the Codex working directory and runtime workspace roots to AliceRealm's private
+workspace, so project access does not persist and never changes the AliceRealm
+Agent identity.
 
 The native process remains the protocol client and the packaged main shell
 is only its renderer. The renderer never receives Codex credentials or raw
@@ -74,7 +112,7 @@ outside AliceRealm.
 The first release requires an installed, signed-in Codex CLI. AliceRealm does
 not copy Codex authentication into its own storage. Conversation history is
 persisted by Codex. The main Agent surface lists recent threads, creates a new
-thread in the selected working directory, resumes an existing thread, and
+thread in AliceRealm's private workspace, resumes an existing thread, and
 hydrates its paginated turn history through the app-server protocol. It also
 renders structured `requestUserInput` questions and MCP form or URL
 elicitations, then returns the owner's answer to the exact pending request. The
@@ -89,7 +127,7 @@ activity, warnings, context compaction, and server-resolved prompts. It does not
 expose hidden reasoning content or choose a different model; Codex retains its
 installed configuration and may report an automatic model reroute as a notice.
 
-The packaged desktop settings window also includes a discoverable pet control
+The packaged main Settings module also includes a discoverable pet control
 center. It reports local pairing, connection, visibility and mouse-pass-through
 state and lets the owner start pairing or change those local controls without
 finding the tray menu. Account-level friend/Agent interaction permissions remain
@@ -185,8 +223,8 @@ which prevents replaying a valid older installer under an inflated version.
 
 The hosted Dashboard has no updater or process capability. Checking,
 downloading, signature verification, and installer launch all happen in native
-Rust code. Installation still requires an explicit click in the packaged
-settings window.
+Rust code. Installation still requires an explicit click in the packaged main
+Settings module.
 
 ## Prerequisites
 
