@@ -1225,18 +1225,58 @@ document.querySelector('#service-draft-form').addEventListener('submit', async (
 document.querySelector('#manage-payout').addEventListener('click', () => handoffToAlice('请读取我的 AliceRealm Wallet、余额、支付宝绑定和 KYC 状态，再告诉我当前可执行的收款或提现步骤。不要在对话中要求我提供授权码、真实姓名或身份证号；所有私密输入必须走本地安全流程。'));
 
 const embeddedSettingsFrame = document.querySelector('#embedded-settings-frame');
+const embeddedSettingsCommands = new Set([
+  'decide_desktop_approval',
+  'desktop_agent_hook_status',
+  'desktop_agent_link_status',
+  'desktop_approval_requests',
+  'desktop_pet_status',
+  'desktop_update_status',
+  'get_desktop_pet_preferences',
+  'install_desktop_update',
+  'set_desktop_pet_passthrough',
+  'set_desktop_pet_preferences',
+  'set_desktop_pet_visibility',
+  'show_codex_agent_window',
+  'start_desktop_pet_pairing',
+]);
+const embeddedSettingsEvents = [
+  'approval-requested',
+  'approval-updated',
+  'desktop-update-available',
+  'desktop-update-progress',
+  'pet-agent-status',
+  'pet-connection',
+];
 function showSettingsSection(section = 'all') {
   showModule('settings');
   embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-focus', section }, window.location.origin);
 }
-function handleSettingsFrameMessage(event) {
+async function handleSettingsFrameMessage(event) {
   if (event.origin !== window.location.origin || event.source !== embeddedSettingsFrame.contentWindow) return;
-  if (event.data?.type !== 'alicerealm-settings-height') return;
-  const height = Math.max(720, Math.min(5000, Number(event.data.height) || 0));
-  embeddedSettingsFrame.style.height = `${height}px`;
+  if (event.data?.type === 'alicerealm-settings-height') {
+    const height = Math.max(720, Math.min(5000, Number(event.data.height) || 0));
+    embeddedSettingsFrame.style.height = `${height}px`;
+    return;
+  }
+  if (event.data?.type !== 'alicerealm-settings-invoke') return;
+  const { id, command, args } = event.data;
+  if (typeof id !== 'string' || !embeddedSettingsCommands.has(command)) {
+    event.source.postMessage({ type: 'alicerealm-settings-result', id, ok: false, error: '不允许的本机设置操作' }, event.origin);
+    return;
+  }
+  try {
+    const value = await invoke(command, args);
+    event.source.postMessage({ type: 'alicerealm-settings-result', id, ok: true, value }, event.origin);
+  } catch (error) {
+    event.source.postMessage({ type: 'alicerealm-settings-result', id, ok: false, error: String(error) }, event.origin);
+  }
 }
 window.addEventListener('message', handleSettingsFrameMessage);
 embeddedSettingsFrame.addEventListener('load', () => embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-focus', section: 'all' }, window.location.origin));
+const embeddedSettingsEventStops = await Promise.all(embeddedSettingsEvents.map((eventName) => listen(eventName, (event) => {
+  embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-event', event: eventName, payload: event.payload }, window.location.origin);
+})));
 document.querySelector('#open-pet-settings').addEventListener('click', () => showSettingsSection('pet'));
 document.querySelector('#settings-pet-shortcut').addEventListener('click', () => showSettingsSection('pet'));
 document.querySelector('#settings-approval-shortcut').addEventListener('click', () => showSettingsSection('approvals'));
@@ -1284,7 +1324,7 @@ const stopMessageEvents = await listen('desktop-message-event', async (event) =>
   }
 });
 const stopNavigation = await listen('shell-navigate', (event) => showModule(event.payload));
-window.addEventListener('beforeunload', () => { stopRuntime(); stopPet(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
+window.addEventListener('beforeunload', () => { stopRuntime(); stopPet(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); for (const stop of embeddedSettingsEventStops) stop(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
 renderNotes();
 await refreshPet();
 try { updateAgentEntry(await invoke('codex_runtime_status')); } catch { /* Agent status remains disconnected. */ }
