@@ -711,7 +711,7 @@ func TestConsoleV2ProvisionHandoffAndOnboardingFlow(t *testing.T) {
 	// same context revision. The per-Agent head lock must admit exactly one,
 	// keeping the hard product limit at ten without serializing other Agents.
 	now := time.Now().UnixMilli()
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 9; i++ {
 		if err := gdb.Exec(`INSERT INTO agent_intent_actions
 			(agent_id, watch_for, trigger_when, action_instruction, action_policy, priority,
 			 source, status, version, created_at, updated_at)
