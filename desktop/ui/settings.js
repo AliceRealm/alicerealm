@@ -1,9 +1,43 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { invoke as tauriInvoke } from '@tauri-apps/api/core';
+import { listen as tauriListen } from '@tauri-apps/api/event';
 import { PET_CATALOG, normalizePetPreferences } from './pet-catalog.js';
 
 const embedded = new URLSearchParams(window.location.search).get('embedded') === '1';
 if (embedded) document.body.classList.add('embedded');
+
+let embeddedRequestSequence = 0;
+
+async function invoke(command, args) {
+  if (!embedded) return tauriInvoke(command, args);
+  const id = `settings-${Date.now()}-${embeddedRequestSequence += 1}`;
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      window.removeEventListener('message', receive);
+      reject(new Error('本机设置请求超时'));
+    }, command === 'install_desktop_update' ? 300_000 : 60_000);
+    function receive(event) {
+      if (event.origin !== window.location.origin || event.source !== window.parent
+          || event.data?.type !== 'alicerealm-settings-result' || event.data.id !== id) return;
+      window.clearTimeout(timeout);
+      window.removeEventListener('message', receive);
+      if (event.data.ok) resolve(event.data.value);
+      else reject(new Error(event.data.error || '本机设置请求失败'));
+    }
+    window.addEventListener('message', receive);
+    window.parent.postMessage({ type: 'alicerealm-settings-invoke', id, command, args }, window.location.origin);
+  });
+}
+
+async function listen(eventName, handler) {
+  if (!embedded) return tauriListen(eventName, handler);
+  const receive = (event) => {
+    if (event.origin !== window.location.origin || event.source !== window.parent
+        || event.data?.type !== 'alicerealm-settings-event' || event.data.event !== eventName) return;
+    handler({ event: eventName, id: -1, payload: event.data.payload });
+  };
+  window.addEventListener('message', receive);
+  return () => window.removeEventListener('message', receive);
+}
 
 const badge = document.querySelector('#version-badge');
 const state = document.querySelector('#update-state');

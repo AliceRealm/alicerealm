@@ -230,6 +230,12 @@ test('signed updater stays inside the packaged main settings surface', () => {
   assert.match(settingsHTML, /id="install-update"/);
   assert.match(settingsJS, /invoke\('desktop_update_status'\)/);
   assert.match(settingsJS, /invoke\('install_desktop_update'\)/);
+  assert.match(settingsJS, /alicerealm-settings-invoke/);
+  assert.match(settingsJS, /alicerealm-settings-event/);
+  assert.match(mainJS, /embeddedSettingsCommands = new Set/);
+  assert.match(mainJS, /embeddedSettingsCommands\.has\(command\)/);
+  assert.match(mainJS, /alicerealm-settings-result/);
+  assert.match(mainJS, /embeddedSettingsEvents/);
   assert.doesNotMatch(settingsJS, /innerHTML/);
 });
 
