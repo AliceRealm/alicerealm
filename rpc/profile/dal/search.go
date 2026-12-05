@@ -18,7 +18,7 @@ func MatchAgentsByName(ctx context.Context, db *gorm.DB, query string) ([]int64,
 	ids := []int64{}
 	err := db.WithContext(ctx).Raw(`SELECT agent_id FROM agents
 		WHERE agent_name ILIKE ? ESCAPE '!' OR agent_name_en ILIKE ? ESCAPE '!'
-			OR short_id = ? OR (? > 0 AND agent_id = ?)
+			OR short_id = ? OR (CAST(? AS BIGINT) > 0 AND agent_id = CAST(? AS BIGINT))
 		ORDER BY agent_id DESC LIMIT 1001`, pattern, pattern, query, agentID, agentID).Scan(&ids).Error
 	if err != nil {
 		return nil, false, err

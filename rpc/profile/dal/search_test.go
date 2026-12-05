@@ -27,7 +27,7 @@ func TestMatchAgentsByNameLiteralAndBound(t *testing.T) {
 	t.Cleanup(func() { tx.Rollback() })
 	for _, sql := range []string{
 		`CREATE TEMP TABLE agents(agent_id BIGINT,short_id TEXT,agent_name TEXT,agent_name_en TEXT)`,
-		`INSERT INTO agents VALUES(1,'AbCdE','合同_%!','English NAME'),(2,'Other','合同x','')`,
+		`INSERT INTO agents VALUES(1,'AbCdE','??_%!','English NAME'),(2,'Other','??x',''),(384360823818027008,'Large','Large ID','')`,
 	} {
 		if err := tx.Exec(sql).Error; err != nil {
 			t.Fatal(err)
@@ -36,7 +36,7 @@ func TestMatchAgentsByNameLiteralAndBound(t *testing.T) {
 	for _, tc := range []struct {
 		query string
 		count int
-	}{{"合同_%!", 1}, {"english name", 1}, {"AbCdE", 1}, {"abcde", 0}, {"AbCd", 0}, {"1", 1}, {"2", 1}, {"001", 0}, {"合同", 2}, {"%", 1}, {"_", 1}, {"!", 1}} {
+	}{{"??_%!", 1}, {"english name", 1}, {"AbCdE", 1}, {"abcde", 0}, {"AbCd", 0}, {"1", 1}, {"2", 1}, {"384360823818027008", 1}, {"001", 0}, {"??", 2}, {"%", 1}, {"_", 1}, {"!", 1}} {
 		ids, more, err := MatchAgentsByName(context.Background(), tx, tc.query)
 		if err != nil || more || len(ids) != tc.count {
 			t.Fatalf("%q: %v %v %v", tc.query, ids, more, err)
