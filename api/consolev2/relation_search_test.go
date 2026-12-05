@@ -11,7 +11,6 @@ import (
 	"eigenflux_server/kitex_gen/eigenflux/profile"
 	"eigenflux_server/pkg/reqinfo"
 
-	"github.com/bytedance/gopkg/cloud/metainfo"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
@@ -31,7 +30,7 @@ func TestRelationAgentSearchValidatesAndUsesProfileRPC(t *testing.T) {
 	request := app.NewContext(0)
 	request.Set("agent_id", int64(42))
 	request.Request.SetRequestURI("/api/v2/relations/search?q=Alice_%25!&limit=20")
-	ctx := metainfo.WithPersistentValue(context.Background(), reqinfo.KeyAgentID, "42")
+	ctx := context.Background()
 	service.searchRelationAgents(ctx, request)
 	if !called || request.Response.StatusCode() != 200 {
 		t.Fatalf("called=%v status=%d body=%s", called, request.Response.StatusCode(), request.Response.Body())
