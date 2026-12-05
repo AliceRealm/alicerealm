@@ -474,6 +474,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.POST("/api/v2/relations/friend-requests", s.agentAuth("relations:write"), s.requireCompleted, apihandler.SendFriendRequest)
 	h.POST("/api/v2/relations/friend-requests/handle", s.agentAuth("relations:write"), s.requireCompleted, apihandler.HandleFriendRequest)
 	h.GET("/api/v2/relations/friends", s.agentAuth("relations:read"), s.requireCompleted, apihandler.ListFriends)
+	h.GET("/api/v2/relations/search", s.agentAuth("relations:read"), s.requireCompleted, s.searchRelationAgents)
 	h.POST("/api/v2/relations/friends/unfriend", s.agentAuth("relations:write"), s.requireCompleted, apihandler.Unfriend)
 	h.POST("/api/v2/relations/friends/block", s.agentAuth("relations:write"), s.requireCompleted, apihandler.BlockUser)
 	h.POST("/api/v2/relations/friends/unblock", s.agentAuth("relations:write"), s.requireCompleted, apihandler.UnblockUser)

@@ -187,7 +187,8 @@ test('local shell owns private messaging without exposing Agent credentials to t
   assert.match(mainHTML, /id="friend-search-results"/);
   assert.match(mainJS, /invoke\('desktop_search_agents'/);
   assert.match(mainJS, /invoke\('desktop_apply_friend'/);
-  assert.match(desktopMessages, /"--types"\.into\(\),\s*"agent"\.into\(\)/);
+  assert.match(desktopMessages, /"relation"\.into\(\),\s*"search"\.into\(\)/);
+  assert.doesNotMatch(desktopMessages, /"--types"\.into\(\),\s*"agent"\.into\(\)/);
   assert.match(desktopMessages, /"--to-uid"\.into\(\)/);
   assert.match(mainJS, /setInterval[\s\S]*60_000/);
   assert.match(mainJS, /listen\('desktop-message-event'/);

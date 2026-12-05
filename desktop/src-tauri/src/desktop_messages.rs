@@ -183,10 +183,9 @@ pub async fn desktop_search_agents(query: String) -> Result<Value, String> {
         ));
     }
     run_cli_json(&[
+        "relation".into(),
         "search".into(),
         query,
-        "--types".into(),
-        "agent".into(),
         "--limit".into(),
         "20".into(),
     ])

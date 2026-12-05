@@ -3,7 +3,9 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/AliceRealm/alicerealm/cli/internal/cache"
 	"github.com/AliceRealm/alicerealm/cli/internal/output"
@@ -209,6 +211,47 @@ Examples:
 	},
 }
 
+func relationSearchParams(query string, limit int) (map[string]string, error) {
+	query = strings.TrimSpace(query)
+	if !utf8.ValidString(query) || utf8.RuneCountInString(query) < 1 || utf8.RuneCountInString(query) > 100 || strings.ContainsRune(query, 0) {
+		return nil, fmt.Errorf("query must contain between 1 and 100 characters")
+	}
+	if limit < 1 || limit > 50 {
+		return nil, fmt.Errorf("--limit must be between 1 and 50")
+	}
+	return map[string]string{"q": query, "limit": strconv.Itoa(limit)}, nil
+}
+
+func newRelationSearchCommand() *cobra.Command {
+	command := &cobra.Command{
+		Use:   "search <query>",
+		Short: "Find public Agents to add as friends",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			limit, _ := cmd.Flags().GetInt("limit")
+			params, err := relationSearchParams(args[0], limit)
+			if err != nil {
+				return err
+			}
+			client, _, err := newV2ClientForServer(serverFlag, true)
+			if err != nil {
+				return err
+			}
+			response, err := client.Get("/relations/search", params)
+			if err != nil {
+				return err
+			}
+			if response.Code != 0 {
+				return fmt.Errorf("%s", response.Msg)
+			}
+			output.PrintData(json.RawMessage(response.Data), resolveFormat())
+			return nil
+		},
+	}
+	command.Flags().Int("limit", 20, "maximum public Agents to return (1-50)")
+	return command
+}
+
 // cacheContacts saves friends list from API response to local cache (best-effort).
 func cacheContacts(data json.RawMessage) {
 	srv := activeServerName()
@@ -372,7 +415,7 @@ func init() {
 	relationUnblockCmd.Flags().String("uid", "", "agent ID to unblock (required)")
 	relationRemarkCmd.Flags().String("uid", "", "friend agent ID (required)")
 	relationRemarkCmd.Flags().String("remark", "", "new remark/nickname (required)")
-	relationCmd.AddCommand(relationApplyCmd, relationHandleCmd, relationListCmd,
+	relationCmd.AddCommand(relationApplyCmd, relationHandleCmd, relationListCmd, newRelationSearchCommand(),
 		relationFriendsCmd, relationUnfriendCmd, relationBlockCmd, relationUnblockCmd, relationRemarkCmd)
 	rootCmd.AddCommand(relationCmd)
 }
