@@ -10,7 +10,9 @@ import (
 
 	"eigenflux_server/kitex_gen/eigenflux/profile"
 	"eigenflux_server/pkg/recordsearch"
+	"eigenflux_server/pkg/reqinfo"
 
+	"github.com/bytedance/gopkg/cloud/metainfo"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/lib/pq"
@@ -136,6 +138,7 @@ func relationSearchItems(ids []int64, contexts map[string]communicationAgentCont
 
 func (s *Service) searchRelationAgents(ctx context.Context, c *app.RequestContext) {
 	viewerID, _ := agentID(c)
+	ctx = metainfo.WithPersistentValue(ctx, reqinfo.KeyAgentID, strconv.FormatInt(viewerID, 10))
 	query := strings.TrimSpace(c.Query("q"))
 	if !recordsearch.ValidQuery(query) {
 		fail(c, http.StatusBadRequest, "INVALID_QUERY", "q must contain between 1 and 100 characters", nil)
