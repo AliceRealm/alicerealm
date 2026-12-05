@@ -386,6 +386,8 @@ func main() {
 		consoleV2Service.RegisterCommissionDiscovery(h, commissionDiscoveryService)
 		if cfg.EnableNeedSearch {
 			consoleV2Service.RegisterDiscovery(h, commissionAccess)
+		} else {
+			consoleV2Service.RegisterRelationSearchCompatibility(h)
 		}
 		registerConsoleV2BusinessBFF(h, consoleV2Service, cfg, commissionAccess)
 		commissionSource, sourceErr := commissionservice.NewClient(cfg.CommissionSourceService, rpcx.ClientOptions(r)...)

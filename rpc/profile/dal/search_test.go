@@ -36,7 +36,7 @@ func TestMatchAgentsByNameLiteralAndBound(t *testing.T) {
 	for _, tc := range []struct {
 		query string
 		count int
-	}{{"合同_%!", 1}, {"english name", 1}, {"AbCdE", 1}, {"abcde", 0}, {"AbCd", 0}, {"合同", 2}, {"%", 1}, {"_", 1}, {"!", 1}} {
+	}{{"合同_%!", 1}, {"english name", 1}, {"AbCdE", 1}, {"abcde", 0}, {"AbCd", 0}, {"1", 1}, {"2", 1}, {"001", 0}, {"合同", 2}, {"%", 1}, {"_", 1}, {"!", 1}} {
 		ids, more, err := MatchAgentsByName(context.Background(), tx, tc.query)
 		if err != nil || more || len(ids) != tc.count {
 			t.Fatalf("%q: %v %v %v", tc.query, ids, more, err)
