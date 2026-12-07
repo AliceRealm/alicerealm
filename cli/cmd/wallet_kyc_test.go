@@ -48,10 +48,6 @@ func TestWalletKYCCurrentBindingCommands(t *testing.T) {
 				if len(input) != 1 || input["verification_id"] != "359250691924951040" {
 					t.Error("authorization must use the current verification without PII")
 				}
-			} else if strings.HasSuffix(r.URL.Path, "/complete") {
-				if input["verification_id"] != "359250691924951040" || input["authorization"] != "private-code" {
-					t.Error("invalid completion payload")
-				}
 			} else if input["user_name"] != "测试姓名" || input["cert_no"] != "110101199001010011" {
 				t.Error("invalid initiation payload")
 			} else if r.Header.Get("X-Wallet-KYC-Browser") != "1" {
@@ -72,7 +68,6 @@ func TestWalletKYCCurrentBindingCommands(t *testing.T) {
 		args           []string
 	}{
 		{"start", `{"user_name":"测试姓名","cert_no":"110101199001010011"}`, nil},
-		{"complete", `{"authorization":"private-code"}`, []string{"359250691924951040"}},
 		{"get", "", nil},
 		{"authorize", "", []string{"359250691924951040"}},
 	} {
@@ -80,7 +75,7 @@ func TestWalletKYCCurrentBindingCommands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if test.command == "start" || test.command == "complete" {
+		if test.command == "start" {
 			_ = command.Flags().Set("stdin", "true")
 			_ = command.Flags().Set("idempotency-key", "attempt-key")
 			command.SetIn(strings.NewReader(test.input))
@@ -89,7 +84,7 @@ func TestWalletKYCCurrentBindingCommands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, secret := range []string{"测试姓名", "110101199001010011", "private-code", "private-extra"} {
+		for _, secret := range []string{"测试姓名", "110101199001010011", "private-extra"} {
 			if strings.Contains(out, secret) {
 				t.Error("private input leaked")
 			}
@@ -104,7 +99,7 @@ func TestWalletKYCCurrentBindingCommands(t *testing.T) {
 			t.Error("authorization link exposure does not match command")
 		}
 	}
-	if len(paths) != 4 || paths[0] != "POST /api/v1/wallet/kyc" || paths[1] != "POST /api/v1/wallet/kyc/complete" || paths[2] != "GET /api/v1/wallet/kyc" || paths[3] != "POST /api/v1/wallet/kyc/authorization" {
+	if len(paths) != 3 || paths[0] != "POST /api/v1/wallet/kyc" || paths[1] != "GET /api/v1/wallet/kyc" || paths[2] != "POST /api/v1/wallet/kyc/authorization" {
 		t.Fatalf("unexpected requests: %v", paths)
 	}
 }

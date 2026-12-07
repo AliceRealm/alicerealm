@@ -56,6 +56,7 @@ deploy_main_restart_services() {
     alicerealm-app@pm
     alicerealm-app@auth
     alicerealm-app@notification
+    alicerealm-app@commission
     alicerealm-app@api
     alicerealm-app@ws
     alicerealm-app@pipeline
@@ -74,7 +75,7 @@ deploy_main_stage_build() {
   local state_dir=$2
   local target=$3
   local source_dir=$4
-  local binaries=(profile item sort feed pm auth notification api ws pipeline cron)
+  local binaries=(profile item sort feed pm auth notification commission api ws pipeline cron)
   local release_dir
   local binary
 
@@ -111,7 +112,7 @@ deploy_main_release_complete() {
   local release_dir=$1
   local binary
   [[ -d "${release_dir}/bin" && -L "${release_dir}/source" ]] || return 1
-  for binary in profile item sort feed pm auth notification api ws pipeline cron; do
+  for binary in profile item sort feed pm auth notification commission api ws pipeline cron; do
     [[ -x "${release_dir}/bin/${binary}" ]] || return 1
   done
 }

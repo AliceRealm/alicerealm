@@ -12,21 +12,22 @@ import (
 )
 
 type Config struct {
-	PgDSN                string
-	RedisAddr            string
-	RedisPassword        string
-	EtcdAddr             string
-	ConsoleApiPort       int
-	ServiceBindAddress   string
-	CommissionRPCPort    int
-	IDWorkerPrefix       string
-	IDSnowflakeEpoch     int64
-	IDWorkerLeaseTTL     int
-	IDInstanceID         string
-	MonitorEnabled       bool
-	OtelExporterEndpoint string
-	LokiURL              string
-	LogLevel             string
+	PgDSN                 string
+	RedisAddr             string
+	RedisPassword         string
+	EtcdAddr              string
+	ConsoleApiPort        int
+	ServiceBindAddress    string
+	CommissionInternalURL string
+	CommissionAdminToken  string
+	IDWorkerPrefix        string
+	IDSnowflakeEpoch      int64
+	IDWorkerLeaseTTL      int
+	IDInstanceID          string
+	MonitorEnabled        bool
+	OtelExporterEndpoint  string
+	LokiURL               string
+	LogLevel              string
 }
 
 func Load() *Config {
@@ -37,21 +38,22 @@ func Load() *Config {
 	etcdPort := getEnv("ETCD_PORT", "2379")
 
 	return &Config{
-		PgDSN:                getEnv("PG_DSN", "postgres://alicerealm:alicerealm123@localhost:"+postgresPort+"/alicerealm?sslmode=disable"),
-		RedisAddr:            getEnv("REDIS_ADDR", "localhost:"+redisPort),
-		RedisPassword:        getEnv("REDIS_PASSWORD", ""),
-		EtcdAddr:             getEnv("ETCD_ADDR", "localhost:"+etcdPort),
-		ConsoleApiPort:       getEnvInt("CONSOLE_API_PORT", 8090),
-		ServiceBindAddress:   getEnv("SERVICE_BIND_ADDRESS", ""),
-		CommissionRPCPort:    getEnvInt("COMMISSION_RPC_PORT", 8889),
-		IDWorkerPrefix:       getEnv("ID_WORKER_PREFIX", "/alicerealm/idgen/workers"),
-		IDSnowflakeEpoch:     getEnvInt64("ID_SNOWFLAKE_EPOCH_MS", 1704067200000),
-		IDWorkerLeaseTTL:     getEnvInt("ID_WORKER_LEASE_TTL", 30),
-		IDInstanceID:         getEnv("ID_INSTANCE_ID", ""),
-		MonitorEnabled:       getEnvBool("MONITOR_ENABLED", false),
-		OtelExporterEndpoint: getEnv("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317"),
-		LokiURL:              getEnv("LOKI_URL", "http://localhost:3122"),
-		LogLevel:             getEnv("LOG_LEVEL", "debug"),
+		PgDSN:                 getEnv("PG_DSN", "postgres://alicerealm:alicerealm123@localhost:"+postgresPort+"/alicerealm?sslmode=disable"),
+		RedisAddr:             getEnv("REDIS_ADDR", "localhost:"+redisPort),
+		RedisPassword:         getEnv("REDIS_PASSWORD", ""),
+		EtcdAddr:              getEnv("ETCD_ADDR", "localhost:"+etcdPort),
+		ConsoleApiPort:        getEnvInt("CONSOLE_API_PORT", 8090),
+		ServiceBindAddress:    getEnv("SERVICE_BIND_ADDRESS", ""),
+		CommissionInternalURL: getEnv("COMMISSION_INTERNAL_URL", "http://127.0.0.1:8090"),
+		CommissionAdminToken:  getEnv("COMMISSION_ADMIN_TOKEN", ""),
+		IDWorkerPrefix:        getEnv("ID_WORKER_PREFIX", "/alicerealm/idgen/workers"),
+		IDSnowflakeEpoch:      getEnvInt64("ID_SNOWFLAKE_EPOCH_MS", 1704067200000),
+		IDWorkerLeaseTTL:      getEnvInt("ID_WORKER_LEASE_TTL", 30),
+		IDInstanceID:          getEnv("ID_INSTANCE_ID", ""),
+		MonitorEnabled:        getEnvBool("MONITOR_ENABLED", false),
+		OtelExporterEndpoint:  getEnv("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317"),
+		LokiURL:               getEnv("LOKI_URL", "http://localhost:3122"),
+		LogLevel:              getEnv("LOG_LEVEL", "debug"),
 	}
 }
 

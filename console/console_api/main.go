@@ -99,7 +99,7 @@ func main() {
 
 	h.GET("/swagger/*any", hertzSwagger.WrapHandler(swaggerFiles.Handler))
 
-	reviewClient, err := servicereview.NewClient(cfg.CommissionRPCPort)
+	reviewClient, err := servicereview.NewClient(cfg.CommissionInternalURL, cfg.CommissionAdminToken)
 	if err != nil {
 		log.Fatalf("initialize service review client: %v", err)
 	}

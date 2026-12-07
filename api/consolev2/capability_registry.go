@@ -185,7 +185,6 @@ func capabilitySeeds() []capabilitySeed {
 		capability("wallet.kyc.read", "alicerealm wallet kyc get", "wallet", "read", "?????????????????", "Get KYC status for the bound Alipay account"),
 		capability("wallet.kyc.start", "alicerealm wallet kyc start", "wallet", "write", "???????????????", "Start KYC for the bound Alipay account"),
 		capability("wallet.kyc.authorize", "alicerealm wallet kyc authorize", "wallet", "write", "????????????????", "Get a browser authorization link for current KYC"),
-		capability("wallet.kyc.complete", "alicerealm wallet kyc complete", "wallet", "write", "???????????????", "Complete KYC for the bound Alipay account"),
 		capability("wallet.withdrawal.create", "alicerealm wallet withdraw", "wallet", "write", "????", "Create a withdrawal"),
 		capability("wallet.withdrawal.list", "alicerealm wallet withdrawals", "wallet", "read", "??????", "List withdrawals"),
 		capability("wallet.withdrawal.read", "alicerealm wallet withdrawal", "wallet", "read", "??????", "View a withdrawal"),
@@ -369,12 +368,12 @@ func capabilitySeeds() []capabilitySeed {
 			seed.zh.Description, seed.en.Description = disclosure[0], disclosure[1]
 		}
 		switch seed.id {
-		case "wallet.kyc.read", "wallet.kyc.start", "wallet.kyc.complete", "wallet.kyc.authorize":
+		case "wallet.kyc.read", "wallet.kyc.start", "wallet.kyc.authorize":
 			seed.minCLI, seed.identityRoute = "0.0.106", "current_identity"
 			if seed.access == "write" {
 				seed.risk = "elevated"
-				seed.zh.Description = "????????????????????????? id_verify ??????????????????????????"
-				seed.en.Description = "With explicit user consent, submit identity details or a fresh id_verify authorization code through stdin; verify only the currently bound Alipay account, without automating consent or withdrawal"
+				seed.zh.Description = "经用户明确同意后，为当前绑定的支付宝账户发起身份验证；身份资料仅通过本地标准输入提交，不自动同意或提现"
+				seed.en.Description = "With explicit user consent, submit identity details through local stdin and verify only the currently bound Alipay account, without automating consent or withdrawal"
 			}
 			if seed.id == "wallet.kyc.authorize" {
 				seed.minCLI = "0.0.107"

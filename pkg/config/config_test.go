@@ -43,6 +43,21 @@ func TestLoadCommissionDiscoveryConfigurationDefaultsDisabled(t *testing.T) {
 	}
 }
 
+func TestLoadCommissionAlipayKYCConfiguration(t *testing.T) {
+	t.Setenv("COMMISSION_ALIPAY_KYC_ENABLED", "true")
+	t.Setenv("COMMISSION_ALIPAY_KYC_PUBLIC_ORIGIN", "https://commission.alicerealm.com")
+	t.Setenv("COMMISSION_ALIPAY_KYC_BIZ_CODE", "CERT_PHOTO_FACE")
+	t.Setenv("COMMISSION_ALIPAY_KYC_STATE_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("POSTGRES_PORT", "")
+	t.Setenv("REDIS_PORT", "")
+	t.Setenv("ETCD_PORT", "")
+
+	cfg := Load()
+	if !cfg.CommissionAlipayKYCEnabled || cfg.CommissionAlipayKYCPublicOrigin != "https://commission.alicerealm.com" || cfg.CommissionAlipayKYCBizCode != "CERT_PHOTO_FACE" || cfg.CommissionAlipayKYCStateSecret != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("unexpected Commission Alipay KYC config: enabled=%v origin=%q biz=%q secret-length=%d", cfg.CommissionAlipayKYCEnabled, cfg.CommissionAlipayKYCPublicOrigin, cfg.CommissionAlipayKYCBizCode, len(cfg.CommissionAlipayKYCStateSecret))
+	}
+}
+
 func TestValidateCommissionDiscoveryConfiguration(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

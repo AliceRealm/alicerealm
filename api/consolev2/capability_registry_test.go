@@ -43,8 +43,7 @@ func TestAgentCapabilityRegistryIsBilingualAndStable(t *testing.T) {
 		"identity.switch_account", "identity.recover_account", "profile.update", "context.goal.update", "context.intent.update",
 		"context.security.update", "attention.respond", "message.send", "relation.request", "settings.language.update",
 		"commission.search", "order.create", "order.payment", "wallet.withdrawal.create",
-		"wallet.kyc.read", "wallet.kyc.start", "wallet.kyc.complete",
-		"wallet.kyc.authorize",
+		"wallet.kyc.read", "wallet.kyc.start", "wallet.kyc.authorize",
 		"cli.update", "heartbeat.maintenance_status", "heartbeat.plugin_check",
 		"watch.run", "heartbeat.migrate.plan", "heartbeat.migrate.verify", "heartbeat.maintenance_report",
 	} {
@@ -64,7 +63,7 @@ func TestAgentCapabilityRegistryIsBilingualAndStable(t *testing.T) {
 	if commission.Localized["zh-CN"].Label != "创建任务委托草稿" || commission.Localized["en"].Label != "Create a Commission draft" {
 		t.Fatalf("commission.create terminology = %#v", commission.Localized)
 	}
-	for _, id := range []string{"wallet.kyc.read", "wallet.kyc.start", "wallet.kyc.complete"} {
+	for _, id := range []string{"wallet.kyc.read", "wallet.kyc.start"} {
 		operation := byID[id]
 		if operation.MinCLIVersion != "0.0.106" || operation.IdentityRoute != "current_identity" || operation.RequiresConsoleHandoff {
 			t.Fatalf("%s KYC contract = %#v", id, operation)
