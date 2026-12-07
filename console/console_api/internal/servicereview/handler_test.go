@@ -122,10 +122,10 @@ func TestRPCConflictsAndFailuresAreSanitized(t *testing.T) {
 		}
 	}
 }
-func TestClientRejectsInvalidPort(t *testing.T) {
-	for _, port := range []int{0, -1, 65536} {
-		if _, err := NewClient(port); err == nil {
-			t.Fatalf("accepted port %d", port)
+func TestClientRequiresPrivateEndpointAndToken(t *testing.T) {
+	for _, input := range []struct{ endpoint, token string }{{"", "secret"}, {"not-a-url", "secret"}, {"http://127.0.0.1:8090", ""}} {
+		if _, err := NewClient(input.endpoint, input.token); err == nil {
+			t.Fatalf("accepted endpoint=%q token=%q", input.endpoint, input.token)
 		}
 	}
 }

@@ -61,7 +61,7 @@ func printWalletKYC(resp *client.APIResponse, err error, includeAuthorization bo
 		if errors.As(err, &apiErr) {
 			message := http.StatusText(apiErr.StatusCode)
 			if includeAuthorization && apiErr.StatusCode == http.StatusServiceUnavailable {
-				message = "KYC browser authorization unavailable; check server ALIPAY_KYC_CALLBACK_URL, Alipay settings and dependencies"
+				message = "KYC browser authorization unavailable; check the Commission KYC public origin, state secret, Alipay product settings and dependencies"
 			}
 			return &client.APIError{StatusCode: apiErr.StatusCode, Code: apiErr.Code, ErrorCode: apiErr.ErrorCode,
 				Msg: message, RetryAfterSeconds: apiErr.RetryAfterSeconds}
@@ -163,30 +163,11 @@ JSON through a trusted local pipe, never through command arguments or chat.`, Ar
 		resp, err := postMutation(newCommissionClient(), "/wallet/kyc/authorization", "wallet.kyc.authorize", "", map[string]string{"verification_id": strconv.FormatInt(id, 10)})
 		return printWalletKYC(resp, err, true)
 	}}
-	complete := &cobra.Command{Use: "complete <verification-id> --stdin --idempotency-key <key>", Short: "Complete KYC using a fresh id_verify auth_code supplied as authorization on stdin", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		id, err := numericArgument(args, "verification ID")
-		if err != nil {
-			return fmt.Errorf("verification ID must be a positive integer")
-		}
-		var input struct {
-			Authorization string `json:"authorization"`
-		}
-		key, err := readWalletKYCInput(cmd, &input)
-		if err != nil {
-			return err
-		}
-		if input.Authorization == "" || len(input.Authorization) > 512 || strings.TrimSpace(input.Authorization) != input.Authorization {
-			return fmt.Errorf("KYC requires a fresh authorization value of at most 512 bytes")
-		}
-		body := map[string]string{"verification_id": strconv.FormatInt(id, 10), "authorization": input.Authorization}
-		resp, err := postMutation(newCommissionClient(), "/wallet/kyc/complete", "wallet.kyc.complete", key, body)
-		return printWalletKYC(resp, err, false)
-	}}
-	for _, command := range []*cobra.Command{start, complete} {
-		command.Flags().Bool("stdin", false, "read private JSON from stdin; never put identity or authorization in command arguments")
+	for _, command := range []*cobra.Command{start} {
+		command.Flags().Bool("stdin", false, "read private identity JSON from stdin; never put it in command arguments")
 		command.Flags().String("idempotency-key", "", "explicit retry key; use a new key for a new verification attempt")
 	}
-	root.AddCommand(get, start, authorize, complete)
+	root.AddCommand(get, start, authorize)
 	return root
 }
 

@@ -30,6 +30,7 @@ FEED_RPC_PORT="${FEED_RPC_PORT:-8884}"
 PM_RPC_PORT="${PM_RPC_PORT:-8885}"
 AUTH_RPC_PORT="${AUTH_RPC_PORT:-8886}"
 NOTIFICATION_RPC_PORT="${NOTIFICATION_RPC_PORT:-8887}"
+COMMISSION_HTTP_PORT="${COMMISSION_HTTP_PORT:-8090}"
 
 ETCD_PORT="${ETCD_PORT:-2379}"
 ELASTICSEARCH_HTTP_PORT="${ELASTICSEARCH_HTTP_PORT:-9200}"
@@ -184,6 +185,7 @@ SERVICE_MAP=(
   "pm:${PM_RPC_PORT}"
   "auth:${AUTH_RPC_PORT}"
   "notification:${NOTIFICATION_RPC_PORT}"
+  "commission:${COMMISSION_HTTP_PORT}"
   "api:${API_PORT}"
   "ws:${WS_PORT}"
   "pipeline:"
@@ -226,6 +228,9 @@ print_service_logs() {
   case "$name" in
     api)
       app_log_dir="$PROJECT_ROOT/api/.log"
+      ;;
+    commission)
+      app_log_dir="$PROJECT_ROOT/commission/.log"
       ;;
     pipeline)
       app_log_dir="$PROJECT_ROOT/pipeline/.log"
@@ -303,7 +308,7 @@ start_service() {
   local port
   port=$(get_port "$name") || {
     echo -e "${RED}Unknown service: $name${NC}"
-    echo "Available services: profile item sort feed pm auth notification api ws pipeline cron"
+    echo "Available services: profile item sort feed pm auth notification commission api ws pipeline cron"
     echo "Console is an independent subsystem: ./console/console_api/scripts/start.sh"
     exit 1
   }

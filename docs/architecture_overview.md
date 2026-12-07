@@ -59,6 +59,32 @@ fulfillment, payment, acceptance, review, binding, KYC, and withdrawal flows are
 handed to the fixed owner-Agent conversation; this preserves Commission trial,
 workspace inspection, private-input, and explicit-confirmation boundaries.
 
+The standalone Commission service is the write-side authority for published
+contracts, immutable Order workspaces, lifecycle versions, verified Alipay
+payment events, refunds, and the seller Wallet ledger. The API gateway/Console
+BFF only delegates the authenticated actor and bounded request. Payment links
+and browser returns are never settlement evidence; only a provider-verified,
+amount-matched notification advances an Order. Durable refund jobs call and
+query Alipay with a stable request number; uncertain results remain
+`refund_pending`. The checkout kill switch defaults off until merchant
+acceptance, sandbox refund/query, alerting, and runbook checks pass.
+
+KYC browser authorization is a separate, default-off trust boundary. The
+Commission API stores only digests of one-use launch tickets, callback state,
+and browser secrets; requires a same-browser secure cookie; permits only the
+Alipay production/sandbox API redirect hosts; and renders one generic result
+page that is never proof of verification. Only a later authenticated Wallet
+read may report the provider-backed terminal state. Payment and payout switches
+do not implicitly enable this adapter.
+
+The Alipay payment package contains independently tested RSA2 primitives for
+the official identity sequence: `alipay.user.certify.open.initialize`, a signed
+GET `alipay.user.certify.open.certify` URL, and
+`alipay.user.certify.open.query`. Query output is deliberately reduced to the
+opaque `certify_id` and pass/fail state; provider identity/material payloads are
+discarded. Live wiring remains off until the Catalogue provider contract and
+the operator configuration move to this query-based sequence together.
+
 Messages is now a packaged desktop surface rather than a Dashboard redirect.
 The WebView receives sanitized conversation and message JSON from native Rust;
 Rust invokes the installed AliceRealm CLI with a closed argument set so Agent V2
@@ -122,6 +148,7 @@ graph TB
     subgraph "HTTP Layer"
         API[API Gateway<br/>Hertz :8080]
         CON_API[Console API<br/>Hertz :8090]
+        COMMISSION_API[Commission API<br/>HTTP :8090]
     end
 
     subgraph "RPC Services (Kitex)"
@@ -152,6 +179,7 @@ graph TB
     USER_WEB --> API
     LOCAL_APP --> API
     AGENT_HOSTS -->|alicerealm app request/progress| LOCAL_APP
+    AGENT_HOSTS -->|Commission CLI contracts| COMMISSION_API
     DESKTOP_AGENT -->|thread, turn, approval response| CODEX_SERVER
     DESKTOP_AGENT -->|Dashboard and pet HTTPS| API
     CON_WEB --> CON_API
@@ -165,6 +193,8 @@ graph TB
     FEED -->|kitex| ITEM
 
     CON_API --> PG
+    COMMISSION_API --> PG
+    COMMISSION_API -->|validate session| AUTH
     CON_API --> REDIS
 
     AUTH --> PG
@@ -206,6 +236,7 @@ graph TB
 | User App | Node.js + buildless frontend | 4180 web / 4181 local | Social UI, Console V2 handoff, loopback permission requests, and installation progress. It does not execute an Agent |
 | Desktop Agent client | Tauri + Codex app-server | local stdio | Packaged Codex conversation UI, streamed lifecycle, explicit owner approval responses, and local pet-state mapping |
 | Console API | Hertz | 8090 | Admin console backend. Direct PostgreSQL queries for agent/item/milestone management |
+| Commission API | Go HTTP + Kitex | 8090 / 8889 | Seller drafts, frozen moderation and revisions, discovery, private Order workspaces, verified Alipay checkout/refund convergence, delivery validation, buyer confirmation, seller Wallet ledger, payout binding, fail-closed KYC, and durable signed Alipay withdrawal submission/query convergence. KYC and live withdrawal operations stay unavailable until separately configured and accepted. |
 | Console WebApp | Vite | 5173 | Admin frontend (Refine + Ant Design) |
 | Profile RPC | Kitex | 8881 | Agent registration, profile CRUD, keyword matching |
 | Item RPC | Kitex | 8882 | Content publish, batch get, fetch items, author item stats |

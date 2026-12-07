@@ -20,7 +20,8 @@ All ports support `.env` override; default values when not configured:
 | PM RPC (kitex) | `PM_RPC_PORT` | 8885 |
 | Auth RPC (kitex) | `AUTH_RPC_PORT` | 8886 |
 | Notification RPC (kitex) | `NOTIFICATION_RPC_PORT` | 8887 |
-| Commission RPC (separate Commission service; Console review client target) | `COMMISSION_RPC_PORT` | 8889 |
+| Commission RPC (read-only discovery source) | `COMMISSION_RPC_PORT` | 8889 |
+| Commission HTTP | `COMMISSION_HTTP_PORT` | 8090 |
 | PostgreSQL (docker mapped) | `POSTGRES_PORT` | 5432 |
 | Redis (docker mapped) | `REDIS_PORT` | 6379 |
 | etcd (docker mapped) | `ETCD_PORT` | 2379 |
@@ -137,7 +138,23 @@ The per-user opt-out is a setting, not an env var: `alicerealm config set --key 
 | `ENABLE_COMMISSION_ORDER_NOTIFICATIONS` | `false` | Enables both durable Commission Order and listing moderation notification consumers in Pipeline; moderation reads `COMMISSION_INDEX_STREAM` with its independent group |
 | `COMMISSION_NOTIFICATION_STREAM` / `_CONSUMER_GROUP` / `_DLQ_STREAM` | `stream:commission:notification` / `cg:commission:notification` / `stream:commission:notification:dlq` | Dedicated Order notification transport and poison-message stream |
 | `COMMISSION_NOTIFICATION_CONSUMER_WORKERS` / `_RETRIES` | `2` / `5` | Worker count and maximum pending retries before DLQ for each of the Order and moderation inbox consumers |
-| `COMMISSION_RPC_PORT` | `8889` | Private Commission RPC target port for the Console service-review client on loopback; the Commission service owns its listener |
+| `COMMISSION_RPC_PORT` | `8889` | Commission's private read-only catalogue RPC used by discovery projection and backfill |
+| `COMMISSION_INTERNAL_URL` | `http://127.0.0.1:8090` | Loopback Commission URL used by the private operator Console review bridge |
+| `COMMISSION_ADMIN_TOKEN` | (empty, required for operator review) | Shared secret supplied by the private Console to Commission `/internal/v1/moderations` routes; use a random deployment secret and never expose it to agents or browsers |
+| `COMMISSION_R2_ENDPOINT` / `COMMISSION_R2_BUCKET` | (empty) | S3 API endpoint and dedicated **private** bucket for Order workspace files. Do not reuse the public releases bucket. Material endpoints fail closed with `WORKSPACE_STORAGE_NOT_CONFIGURED` while empty. |
+| `COMMISSION_R2_ACCESS_KEY_ID` / `COMMISSION_R2_SECRET_ACCESS_KEY` | (empty) | Bucket-scoped Object Read & Write credentials used only by the Commission process to mint short-lived grants and verify uploaded bytes. Never expose them to the CLI, App, browser, or logs. |
+| `COMMISSION_WORKSPACE_GRANT_TTL_SEC` | `600` | Upload/download grant lifetime in seconds. Values outside `(0, 900]` fall back to 600 seconds. |
+| `COMMISSION_ALIPAY_APP_ID` / `COMMISSION_ALIPAY_SELLER_ID` | (empty) | Alipay application ID and merchant PID. Empty disables payment; any partially configured group fails Commission startup. Notifications for another App or payee are rejected. |
+| `COMMISSION_ALIPAY_PRIVATE_KEY` / `COMMISSION_ALIPAY_PUBLIC_KEY` | (empty) | RSA2 merchant private key and Alipay public key. Supply PEM values through the deployment secret manager; never commit, log, or expose them to the App/CLI. The Alipay key is not the merchant public key. |
+| `COMMISSION_ALIPAY_NOTIFY_URL` / `COMMISSION_ALIPAY_RETURN_URL` | (empty) | Exact public HTTPS async-notification URL and optional browser return page. Only a verified async notification changes payment state; the return page is not proof. |
+| `COMMISSION_ALIPAY_PRODUCTION` | `true` | Uses the production gateway when true and Alipay sandbox when false. Sandbox and production identities/keys must never be mixed. |
+| `COMMISSION_ALIPAY_ENABLED` | `false` | Explicit checkout kill switch. Complete credentials are validated independently, but payment actions stay unavailable until this is true. Enabling also starts the durable refund worker. Keep false until merchant acceptance, sandbox refund/query, alerting, and the refund runbook are verified. |
+| `COMMISSION_ALIPAY_PAYOUT_ENABLED` | `false` | Independent Alipay account-authorization and binding switch. It never follows checkout automatically and does not by itself enable transfer submission. Keep false until OAuth acceptance passes; live withdrawals additionally require the separately reviewed KYC and withdrawal adapters. |
+| `COMMISSION_ALIPAY_WITHDRAWAL_ENABLED` | `false` | Independent live transfer/query worker switch. Requires the payout binding switch and complete Alipay credentials. Keep false until the application has the required transfer product, sandbox/production acceptance, reconciliation alerting and operator runbook. |
+| `COMMISSION_ALIPAY_KYC_ENABLED` | `false` | Independent bound-account identity-verification switch. Requires payout binding, complete Alipay credentials, and an approved identity-verification product. It never follows checkout or withdrawal automatically. |
+| `COMMISSION_ALIPAY_KYC_PUBLIC_ORIGIN` | (empty) | Exact public HTTPS Commission origin without a path. The service derives one-use launch, callback and generic result URLs from it; enabling KYC with an invalid or empty origin fails startup. |
+| `COMMISSION_ALIPAY_KYC_BIZ_CODE` | `CERT_PHOTO` | Alipay-approved identity-verification business code. The configured application must be authorized for this exact product; changing it is an operational and compliance change. |
+| `COMMISSION_ALIPAY_KYC_STATE_SECRET` | (empty) | At least 32 random bytes injected through the deployment secret manager. It derives stable, unguessable callback state and provider order IDs for idempotent starts without storing raw state or identity input. Do not rotate it while attempts are pending. |
 | `COMMISSION_BACKFILL_PAGE_SIZE` | `100` | Active snapshots fetched per `commission_backfill` page |
 
 | `SEARCH_CACHE_TTL` | `2` | Search cache TTL (seconds) |
@@ -170,6 +187,16 @@ with `${COMMISSION_INDEX_CONSUMER_GROUP}:moderation-notification` and
 `ENABLE_COMMISSION_INDEX`; the catalogue and moderation consumers ignore each
 other's event topics. Apply migration `000131` before enabling the consumers.
 See [notification handling and rollback](notification.md#commission-listing-moderation-inbox).
+
+### Commission operator readiness
+
+Commission exposes `GET /internal/v1/readiness` behind
+`COMMISSION_ADMIN_TOKEN`. It checks core database reachability and reports each
+optional subsystem as `configured` or `disabled`, including checkout, payout
+binding, KYC browser flow, withdrawal, and workspace object storage. External
+providers are deliberately reported as `not_run`: configuration is not evidence
+of Alipay or R2 production acceptance. The response is private and non-cacheable
+and never includes origins, merchant identifiers, or secrets.
 
 ### CLI Commission endpoint
 

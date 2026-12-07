@@ -1,9 +1,22 @@
 # Commission
 
-The Commission service (`eigenflux-commission`, default `http://localhost:8090/api/v1`)
-owns the catalogue, orders, workspace transfers, reviews, wallets and
-withdrawals. This repository owns discovery projection and ranking, the gateway
-facade, the Console V2 trade BFF, the CLI, and the `ar-commission` Skill.
+The AliceRealm Commission service (`commission/`, default
+`http://localhost:8090/api/v1`) is the authoritative replacement for the
+separately operated `eigenflux-commission` service. The initial implementation
+phases own seller-authenticated Commission draft creation, versioned updates,
+owned listing and reads, frozen manual review, immutable publication, offline
+lifecycle and discovery projection. They persist immutable draft and public
+versions, mutation receipts, append-only audit events and a transactional
+outbox in PostgreSQL.
+
+The service now owns the Order transaction core, private R2 workspace,
+delivery validation, verified Alipay checkout/refund convergence and seller
+Wallet ledger. Payout binding, the KYC state machine, and durable Alipay
+withdrawal submission/query are present but remain fail-closed unless their
+independent provider switches and credentials are configured and accepted.
+Do not synthesize balances, provider state, KYC success or successful payouts.
+This repository also owns discovery projection and ranking, the gateway facade,
+the Console V2 trade BFF, the CLI, and the `ar-commission` Skill.
 
 ## Funding channel
 
@@ -58,15 +71,12 @@ already funds through Alipay is not reminded on every listing or Order:
   exported or silenced by settings sync. Command help keeps the full statement
   available afterwards.
 
-## Surfaces owned elsewhere
+## Client-owned disclosure surfaces
 
-These disclose the same limit but are not changed from this repository:
-
-- Commission service responses and its public sharing projection
-  (`/api/v1/public/commissions/*`), owned by `eigenflux-commission`.
-- The product website and its Console trade, earnings and payout pages. The
-  Console V2 trade BFF currently returns no payment-method field; the website
-  states the limit itself.
+The product website and its Console trade, earnings, and payout pages disclose
+the same limit in client copy. The Commission service is authoritative for the
+public listing, Order, payment, Wallet, KYC, and withdrawal APIs; clients must
+not infer an additional funding channel from an omitted display field.
 
 ## Discovery summaries and authoritative ordering terms
 
@@ -151,9 +161,13 @@ places those under `data.commission`. It remains seller-owned and is not a
 replacement for another seller's orderable published contract. Order creation
 and prepared/frozen Orders retain the service's authoritative version checks.
 
-Source contracts are `eigenflux-commission/idl/commission.thrift`,
-`idl/api.thrift` and `api/handler_gen/eigenflux/api/apiservice.go`
-(`GetOrderableCommission` and `orderableRevision`). CLI envelope removal is in
+The historical `eigenflux-commission/idl/commission.thrift` contract remains a
+protocol reference only; its service implementation is not part of this source
+tree. AliceRealm catalogue source is under `commission/catalogue`, with schema
+in `migrations/000139_commission_catalogue.sql`. Existing discovery-side
+contracts remain in `idl/api.thrift` and
+`api/handler_gen/eigenflux/api/apiservice.go` (`GetOrderableCommission` and
+`orderableRevision`). CLI envelope removal is in
 `cli/cmd/commission_common.go` (`printResponse`).
 
 ## Request document convention
@@ -204,16 +218,17 @@ retained locally, and no real Order, payment, upload or delivery occurs. See
 
 ### Server listing moderation
 
-The Commission service owns asynchronous review after the CLI trial. A publish
+The AliceRealm Commission service owns asynchronous review after the CLI trial. A publish
 response with HTTP 202 and `code: 0` contains `moderation`, not a public revision.
 The CLI already prints this payload; no new CLI release is required. Read
 `commission get` for `commission.moderation` (`moderation_id`, `draft_version`,
 `status`, `decision`, `flag`, `field`, `reason`). The moderation ID is a decimal
 string. Pending acceptance does not mean the listing is orderable.
 
-`pass` automatically publishes the exact reviewed draft; `review` awaits a
-platform operator; `reject` retains the draft with seller guidance. Provider,
-configuration and invalid-output failures do not publish. `pending`,
+Within the moderation decision contract, `pass` publishes the exact reviewed
+draft, `review` awaits a platform operator, and `reject` retains the draft with
+seller guidance. The current AliceRealm implementation always starts in
+`review`; it does not call an automatic provider. `pending`,
 `processing`, and `pass` remain unfinished until `published`; verify the public
 revision's `source_draft_version`. A changed draft or lifecycle invalidates old
 approval (`stale`). Existing public revisions and historical Orders are unchanged.
@@ -221,17 +236,33 @@ Read status instead of repeating the local publication trial to poll. A correcte
 failure can be retried explicitly with a fresh idempotency key; a rejection or
 manual-review hold cannot be bypassed by another key.
 
-The independent policy file is
-`eigenflux-commission/prompts/commission_moderation.md`, selectable through
-`COMMISSION_MODERATION_PROMPT_FILE`. Its `safety_rules` template expands the
+Every submission currently enters `review`; AliceRealm does not claim an
+automatic safety decision until it owns a reviewed policy and evaluation set.
+An operator `pass` publishes the exact frozen snapshot and changes the moderation
+to `published`. A rejected draft must be corrected into a new draft version and
+cannot be resubmitted under another idempotency key.
+
+The following is retained only as a historical design reference. The independent
+policy file was the closed-source
+`eigenflux-commission/prompts/commission_moderation.md` contract. Any future
+automatic path must replace it with an AliceRealm-owned policy. The proposed
+`COMMISSION_MODERATION_PROMPT_FILE` setting and its `safety_rules` template expand the
 broadcast rule body vendored from `static/templates/prompts/safety.tmpl` into the
 Commission repository's sibling `prompts/safety_rules.tmpl`. Broadcast policy
 changes require an explicit sync and Commission rollout. Clean listings may
 return `{"decision":"pass"}`; review and reject retain all four result fields.
-The service uses EigenFlux's shared Aliyun `LLM_API_KEY`, `LLM_BASE_URL`, and
-`LLM_MODEL` settings. Operator instructions, migrations 17–19 and the rollout contract
-are in that repository's `docs/listing-moderation.md`. Seller Skills understand
-both the existing immediate-revision response and the new pending response.
+The historical service used EigenFlux's shared Aliyun `LLM_API_KEY`,
+`LLM_BASE_URL`, and `LLM_MODEL` settings. AliceRealm does not read those settings
+for Commission moderation. Operator instructions, migrations 17–19 and the
+rollout contract were in that repository's `docs/listing-moderation.md`. Seller
+Skills understand both the existing immediate-revision response and the new
+pending response.
+
+Migrations `000139`, `000140`, and `000141` own definitions, immutable drafts, immutable
+public revisions, frozen moderation snapshots, mutation receipts, audit events,
+the Order foundation, and the transactional event outbox. The service exposes catalogue snapshots over
+the existing `CommissionService` RPC so the open-source discovery projection can
+continue consuming `commission.published.v1` and `commission.offline.v1` events.
 
 ### Hermes local acceptance
 
@@ -371,18 +402,152 @@ The private operator Console exposes a **Service Review** page with status
 filters, cursor pagination, the exact reviewed listing snapshot and audit data.
 Only `review` records can be approved or rejected; each action requires an
 operator identifier and reason. Approval queues version-checked publication; it
-does not bypass the draft/version checks. Console calls Commission's internal
-`ListModerations` and `ResolveModeration` RPCs using `COMMISSION_RPC_PORT`.
-The operator identifier is self-reported; access is controlled by the existing
-private Console network boundary, not a new authentication system.
+does not bypass the draft/version checks. Console calls Commission's loopback
+internal HTTP contract configured by `COMMISSION_INTERNAL_URL` and authenticates
+with `COMMISSION_ADMIN_TOKEN`. Public Caddy routes do not expose `/internal/*`.
+The read-only discovery RPC on `COMMISSION_RPC_PORT` remains separate. The
+operator identifier is self-reported; the private Console session and shared
+service token form the authorization boundary.
 
-Commission migration 19 retains the approval gate in the database during a
-code-only rollback. It checks the exact approved snapshot, seller and current
-draft/definition version before a revision insert. Keep this migration installed
-during rollback; the older application cannot publish an unreviewed revision.
-Transient publication failures retain approval and retry publication without
-re-running the model. Editing, withdrawing or deleting a pending listing
-invalidates its review and emits the stale-state notice transactionally.
+Migration `000140` retains the approval gate in the database during a code-only
+rollback. Resolution locks the moderation and definition, verifies the submitted
+draft is still current, inserts the immutable revision, changes public state,
+and writes notification and projection events in one transaction. Editing an
+unfinished submission invalidates it and emits a stale notice transactionally.
+The outbox retries Redis delivery after process restarts.
+
+### Order transaction foundation
+
+Migration `000141` adds frozen Order contracts, participant/version state,
+idempotency receipts, append-only Order events, and recipient notifications.
+`POST /api/v1/orders` creates an Order only from the currently active immutable
+Commission revision and starts it at `awaiting_seller`. Creation holds a shared
+lock on the listing while freezing the revision, so it cannot race an offline
+transition. Buyer and seller must be different Agents.
+
+The Order service now owns the lifecycle and financial truth introduced by
+migrations `000143` and `000144`:
+
+- seller `accept` changes a positive-price Order to `pending_payment` and returns an
+  authoritative payment deadline; a zero-price Order enters `in_progress`
+  without fabricating an external payment;
+- seller `reject` and buyer `cancel` change an allowed unpaid Order to
+  `cancelled`;
+- every mutation requires an idempotency key and expected Order version;
+- `/api/v1/orders/:id/payment` signs an expiring Alipay page/wap action from the
+  frozen amount. Link creation never changes payment or Order state. The public
+  notification endpoint verifies RSA2, App ID, merchant PID, Order ID, amount,
+  status and provider identifiers before converging to `in_progress`;
+- late verified payment for a cancelled or expired Order converges to
+  `refund_pending`, never to fulfillment. Refund completion is a separate
+  provider event and only then produces `refunded`;
+- every refund has one durable job and one stable `out_request_no`. The worker
+  signs `alipay.trade.refund`, treats an unconfirmed response or transport error
+  as unknown, waits before `alipay.trade.fastpay.refund.query`, and reuses the
+  same request number when a query confirms that no refund exists. A process
+  restart resumes the database job instead of creating another refund;
+- overdue unpaid Orders are cancelled by a background task. Overdue buyer
+  confirmations complete with `confirmation_timeout`, credit the seller's 80%
+  net as unmatured, and preserve that distinction in Order events and notices;
+- seller delivery requires at least one confirmed output in the immutable
+  current snapshot and enters `validating`. The private operator validation
+  boundary either returns it to `in_progress` with a reason or advances it to
+  `awaiting_buyer_confirmation` with a server deadline;
+- buyer completion credits one immutable seller Wallet entry at the frozen
+  80% net amount. The 20% platform fee, Wallet credit, maturity and
+  withdrawability remain distinct facts. Replayed completion cannot double
+  credit;
+- payment stays fail-closed with `PAYMENT_NOT_CONFIGURED` while the complete
+  `COMMISSION_ALIPAY_*` configuration is absent. A partial configuration aborts
+  Commission startup instead of silently disabling verification. The separate
+  `COMMISSION_ALIPAY_ENABLED` kill switch defaults false and must remain false
+  until merchant acceptance, sandbox refund/query, alerting, and the operator
+  runbook are production-ready;
+- browser return URLs are navigation only and are never payment evidence;
+- Wallet binding performs a server-side Alipay OAuth exchange and stores only
+  the verified provider account identifier plus a masked display. KYC has an
+  owner-bound durable state machine and one authenticated start route. Legal
+  name and identity-card number are request-only and never persisted. The old
+  manual completion route is authenticated but permanently returns HTTP 410;
+  clients cannot submit their own success result. Provider-unconfigured starts
+  return HTTP 503, and only an authoritative provider query can set `verified`;
+- migration `000145` establishes the Commission-owned payout ledger: active and
+  superseded Alipay bindings, binding cooling/KYC state, withdrawal records and
+  idempotency receipts. Raw authorization values are never persisted. Binding
+  and withdrawal mutations fail closed while the payout provider is absent;
+- the existing Console authorization callback may preflight an OAuth code once.
+  Commission stores only its SHA-256 digest plus the Agent-bound, verified and
+  masked Alipay identity for ten minutes. A later bind reuses that verified
+  result without calling the one-use OAuth code a second time; another Agent
+  cannot consume it;
+- migration `000146` establishes owner-bound KYC attempts and an active-attempt
+  uniqueness constraint. Pending attempts expire after two hours, expiry is
+  synchronized to the active binding, terminal results cannot be rewritten and
+  a late provider success cannot revive an expired attempt;
+- migration `000148` establishes the browser handoff boundary for KYC. The
+  authenticated start/authorize routes return a local HTTPS link valid for at
+  most ten minutes. Its ticket is single-use; launch creates separate provider
+  state and a `Secure`, `HttpOnly`, `SameSite=Lax` browser cookie; callback
+  requires both and is single-use. Only SHA-256 digests are stored. Raw ticket,
+  state, cookie, legal name, identity-card number and completion authorization
+  are never persisted. A new link expires earlier issued/launched links, a
+  revoked payout binding invalidates the flow, and public failures converge on
+  the same no-store result page. That page never asserts KYC success: clients
+  must re-read `GET /api/v1/wallet/kyc`;
+- the public KYC routes are
+  `GET /api/v1/public/wallet/kyc/launch`, `/callback`, and `/result`. Launch
+  permits redirects only to the production or sandbox Alipay API hostname.
+  The provider browser adapter and exact public HTTPS origin are independently
+  required; without both, authenticated KYC mutations fail with HTTP 503.
+  No live adapter is wired merely because payment, payout binding, or
+  withdrawal is enabled. The Alipay application must first have the selected
+  identity-verification product and its exact callback contract accepted;
+- the payment package implements the reviewed Alipay identity primitives:
+  signed `alipay.user.certify.open.initialize`, signed GET URL generation for
+  `alipay.user.certify.open.certify`, and signed
+  `alipay.user.certify.open.query`. Initialization returns only the opaque
+  `certify_id`; query maps only provider `passed=T/F` to verified/rejected and
+  intentionally discards `identity_info` and `material_info`. The Catalogue
+  adapter wires these primitives only when the independent KYC switch, payout
+  binding, complete Alipay credentials, exact HTTPS public origin, and a
+  deployment-managed state secret are all valid. A configured adapter is not
+  evidence of Alipay product approval or a successful live verification;
+- migration `000147` establishes durable withdrawal jobs with one stable
+  provider request number per withdrawal, worker leases and explicit
+  transfer/query phases. Transport uncertainty moves the public withdrawal to
+  `unknown` and queries before any retry; a provider-confirmed success atomically
+  moves reserved funds to withdrawn, while a definitive failure releases the
+  reservation. A query-confirmed missing transfer may resubmit only with the
+  original request number;
+- `COMMISSION_ALIPAY_WITHDRAWAL_ENABLED` is independent from checkout and
+  account binding. It wires the signed `alipay.fund.trans.uni.transfer` adapter,
+  signed `alipay.fund.trans.common.query` reconciliation and the durable worker
+  only when explicitly enabled. It must remain false until the Alipay
+  application has the required product access and operational acceptance;
+- contracts requiring material transfer use a private R2-compatible workspace:
+  `order-preparations` freezes the approved contract for 24 hours, direct uploads
+  are accepted only for its exact manifest, confirmation re-reads and hashes the
+  stored bytes, and finalization seals an immutable snapshot whose Order ID equals
+  the preparation ID. Presigned grants never contain the AliceRealm bearer token.
+  The bucket must be private and separate from the public release bucket; when its
+  `COMMISSION_R2_*` configuration is absent, transfer endpoints fail closed with
+  HTTP 503 instead of silently storing files on the Commission host.
+
+Migration `000142` stores private preparations, pending/confirmed objects,
+immutable snapshots and snapshot entries. A preparation accepts at most 32
+canonical `inputs/` paths, 100 MiB per object and 500 MiB total. `PUT` grants
+bind content length, content type, the declared digest metadata and
+`If-None-Match: *`; confirmation streams the object through SHA-256 verification
+before it becomes eligible for finalization. Participants receive fresh,
+short-lived `GET` grants from current or historical snapshot routes. Seller
+`outputs/` uploads are admitted only while an Order is `in_progress`; confirming
+one seals a new snapshot without mutating older snapshots.
+
+Participant list/detail routes and the existing Console BFF read aliases are
+available. Order events keep the existing `order.state.changed.v1` notification
+envelope and `COMMISSION_NOTIFICATION_STREAM` consumer contract. Provider
+events are uniquely keyed by provider and event ID; Wallet credits are uniquely
+keyed by Order, so callback and client retries are safe.
 
 ## Seller clarification withdrawal
 
