@@ -1254,6 +1254,10 @@ function showSettingsSection(section = 'all') {
 }
 async function handleSettingsFrameMessage(event) {
   if (event.origin !== window.location.origin || event.source !== embeddedSettingsFrame.contentWindow) return;
+  if (event.data?.type === 'alicerealm-settings-hello') {
+    event.source.postMessage({ type: 'alicerealm-settings-ready' }, event.origin);
+    return;
+  }
   if (event.data?.type === 'alicerealm-settings-height') {
     const height = Math.max(720, Math.min(5000, Number(event.data.height) || 0));
     embeddedSettingsFrame.style.height = `${height}px`;
@@ -1273,7 +1277,10 @@ async function handleSettingsFrameMessage(event) {
   }
 }
 window.addEventListener('message', handleSettingsFrameMessage);
-embeddedSettingsFrame.addEventListener('load', () => embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-focus', section: 'all' }, window.location.origin));
+embeddedSettingsFrame.addEventListener('load', () => {
+  embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-ready' }, window.location.origin);
+  embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-focus', section: 'all' }, window.location.origin);
+});
 const embeddedSettingsEventStops = await Promise.all(embeddedSettingsEvents.map((eventName) => listen(eventName, (event) => {
   embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-event', event: eventName, payload: event.payload }, window.location.origin);
 })));

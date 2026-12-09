@@ -88,9 +88,10 @@ input:focus, textarea:focus { border-color: #3481ef; box-shadow: 0 0 0 3px rgba(
 .message.warning { border: 1px solid #f3c6b4; color: #8d3d1f; background: #fff5f0; }
 .message.streaming::after { content: ""; display: inline-block; width: 7px; height: 13px; margin-left: 4px; vertical-align: -2px; background: #307ce8; animation: blink .8s infinite; }
 
-.composer { position: relative; z-index: 2; min-height: 112px; margin: 0 20px 20px; padding: 10px; flex: 0 0 auto; border: 1px solid #cfddf2; border-radius: 16px; background: white; box-shadow: 0 8px 25px rgba(23, 82, 164, .08); }
+.composer { position: sticky; bottom: 0; z-index: 2; min-height: 112px; margin: 0 20px 20px; padding: 10px; flex: 0 0 auto; border: 1px solid #cfddf2; border-radius: 16px; background: white; box-shadow: 0 8px 25px rgba(23, 82, 164, .08); }
 .composer:focus-within { border-color: #8bb9f5; box-shadow: 0 10px 28px rgba(23, 82, 164, .14); }
 .composer.busy { border-color: #d8e3f2; background: #f8fbff; }
+.composer.busy textarea { color: #27496f; background: white; box-shadow: inset 0 0 0 1px #dbe7f5; }
 .composer textarea:disabled { color: #607796; background: #f7faff; }
 .composer textarea { border: 0; box-shadow: none; }
 .composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 4px 0 8px; border-top: 1px solid #edf2f9; }

@@ -6,9 +6,43 @@ const embedded = new URLSearchParams(window.location.search).get('embedded') ===
 if (embedded) document.body.classList.add('embedded');
 
 let embeddedRequestSequence = 0;
+let embeddedBridgeResolved = !embedded;
+let resolveEmbeddedBridge = () => {};
+const embeddedBridgeReady = embedded
+  ? new Promise((resolve) => { resolveEmbeddedBridge = resolve; })
+  : Promise.resolve();
+
+function announceEmbeddedBridge() {
+  if (!embedded || embeddedBridgeResolved) return;
+  window.parent.postMessage({ type: 'alicerealm-settings-hello' }, window.location.origin);
+}
+
+if (embedded) {
+  const helloTimer = window.setInterval(announceEmbeddedBridge, 250);
+  window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin || event.source !== window.parent
+        || event.data?.type !== 'alicerealm-settings-ready') return;
+    embeddedBridgeResolved = true;
+    window.clearInterval(helloTimer);
+    resolveEmbeddedBridge();
+  });
+  announceEmbeddedBridge();
+}
+
+async function waitForEmbeddedBridge() {
+  if (!embedded || embeddedBridgeResolved) return;
+  await new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => reject(new Error('本机设置连接超时，请重新打开设置页')), 10_000);
+    embeddedBridgeReady.then(() => {
+      window.clearTimeout(timeout);
+      resolve();
+    });
+  });
+}
 
 async function invoke(command, args) {
   if (!embedded) return tauriInvoke(command, args);
+  await waitForEmbeddedBridge();
   const id = `settings-${Date.now()}-${embeddedRequestSequence += 1}`;
   return new Promise((resolve, reject) => {
     const timeout = window.setTimeout(() => {
@@ -424,15 +458,21 @@ const stopAgentStatus = await listen('pet-agent-status', (event) => {
 });
 window.addEventListener('beforeunload', () => { stopProgress(); stopAvailable(); stopApproval(); stopApprovalUpdated(); stopPetConnection(); stopAgentStatus(); }, { once: true });
 
-await renderApprovals();
-await refreshPetStatus();
-await refreshPetPreferences();
-await refreshAgentHookStatus();
-try {
-  renderAgentLinkStatus(await invoke('desktop_agent_link_status'));
-} catch (error) {
-  agentLinkState.textContent = 'Agent 联动状态不可用';
-  agentLinkCopy.textContent = String(error);
+async function refreshAgentLinkStatus() {
+  try {
+    renderAgentLinkStatus(await invoke('desktop_agent_link_status'));
+  } catch (error) {
+    agentLinkState.textContent = 'Agent 联动状态不可用';
+    agentLinkCopy.textContent = String(error);
+  }
 }
-await checkForUpdate();
+
+await Promise.allSettled([
+  renderApprovals(),
+  refreshPetStatus(),
+  refreshPetPreferences(),
+  refreshAgentHookStatus(),
+  refreshAgentLinkStatus(),
+  checkForUpdate(),
+]);
 reportEmbeddedHeight();
