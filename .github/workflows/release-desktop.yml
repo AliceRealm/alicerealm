@@ -51,6 +51,8 @@ jobs:
           python -m unittest discover -s tests/desktop_release -p 'test_*.py'
       - name: Build local desktop assets
         run: npm --prefix desktop run frontend:build
+      - name: Run desktop browser end-to-end tests
+        run: npm --prefix desktop run e2e
       - name: Check Rust formatting and lints
         working-directory: desktop/src-tauri
         run: |
@@ -100,11 +102,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.90.0'
-      - name: Require updater signing secrets
+      - name: Require updater and Windows signing secrets
         shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
             throw 'Missing TAURI_SIGNING_PRIVATE_KEY GitHub Actions secret.'
@@ -112,14 +116,63 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
             throw 'Missing TAURI_SIGNING_PRIVATE_KEY_PASSWORD GitHub Actions secret.'
           }
-      - name: Build and updater-sign the NSIS installer
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE)) {
+            throw 'Missing WINDOWS_CERTIFICATE GitHub Actions secret (base64-encoded PFX).'
+          }
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)) {
+            throw 'Missing WINDOWS_CERTIFICATE_PASSWORD GitHub Actions secret.'
+          }
+      - name: Import the Windows Authenticode certificate
+        id: authenticode
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $certificatePath = Join-Path $env:RUNNER_TEMP 'alicerealm-windows-signing.pfx'
+          [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+          $certificate = Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item -LiteralPath $certificatePath -Force
+          if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
+            throw 'The imported Windows certificate does not contain a private key.'
+          }
+          "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
+      - name: Build and sign the Windows app, installer, and updater artifact
         working-directory: desktop
+        shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           npm ci
-          npm run build
+          $signing = @{
+            bundle = @{
+              windows = @{
+                certificateThumbprint = '${{ steps.authenticode.outputs.thumbprint }}'
+                digestAlgorithm = 'sha256'
+                timestampUrl = 'http://timestamp.digicert.com'
+                tsp = $true
+              }
+            }
+          } | ConvertTo-Json -Depth 5 -Compress
+          npm run tauri -- build --config $signing
+      - name: Verify Windows Authenticode signatures
+        shell: pwsh
+        run: |
+          $paths = @(
+            'desktop/src-tauri/target/release/alicerealm-desktop.exe',
+            'desktop/src-tauri/target/release/bundle/nsis/AliceRealm_${{ steps.release.outputs.version }}_x64-setup.exe'
+          )
+          foreach ($path in $paths) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              throw "Expected signed release artifact is missing: $path"
+            }
+            $signature = Get-AuthenticodeSignature -LiteralPath $path
+            if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or $null -eq $signature.TimeStamperCertificate) {
+              throw "Authenticode verification failed for $path: $($signature.Status) $($signature.StatusMessage)"
+            }
+          }
       - name: Stage and validate the desktop release
         shell: pwsh
         run: |

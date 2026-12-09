@@ -44,6 +44,7 @@ __pycache__
 /build/
 /desktop/node_modules/
 /desktop/dist/
+/desktop/test-results/
 /desktop/src-tauri/target/
 /desktop/src-tauri/gen/schemas/
 /.cache/
