@@ -27,6 +27,18 @@ class DesktopReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("alicerealm-desktop.exe", self.workflow)
         self.assertIn("x64-setup.exe", self.workflow)
 
+    def test_release_stages_machine_readable_signing_evidence(self):
+        prepare = (
+            ROOT / "scripts" / "release" / "prepare-desktop-release.ps1"
+        ).read_text(encoding="utf-8")
+        publisher = (
+            ROOT / "scripts" / "release" / "publish-desktop.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("release-evidence.json", prepare)
+        self.assertIn("Get-SignedArtifactEvidence", prepare)
+        self.assertIn("TimeStamperCertificate", prepare)
+        self.assertIn("release-evidence.json", publisher)
+
     def test_verify_job_runs_browser_e2e(self):
         self.assertIn("npm --prefix desktop run e2e", self.workflow)
 

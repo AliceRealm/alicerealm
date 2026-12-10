@@ -12,6 +12,7 @@ from pathlib import Path
 
 
 VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class DesktopRelease:
     installer: Path
     signature: Path
     manifest: Path
+    evidence: Path
 
 
 def sha256(path: Path) -> str:
@@ -38,7 +40,8 @@ def load_release(stage: Path) -> DesktopRelease:
     installer = stage / f"AliceRealm_{version}_x64-setup.exe"
     signature = Path(f"{installer}.sig")
     manifest = stage / "latest.json"
-    for path in (installer, signature, manifest):
+    evidence = stage / "release-evidence.json"
+    for path in (installer, signature, manifest, evidence):
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError(f"missing desktop release artifact: {path}")
 
@@ -53,7 +56,37 @@ def load_release(stage: Path) -> DesktopRelease:
         raise RuntimeError("desktop manifest updater URL mismatch")
     if platform.get("signature") != signature.read_text(encoding="utf-8").strip():
         raise RuntimeError("desktop manifest signature mismatch")
-    return DesktopRelease(version, installer, signature, manifest)
+
+    release_evidence = json.loads(evidence.read_text(encoding="utf-8"))
+    if release_evidence.get("version") != version:
+        raise RuntimeError("desktop release evidence version mismatch")
+    artifacts = release_evidence.get("artifacts", {})
+    installer_evidence = artifacts.get("installer", {})
+    application_evidence = artifacts.get("application", {})
+    if application_evidence.get("file") != "alicerealm-desktop.exe":
+        raise RuntimeError("desktop release evidence application mismatch")
+    if installer_evidence.get("file") != installer.name:
+        raise RuntimeError("desktop release evidence installer mismatch")
+    if not SHA256_RE.fullmatch(application_evidence.get("sha256", "").lower()):
+        raise RuntimeError("desktop release evidence application digest is invalid")
+    if installer_evidence.get("sha256", "").lower() != sha256(installer):
+        raise RuntimeError("desktop release evidence installer digest mismatch")
+    for label, artifact in (
+        ("application", application_evidence),
+        ("installer", installer_evidence),
+    ):
+        if artifact.get("signature_status") != "Valid":
+            raise RuntimeError(f"desktop {label} Authenticode status is not valid")
+        for certificate_type in ("signer", "timestamp"):
+            certificate = artifact.get(certificate_type, {})
+            if not all(
+                certificate.get(field)
+                for field in ("subject", "thumbprint", "not_after")
+            ):
+                raise RuntimeError(
+                    f"desktop {label} {certificate_type} evidence is missing"
+                )
+    return DesktopRelease(version, installer, signature, manifest, evidence)
 
 
 def content_type(path: Path) -> str:
@@ -187,7 +220,7 @@ def main() -> None:
     )
     immutable = [
         (f"desktop/windows/{release.version}/{path.name}", path)
-        for path in (release.installer, release.signature)
+        for path in (release.installer, release.signature, release.evidence)
     ]
     mutable = [
         ("desktop/windows/latest/AliceRealm-x64-setup.exe", release.installer),

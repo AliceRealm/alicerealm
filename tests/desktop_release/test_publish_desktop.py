@@ -40,6 +40,47 @@ class PublishDesktopTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        (stage / "release-evidence.json").write_text(
+            json.dumps(
+                {
+                    "version": version,
+                    "generated_at": "2026-12-10T00:00:00Z",
+                    "artifacts": {
+                        "application": {
+                            "file": "alicerealm-desktop.exe",
+                            "sha256": "a" * 64,
+                            "signature_status": "Valid",
+                            "signer": {
+                                "subject": "CN=AliceRealm",
+                                "thumbprint": "app-signer",
+                                "not_after": "2027-12-10T00:00:00Z",
+                            },
+                            "timestamp": {
+                                "subject": "CN=Timestamp Authority",
+                                "thumbprint": "app-timestamp",
+                                "not_after": "2030-12-10T00:00:00Z",
+                            },
+                        },
+                        "installer": {
+                            "file": installer.name,
+                            "sha256": MODULE.sha256(installer),
+                            "signature_status": "Valid",
+                            "signer": {
+                                "subject": "CN=AliceRealm",
+                                "thumbprint": "installer-signer",
+                                "not_after": "2027-12-10T00:00:00Z",
+                            },
+                            "timestamp": {
+                                "subject": "CN=Timestamp Authority",
+                                "thumbprint": "installer-timestamp",
+                                "not_after": "2030-12-10T00:00:00Z",
+                            },
+                        },
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
         return temporary, stage
 
     def test_validates_a_consistent_signed_release(self):
@@ -48,6 +89,7 @@ class PublishDesktopTest(unittest.TestCase):
         release = MODULE.load_release(stage)
         self.assertEqual(release.version, "0.2.2")
         self.assertEqual(release.installer.suffix, ".exe")
+        self.assertEqual(release.evidence.name, "release-evidence.json")
 
     def test_rejects_manifest_signature_mismatch(self):
         temporary, stage = self.make_stage()
@@ -56,6 +98,26 @@ class PublishDesktopTest(unittest.TestCase):
         metadata["platforms"]["windows-x86_64-nsis"]["signature"] = "tampered"
         (stage / "latest.json").write_text(json.dumps(metadata), encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "signature mismatch"):
+            MODULE.load_release(stage)
+
+    def test_rejects_release_evidence_installer_digest_mismatch(self):
+        temporary, stage = self.make_stage()
+        self.addCleanup(temporary.cleanup)
+        evidence_path = stage / "release-evidence.json"
+        evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+        evidence["artifacts"]["installer"]["sha256"] = "tampered"
+        evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "installer digest mismatch"):
+            MODULE.load_release(stage)
+
+    def test_rejects_missing_timestamp_evidence(self):
+        temporary, stage = self.make_stage()
+        self.addCleanup(temporary.cleanup)
+        evidence_path = stage / "release-evidence.json"
+        evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+        evidence["artifacts"]["application"]["timestamp"] = {}
+        evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "application timestamp evidence"):
             MODULE.load_release(stage)
 
     def test_loads_ci_credentials_from_environment(self):
