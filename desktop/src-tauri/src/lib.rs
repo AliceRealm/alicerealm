@@ -486,6 +486,13 @@ fn handle_desktop_url(app: AppHandle, url: Url) {
     }
 }
 
+fn desktop_url_arg(args: &[String]) -> Option<Url> {
+    args.iter().find_map(|arg| {
+        let url = Url::parse(arg).ok()?;
+        (url.scheme() == "alicerealm").then_some(url)
+    })
+}
+
 async fn begin_pairing(app: AppHandle) -> Result<(), String> {
     emit_connection(&app, "pairing", "正在创建安全配对请求");
     let runtime = app.state::<PetRuntime>();
@@ -992,7 +999,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if let Some(url) = args.iter().find_map(|arg| Url::parse(arg).ok()) {
+            if let Some(url) = desktop_url_arg(&args) {
                 handle_desktop_url(app.clone(), url);
             } else {
                 show_window(app, "main");
@@ -1208,5 +1215,20 @@ mod tests {
                 "accepted {value}"
             );
         }
+    }
+
+    #[test]
+    fn second_instance_executable_path_is_not_treated_as_a_deep_link() {
+        let executable_only = vec![r"D:\AliceRealm\alicerealm-desktop.exe".to_string()];
+        assert!(desktop_url_arg(&executable_only).is_none());
+
+        let with_link = vec![
+            r"D:\AliceRealm\alicerealm-desktop.exe".to_string(),
+            "alicerealm://settings/updates".to_string(),
+        ];
+        assert_eq!(
+            desktop_url_arg(&with_link).map(|url| url.to_string()),
+            Some("alicerealm://settings/updates".to_string())
+        );
     }
 }

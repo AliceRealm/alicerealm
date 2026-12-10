@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "node --test --test-isolation=none desktop.test.mjs",
+    "e2e": "playwright test",
     "frontend:build": "vite build",
     "tauri": "tauri",
     "dev": "tauri dev",
@@ -15,6 +16,7 @@
     "@tauri-apps/plugin-dialog": "2.8.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tauri-apps/cli": "2.12.6",
     "vite": "^7.2.4"
   }

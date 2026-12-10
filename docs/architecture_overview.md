@@ -117,12 +117,18 @@ it does not automate or approve another Codex window.
 
 The embedded Agent conversation keeps its composer anchored while long
 conversation and activity histories scroll independently.
+While a turn is running, the owner can continue editing the next draft even
+though sending remains disabled. A bounded status reconciliation poll repairs
+the UI if a runtime completion event is delayed or missed.
 Its default layout collapses local thread history and advanced actions; the
 Codex owner-control panel expands when a new owner decision is required.
 
 A packaged settings document is embedded inside the main local shell and owns
 desktop version, update, pet, and Approval Bridge UI without creating a second
 legacy window.
+The settings iframe performs a retrying same-origin readiness handshake before
+native command forwarding, and its sections initialize independently so one
+unavailable subsystem cannot leave version or update state loading forever.
 Remote pairing content still receives no native capability. The Rust process
 checks a TLS update manifest, verifies the downloaded NSIS installer with the
 embedded AliceRealm updater public key, requires the signed version to match

@@ -318,13 +318,14 @@ function render(snapshot) {
   statusCopy.textContent = snapshot.statusMessage;
   const connected = Boolean(snapshot.threadId);
   const runtimeStarted = Boolean(snapshot.binary) && snapshot.status !== 'disconnected';
-  const busy = Boolean(snapshot.turnId) || ['starting', 'working', 'thinking', 'waiting'].includes(snapshot.status);
+  const busy = runtimeBusy(snapshot);
   composer.dataset.busy = String(busy);
   composer.classList.toggle('busy', busy);
-  messageInput.placeholder = busy ? 'Alice 正在处理当前消息，完成后可继续发送…' : '给 Alice 发送消息…';
-  messageInput.disabled = !connected || busy;
+  composer.setAttribute('aria-busy', String(busy));
+  messageInput.placeholder = busy ? 'Alice 正在处理；你可以先输入下一条草稿…' : '给 Alice 发送消息…';
+  messageInput.disabled = !connected;
   sendButton.disabled = !connected || busy;
-  authorizeProjectButton.disabled = !connected || busy;
+  authorizeProjectButton.disabled = !connected;
   interruptButton.hidden = !snapshot.turnId;
   refreshThreadsButton.disabled = !runtimeStarted;
   newThreadButton.disabled = !connected || busy;
@@ -342,6 +343,10 @@ function render(snapshot) {
   if (pendingCount > 0 && lastPendingCount === 0) setPanel('controls', true);
   if (pendingCount === 0) setPanel('controls', false);
   lastPendingCount = pendingCount;
+}
+
+function runtimeBusy(snapshot = latest) {
+  return Boolean(snapshot?.turnId) || ['starting', 'working', 'thinking', 'waiting'].includes(snapshot?.status);
 }
 
 function renderProjectAccess() {
@@ -399,8 +404,8 @@ newThreadButton.addEventListener('click', async () => {
 composer.addEventListener('submit', async (event) => {
   event.preventDefault();
   const message = messageInput.value.trim();
-  if (!message) return;
-  messageInput.disabled = sendButton.disabled = true;
+  if (!message || sendButton.disabled) return;
+  sendButton.disabled = true;
   try {
     render(await invoke('codex_start_turn', { message, cwd: pendingProjectPath }));
     messageInput.value = '';
@@ -408,7 +413,7 @@ composer.addEventListener('submit', async (event) => {
     renderProjectAccess();
   } catch (error) {
     statusCopy.textContent = String(error);
-    messageInput.disabled = sendButton.disabled = false;
+    sendButton.disabled = !latest?.threadId || runtimeBusy();
   }
 });
 
@@ -431,7 +436,23 @@ interruptButton.addEventListener('click', async () => {
 });
 
 const stopRuntime = await listen('codex-runtime', (event) => render(event.payload));
-window.addEventListener('beforeunload', stopRuntime, { once: true });
+let runtimeReconcileInFlight = false;
+async function reconcileRuntime() {
+  if (runtimeReconcileInFlight || !runtimeBusy()) return;
+  runtimeReconcileInFlight = true;
+  try {
+    render(await invoke('codex_runtime_status'));
+  } catch (error) {
+    statusCopy.textContent = String(error);
+  } finally {
+    runtimeReconcileInFlight = false;
+  }
+}
+const runtimeReconcileTimer = window.setInterval(reconcileRuntime, 2_500);
+window.addEventListener('beforeunload', () => {
+  window.clearInterval(runtimeReconcileTimer);
+  stopRuntime();
+}, { once: true });
 
 try {
   const snapshot = await invoke('codex_runtime_status');
