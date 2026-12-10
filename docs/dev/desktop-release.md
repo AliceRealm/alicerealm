@@ -11,12 +11,12 @@ The `Desktop Release` workflow requires these repository secrets for a tagged re
 - `WINDOWS_CERTIFICATE_PASSWORD`: the PFX export password.
 - `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: the existing Tauri updater-signing credentials.
 
-The workflow imports the PFX into the ephemeral runner certificate store, passes its thumbprint to Tauri, and fails unless both the application executable and installer have valid, timestamped Authenticode signatures. Do not publish locally built unsigned installers as public releases.
+The workflow imports the PFX into the ephemeral runner certificate store, passes its thumbprint to Tauri, and fails unless both the application executable and installer have valid, timestamped Authenticode signatures. Staging writes `release-evidence.json` with both artifact hashes, signer certificates, and timestamp certificates. Publication revalidates the staged installer hash and uploads this evidence beside the immutable versioned installer. Do not publish locally built unsigned installers as public releases.
 
 Before promoting a release, retain the workflow artifact and record:
 
-1. `Get-FileHash -Algorithm SHA256` for the installer and executable.
-2. `Get-AuthenticodeSignature` status, signer subject, and timestamp status.
+1. The staged `release-evidence.json`, which records SHA-256 hashes for the installer and executable.
+2. The signer and timestamp certificate details recorded in that evidence file.
 3. Fresh install, first launch, uninstall, and in-place upgrade results on a clean Windows VM.
 4. Windows build, Smart App Control mode, and relevant Code Integrity events.
 5. Successful updater download, Tauri signature verification, and installation.
