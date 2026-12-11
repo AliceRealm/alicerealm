@@ -356,12 +356,27 @@ fn credential_entry() -> Result<Entry, String> {
     Entry::new(CREDENTIAL_SERVICE, CREDENTIAL_USER).map_err(|error| error.to_string())
 }
 
+fn valid_device_token(token: &str) -> bool {
+    token.starts_with("arpd_")
+        && token.len() == 69
+        && token[5..]
+            .bytes()
+            .all(|value| value.is_ascii_digit() || matches!(value, b'a'..=b'f'))
+}
+
 fn load_device_token() -> Option<String> {
-    credential_entry().ok()?.get_password().ok()
+    let entry = credential_entry().ok()?;
+    let token = entry.get_password().ok()?;
+    if valid_device_token(&token) {
+        Some(token)
+    } else {
+        let _ = entry.delete_credential();
+        None
+    }
 }
 
 fn save_device_token(token: &str) -> Result<(), String> {
-    if !token.starts_with("arpd_") || token.len() != 69 {
+    if !valid_device_token(token) {
         return Err("AliceRealm returned an invalid pet device token".into());
     }
     credential_entry()?
@@ -1230,5 +1245,44 @@ mod tests {
             desktop_url_arg(&with_link).map(|url| url.to_string()),
             Some("alicerealm://settings/updates".to_string())
         );
+    }
+
+    #[test]
+    fn device_tokens_are_validated_before_credential_storage() {
+        let token = format!("arpd_{}", "a1".repeat(32));
+        assert!(valid_device_token(&token));
+        let invalid_tokens = vec![
+            String::new(),
+            "arpd_short".into(),
+            format!("other_{}", "a".repeat(63)),
+            format!("arpd_{}!", "a".repeat(63)),
+            format!("arpd_{}", "A1".repeat(32)),
+        ];
+        for invalid in invalid_tokens {
+            assert!(!valid_device_token(&invalid), "accepted {invalid}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_credential_manager_round_trip() {
+        let username = format!("test-{}-{}", std::process::id(), Uuid::new_v4());
+        let entry = Entry::new("com.alicerealm.desktop.acceptance", &username)
+            .expect("create isolated Windows Credential Manager entry");
+        let token = format!("arpd_{}", "b2".repeat(32));
+        let result = (|| -> Result<(), String> {
+            entry
+                .set_password(&token)
+                .map_err(|error| format!("write Windows credential: {error}"))?;
+            let stored = entry
+                .get_password()
+                .map_err(|error| format!("read Windows credential: {error}"))?;
+            if stored != token {
+                return Err("Windows Credential Manager changed the stored token".into());
+            }
+            Ok(())
+        })();
+        let _ = entry.delete_credential();
+        result.expect("round trip an isolated Windows credential");
     }
 }

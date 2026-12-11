@@ -60,6 +60,10 @@ the renderer receives no access token, refresh token, or process handle. The
 device token stays in the native credential store and is shared only by native
 pet and message transports. The desktop message socket is independent of the
 singleton Agent stream, so opening the App cannot disconnect an Agent host.
+On Windows, the Rust acceptance suite performs an isolated Credential Manager
+write, read, and delete round trip. A stored value that does not match the
+server-issued `arpd_` token format is deleted and the device returns to the
+unpaired state.
 
 Closing the main, platform, or pet window hides that window while the tray application
 remains active. The tray menu can reopen the main shell, show or hide the pet,
@@ -78,6 +82,12 @@ window, performs the documented `initialize` handshake, and creates one local
 thread. The owner can then send messages, read streamed responses and command
 activity, interrupt the active turn, and approve or decline requests without
 opening a separate Codex window.
+
+If the Codex process exits, its event stream fails, or startup times out, the
+desktop clears the interrupted turn together with stale approval, input,
+elicitation, and request state while keeping the selected thread and its visible
+history. Reopening Alice starts a fresh app-server connection, so a dead process
+cannot leave an unusable approval card blocking the conversation.
 
 The conversation composer remains anchored at the bottom of the local Agent
 surface while long message and tool histories scroll independently. During an
