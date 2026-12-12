@@ -22,6 +22,60 @@ $protocolRoot = 'Registry::HKEY_CURRENT_USER\Software\Classes\alicerealm'
 $startMenuShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\AliceRealm.lnk'
 $legacyStartMenuShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\AliceRealm\AliceRealm.lnk'
 
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class AliceRealmWindowProbe
+{
+    private delegate bool EnumWindowsProc(IntPtr handle, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maximum);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr handle);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostMessage(IntPtr handle, uint message, IntPtr wParam, IntPtr lParam);
+
+    public static IntPtr FindVisibleWindow(int processId, string title)
+    {
+        IntPtr match = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr handle, IntPtr parameter)
+        {
+            uint owner;
+            GetWindowThreadProcessId(handle, out owner);
+            if (owner != (uint)processId || !IsWindowVisible(handle))
+            {
+                return true;
+            }
+            StringBuilder text = new StringBuilder(512);
+            GetWindowText(handle, text, text.Capacity);
+            if (String.Equals(text.ToString(), title, StringComparison.Ordinal))
+            {
+                match = handle;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return match;
+    }
+
+    public static bool CloseWindow(IntPtr handle)
+    {
+        return handle != IntPtr.Zero && PostMessage(handle, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+}
+'@
+
 function Get-PropertyValue {
     param(
         [Parameter(Mandatory = $true)]$InputObject,
@@ -187,6 +241,65 @@ function Assert-ApplicationLaunchAndSingleton {
     }
 }
 
+function Get-VisibleMainWindow {
+    param([Parameter(Mandatory = $true)][string]$ExecutablePath)
+
+    foreach ($process in Get-ApplicationProcesses -ExecutablePath $ExecutablePath) {
+        $handle = [AliceRealmWindowProbe]::FindVisibleWindow($process.Id, 'AliceRealm')
+        if ($handle -ne [IntPtr]::Zero) {
+            return [PSCustomObject]@{ Process = $process; Handle = $handle }
+        }
+    }
+    return $null
+}
+
+function Assert-TrayRecoveryAndProcessRestart {
+    param([Parameter(Mandatory = $true)][string]$ExecutablePath)
+
+    $window = Wait-Until -FailureMessage 'AliceRealm did not show its installed main window.' -Condition {
+        Get-VisibleMainWindow -ExecutablePath $ExecutablePath
+    }
+    if (-not [AliceRealmWindowProbe]::CloseWindow($window.Handle)) {
+        throw 'Could not request that the AliceRealm main window close to the tray.'
+    }
+    Wait-Until -FailureMessage 'AliceRealm main window remained visible after close.' -Condition {
+        $null -eq (Get-VisibleMainWindow -ExecutablePath $ExecutablePath)
+    } | Out-Null
+    $running = @(Get-ApplicationProcesses -ExecutablePath $ExecutablePath)
+    if ($running.Count -ne 1) {
+        throw "Closing the main window did not preserve exactly one tray process; found $($running.Count)."
+    }
+
+    $restore = Start-Process -FilePath $ExecutablePath -PassThru
+    if (-not $restore.WaitForExit($TimeoutSeconds * 1000)) {
+        Stop-Process -Id $restore.Id -Force -ErrorAction SilentlyContinue
+        throw 'The tray restore invocation did not hand off to the existing process.'
+    }
+    if ($restore.ExitCode -ne 0) {
+        throw "The tray restore invocation exited with code $($restore.ExitCode)."
+    }
+    Wait-Until -FailureMessage 'A second invocation did not restore the hidden AliceRealm main window.' -Condition {
+        Get-VisibleMainWindow -ExecutablePath $ExecutablePath
+    } | Out-Null
+    $running = @(Get-ApplicationProcesses -ExecutablePath $ExecutablePath)
+    if ($running.Count -ne 1) {
+        throw "Tray restoration left $($running.Count) AliceRealm processes."
+    }
+
+    Stop-ApplicationProcesses -ExecutablePath $ExecutablePath
+    Wait-Until -FailureMessage 'AliceRealm did not stop after the simulated process crash.' -Condition {
+        @(Get-ApplicationProcesses -ExecutablePath $ExecutablePath).Count -eq 0
+    } | Out-Null
+    $restarted = Start-Process -FilePath $ExecutablePath -PassThru
+    Wait-Until -FailureMessage 'AliceRealm did not restart after the simulated process crash.' -Condition {
+        -not $restarted.HasExited -and $null -ne (Get-VisibleMainWindow -ExecutablePath $ExecutablePath)
+    } | Out-Null
+    $running = @(Get-ApplicationProcesses -ExecutablePath $ExecutablePath)
+    if ($running.Count -ne 1) {
+        throw "Crash recovery started $($running.Count) AliceRealm processes."
+    }
+}
+
 if ($null -ne (Get-AliceRealmUninstallEntry)) {
     throw 'AliceRealm is already installed on this runner; refusing to mutate an existing installation.'
 }
@@ -216,6 +329,8 @@ try {
 
     Write-Host 'Checking first startup and single-instance handoff.'
     Assert-ApplicationLaunchAndSingleton -ExecutablePath $installedExecutable
+    Write-Host 'Checking tray close, singleton window restore, and process restart.'
+    Assert-TrayRecoveryAndProcessRestart -ExecutablePath $installedExecutable
     Stop-ApplicationProcesses -ExecutablePath $installedExecutable
 
     Write-Host 'Checking an in-place overlay installation.'
@@ -244,7 +359,7 @@ try {
         -not (Test-Path -LiteralPath $startMenuShortcut)
     } | Out-Null
     $completed = $true
-    Write-Host 'PASS: install, first startup, singleton, overlay install, and uninstall.'
+    Write-Host 'PASS: install, first startup, singleton, tray recovery, process restart, overlay install, and uninstall.'
 }
 finally {
     Stop-ApplicationProcesses -ExecutablePath $installedExecutable
