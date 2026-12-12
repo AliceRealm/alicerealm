@@ -50,3 +50,12 @@ go test ./commission/... ./api/commissionaccess ./api/commissiondiscovery ./api/
 ```
 
 These tests cover RSA2 signing and notification tamper rejection, refund and withdrawal uncertainty, KYC state boundaries, workspace hash verification, publication, Order lifecycle, Wallet credit, and HTTP/BFF contracts. They intentionally use fakes and do not claim external provider acceptance.
+
+After applying all migrations to a dedicated loopback PostgreSQL database, run the provider-independent database acceptance path as well:
+
+```powershell
+$env:COMMISSION_TEST_PG_DSN = '<migrated-isolated-loopback-postgres-dsn>'
+go test -count=1 ./commission/catalogue -run '^TestPostgresZeroPriceLifecycle$'
+```
+
+This test runs listing approval, zero-price ordering, seller acceptance, delivery validation, buyer completion, and Wallet credit inside a transaction that is rolled back. It proves PostgreSQL schema/store compatibility; it does not replace the R2 or Alipay sandbox stages above.
