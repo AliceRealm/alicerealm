@@ -26,10 +26,32 @@ async function installTauriMock(page) {
     const callbacks = new Map();
     let callbackId = 0;
     const calls = [];
+    const scenario = new URLSearchParams(window.location.search).get('scenario') || 'default';
+    let runtimeStatusCalls = 0;
+    const readyRuntime = () => ({
+      status: 'ready',
+      statusMessage: 'Codex app-server 已连接',
+      binary: 'C:\\Tools\\codex.exe',
+      threadId: 'thread-1',
+      threads: [{ id: 'thread-1', name: 'Alice 验收对话', model: 'gpt-5' }],
+      messages: [],
+      approvals: [],
+      inputRequests: [],
+      elicitations: [],
+    });
+    let runtime = readyRuntime();
+    if (scenario === 'permissions') {
+      runtime.status = 'waiting';
+      runtime.statusMessage = '等待所有者确认';
+      runtime.approvals = [
+        { id: 'command-1', title: '运行测试命令', reason: '验证命令审批', command: 'npm test', cwd: 'C:\\repo', commandActions: ['执行本地测试'] },
+        { id: 'file-1', title: '修改测试文件', reason: '验证文件差异审批', fileChanges: [{ kind: '修改', path: 'src/app.ts', diff: '+ safe change' }] },
+        { id: 'permission-1', title: '扩展网络权限', reason: '验证权限范围审批', networkProtocol: 'https', networkHost: 'example.test', grantRoot: 'C:\\repo', permissionDetails: ['允许访问测试域名'] },
+      ];
+    }
     const responses = {
       desktop_discover: { items: [] },
       desktop_pet_status: { paired: true, visible: true, passthrough: false, connection_state: 'connected' },
-      codex_runtime_status: { status: 'ready', approvals: [], inputRequests: [], elicitations: [] },
       desktop_list_conversations: { conversations: fixture.conversations },
       desktop_list_friend_requests: { requests: [] },
       desktop_conversation_history: { messages: fixture.messages },
@@ -62,6 +84,37 @@ async function installTauriMock(page) {
         calls.push({ command, args });
         if (command === 'plugin:event|listen') return calls.length;
         if (command === 'plugin:event|unlisten') return null;
+        if (command === 'codex_runtime_status') {
+          runtimeStatusCalls += 1;
+          if (scenario === 'codex-missing') {
+            return { status: 'disconnected', statusMessage: 'Codex 尚未启动', binary: null, approvals: [], inputRequests: [], elicitations: [] };
+          }
+          if (scenario === 'codex-login') {
+            return { status: 'disconnected', statusMessage: 'Codex 尚未登录', binary: 'C:\\Tools\\codex.exe', approvals: [], inputRequests: [], elicitations: [] };
+          }
+          if (scenario === 'crash-recovery' && runtimeStatusCalls === 1) {
+            return { ...readyRuntime(), status: 'error', statusMessage: 'Codex app-server 已停止：process crashed', approvals: [{ id: 'stale', title: '过期审批' }] };
+          }
+          if (scenario === 'approval-timeout' && runtimeStatusCalls === 1) {
+            return { ...readyRuntime(), status: 'waiting', statusMessage: '等待所有者确认', turnId: 'turn-1', approvals: [{ id: 'timeout', title: '即将超时的审批', command: 'npm test' }] };
+          }
+          if (scenario === 'approval-timeout') {
+            return { ...readyRuntime(), status: 'error', statusMessage: '审批已超时，Codex 连接已恢复' };
+          }
+          return structuredClone(runtime);
+        }
+        if (command === 'codex_start_runtime') {
+          if (scenario === 'codex-missing') throw new Error('未找到 Codex CLI。请先安装或更新 Codex。');
+          if (scenario === 'codex-login') throw new Error('无法初始化 Codex app-server：请先运行 codex login');
+          runtime = readyRuntime();
+          return structuredClone(runtime);
+        }
+        if (command === 'codex_respond_approval') {
+          runtime.approvals = runtime.approvals.filter((approval) => approval.id !== args.id);
+          runtime.status = runtime.approvals.length ? 'waiting' : 'ready';
+          runtime.statusMessage = runtime.approvals.length ? '等待所有者确认' : 'Codex app-server 已连接';
+          return structuredClone(runtime);
+        }
         if (command === 'decide_desktop_approval') {
           fixture.approvals[0].status = args.decision === 'approved' ? 'approved' : 'denied';
           return null;
@@ -104,4 +157,65 @@ test('bridges embedded settings and handles an explicit permission denial', asyn
   await settings.getByRole('button', { name: '拒绝' }).click();
   await expect(settings.locator('#approval-list')).toContainText('已拒绝');
   await expect(settings.locator('#version-badge')).toContainText('0.2.5');
+});
+
+test('shows actionable Codex missing and signed-out failures', async ({ page }) => {
+  await page.goto('/main.html?scenario=codex-missing');
+  await page.locator('#agent-entry').click();
+  await expect(page.locator('#runtime-label')).toHaveText('Alice 连接异常');
+  await expect(page.locator('#status-copy')).toContainText('未找到 Codex CLI');
+  await expect(page.locator('#message-input')).toBeDisabled();
+
+  await page.goto('/main.html?scenario=codex-login');
+  await page.locator('#agent-entry').click();
+  await expect(page.locator('#runtime-label')).toHaveText('Alice 连接异常');
+  await expect(page.locator('#status-copy')).toContainText('codex login');
+  await expect(page.locator('#message-input')).toBeDisabled();
+});
+
+test('restarts a crashed Codex runtime without retaining stale approval UI', async ({ page }) => {
+  await page.goto('/main.html?scenario=crash-recovery');
+  await page.locator('#agent-entry').click();
+  await expect(page.locator('#runtime-label')).toHaveText('Alice 已连接');
+  await expect(page.locator('#status-copy')).toContainText('已连接');
+  await expect(page.locator('#approval-panel')).toBeHidden();
+  await expect(page.locator('#message-input')).toBeEnabled();
+  const calls = await page.evaluate(() => window.__TAURI_E2E_CALLS__);
+  expect(calls.some((call) => call.command === 'codex_start_runtime')).toBeTruthy();
+});
+
+test('handles command, file-change, and permission decisions through the Agent UI', async ({ page }) => {
+  await page.goto('/main.html?scenario=permissions');
+  await page.locator('#agent-entry').click();
+  await expect(page.locator('#approval-panel')).toBeVisible();
+  await expect(page.locator('#approval-count')).toHaveText('3 项等待处理');
+
+  const command = page.locator('.approval-item').filter({ hasText: '运行测试命令' });
+  await command.getByRole('button', { name: '拒绝' }).click();
+  const file = page.locator('.approval-item').filter({ hasText: '修改测试文件' });
+  await file.getByRole('button', { name: '允许一次' }).click();
+  const permission = page.locator('.approval-item').filter({ hasText: '扩展网络权限' });
+  await expect(permission).toContainText('https://example.test');
+  await expect(permission).toContainText('C:\\repo');
+  await permission.getByRole('button', { name: '本次对话允许' }).click();
+
+  await expect(page.locator('#approval-panel')).toBeHidden();
+  const decisions = await page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .filter((call) => call.command === 'codex_respond_approval')
+    .map((call) => call.args));
+  expect(decisions).toEqual([
+    { id: 'command-1', decision: 'decline' },
+    { id: 'file-1', decision: 'accept' },
+    { id: 'permission-1', decision: 'acceptForSession' },
+  ]);
+});
+
+test('clears a timed-out approval when runtime reconciliation reports recovery', async ({ page }) => {
+  await page.goto('/main.html?scenario=approval-timeout');
+  await page.locator('#agent-entry').click();
+  await expect(page.locator('#approval-panel')).toBeVisible();
+  await expect(page.locator('#approval-list')).toContainText('即将超时的审批');
+  await expect(page.locator('#runtime-label')).toHaveText('Alice 连接异常', { timeout: 6_000 });
+  await expect(page.locator('#status-copy')).toContainText('审批已超时');
+  await expect(page.locator('#approval-panel')).toBeHidden();
 });
