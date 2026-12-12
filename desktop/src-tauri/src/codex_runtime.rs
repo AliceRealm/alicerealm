@@ -196,6 +196,27 @@ impl Default for RuntimeState {
     }
 }
 
+fn mark_runtime_error(state: &mut RuntimeState, message: String) {
+    state.status = "error".into();
+    state.status_message = message;
+    state.turn_id = None;
+    state.approvals.clear();
+    state.input_requests.clear();
+    state.elicitations.clear();
+    state.items.clear();
+    state.turn_diff.clear();
+    state.pending_requests.clear();
+}
+
+fn mark_runtime_stopped(state: &mut RuntimeState, stderr: &str) {
+    let message = if stderr.trim().is_empty() {
+        "Codex app-server 已停止".into()
+    } else {
+        format!("Codex app-server 已停止：{}", stderr.trim())
+    };
+    mark_runtime_error(state, message);
+}
+
 struct CodexShared {
     state: Mutex<RuntimeState>,
     stderr_tail: Mutex<String>,
@@ -1429,12 +1450,7 @@ async fn read_loop(
                         .lock()
                         .unwrap_or_else(|error| error.into_inner());
                     if state.status != "disconnected" {
-                        state.status = "error".into();
-                        state.status_message = if stderr.is_empty() {
-                            "Codex app-server 已停止".into()
-                        } else {
-                            format!("Codex app-server 已停止：{stderr}")
-                        };
+                        mark_runtime_stopped(&mut state, &stderr);
                     }
                 }
                 *shared.writer.lock().await = None;
@@ -1443,8 +1459,7 @@ async fn read_loop(
             }
             Err(error) => {
                 let mut state = shared.state.lock().unwrap_or_else(|lock| lock.into_inner());
-                state.status = "error".into();
-                state.status_message = format!("读取 Codex 事件失败：{error}");
+                mark_runtime_error(&mut state, format!("读取 Codex 事件失败：{error}"));
                 drop(state);
                 emit_snapshot(&app, &shared);
                 break;
@@ -1709,9 +1724,10 @@ pub async fn codex_start_runtime(
                     "正在连接 Alice" | "正在准备 Alice 对话"
                 )
             {
-                state.status = "error".into();
-                state.status_message =
-                    "Codex app-server 启动超时，请检查 Codex 登录状态或更新 CLI".into();
+                mark_runtime_error(
+                    &mut state,
+                    "Codex app-server 启动超时，请检查 Codex 登录状态或更新 CLI".into(),
+                );
                 true
             } else {
                 false
@@ -2168,5 +2184,52 @@ mod tests {
         assert_eq!(thread.status, "idle");
         assert_eq!(thread.model_provider, "openai");
         assert_eq!(thread.updated_at, 42);
+    }
+
+    #[test]
+    fn crashed_runtime_clears_stale_interactions_and_can_restart() {
+        let mut state = RuntimeState {
+            status: "working".into(),
+            status_message: "Codex 正在执行".into(),
+            thread_id: Some("thread-1".into()),
+            turn_id: Some("turn-1".into()),
+            turn_diff: "+stale".into(),
+            ..RuntimeState::default()
+        };
+        state.approvals.insert(
+            "approval-1".into(),
+            PendingApproval {
+                public: CodexApproval {
+                    id: "approval-1".into(),
+                    method: "item/commandExecution/requestApproval".into(),
+                    title: "Codex 请求执行命令".into(),
+                    reason: String::new(),
+                    command: "cargo test".into(),
+                    cwd: String::new(),
+                    thread_id: "thread-1".into(),
+                    turn_id: "turn-1".into(),
+                    network_host: String::new(),
+                    network_protocol: String::new(),
+                    grant_root: String::new(),
+                    command_actions: Vec::new(),
+                    permission_details: Vec::new(),
+                    file_changes: Vec::new(),
+                },
+                rpc_id: json!(1),
+                params: json!({}),
+            },
+        );
+        state.pending_requests.insert(2, ClientRequest::ListThreads);
+
+        mark_runtime_stopped(&mut state, "process crashed");
+
+        assert_eq!(state.status, "error");
+        assert!(state.status_message.contains("process crashed"));
+        assert_eq!(state.thread_id.as_deref(), Some("thread-1"));
+        assert!(state.turn_id.is_none());
+        assert!(state.approvals.is_empty());
+        assert!(state.pending_requests.is_empty());
+        assert!(state.items.is_empty());
+        assert!(state.turn_diff.is_empty());
     }
 }

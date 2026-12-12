@@ -42,6 +42,9 @@ class DesktopReleaseWorkflowTest(unittest.TestCase):
     def test_verify_job_runs_browser_e2e(self):
         self.assertIn("npm --prefix desktop run e2e", self.workflow)
 
+    def test_verify_job_runs_desktop_rust_tests(self):
+        self.assertIn("cargo test --locked", self.workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

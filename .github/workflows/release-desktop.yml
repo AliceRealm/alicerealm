@@ -53,9 +53,10 @@ jobs:
         run: npm --prefix desktop run frontend:build
       - name: Run desktop browser end-to-end tests
         run: npm --prefix desktop run e2e
-      - name: Check Rust formatting and lints
+      - name: Test Rust and check formatting and lints
         working-directory: desktop/src-tauri
         run: |
+          cargo test --locked
           cargo fmt --check
           cargo clippy --locked -- -D warnings
 
