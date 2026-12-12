@@ -56,6 +56,8 @@ class DesktopReleaseWorkflowTest(unittest.TestCase):
             "Get-AliceRealmUninstallEntry",
             "Assert-InstallerRegistration",
             "Assert-ApplicationLaunchAndSingleton",
+            "Assert-TrayRecoveryAndProcessRestart",
+            "Checking tray close, singleton window restore, and process restart",
             "Checking an in-place overlay installation",
             "Uninstalling the CI package",
         ):

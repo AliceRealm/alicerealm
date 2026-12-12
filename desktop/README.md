@@ -277,6 +277,12 @@ After installation, the NSIS hook removes only the nested Start menu shortcuts
 left by the legacy PowerShell web-app installer. It does not remove Agent data,
 credentials, or the current Tauri shortcut.
 
+The Windows release verification installs the generated package into the runner's
+current-user location and exercises the installed executable. It verifies first
+startup and single-instance handoff, closing the main window to the tray, restoring
+that hidden window through a second launch, restarting after a forced process stop,
+same-version overlay installation, and silent uninstall cleanup.
+
 Prepare the immutable installer, signature, and mutable update manifest under
 `build/desktop-release/<version>/` with:
 
