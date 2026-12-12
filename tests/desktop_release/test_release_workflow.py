@@ -45,6 +45,22 @@ class DesktopReleaseWorkflowTest(unittest.TestCase):
     def test_verify_job_runs_desktop_rust_tests(self):
         self.assertIn("cargo test --locked", self.workflow)
 
+    def test_verify_job_exercises_the_installed_nsis_package(self):
+        self.assertIn("tauri.local-build.conf.json", self.workflow)
+        self.assertIn("test-desktop-installer.ps1", self.workflow)
+        self.assertGreaterEqual(self.workflow.count("'scripts/release/test-desktop-installer.ps1'"), 2)
+        acceptance = (
+            ROOT / "scripts" / "release" / "test-desktop-installer.ps1"
+        ).read_text(encoding="utf-8")
+        for required in (
+            "Get-AliceRealmUninstallEntry",
+            "Assert-InstallerRegistration",
+            "Assert-ApplicationLaunchAndSingleton",
+            "Checking an in-place overlay installation",
+            "Uninstalling the CI package",
+        ):
+            self.assertIn(required, acceptance)
+
 
 if __name__ == "__main__":
     unittest.main()

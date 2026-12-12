@@ -288,17 +288,20 @@ Prepare the immutable installer, signature, and mutable update manifest under
 promoting those files to the R2 desktop channel.
 
 Formal releases run through `.github/workflows/release-desktop.yml`. Pull
-requests that change desktop release code run the unsigned checks. After the
-change is merged into `main`, pushing a tag named `desktop-v<version>` builds
-and updater-signs the NSIS installer on a GitHub-hosted Windows runner. A
-separate Linux job downloads that exact workflow artifact and publishes it to
-R2. The tag version must exactly match the version in `tauri.conf.json`.
+requests that change desktop release code build an unsigned NSIS package on a
+GitHub-hosted Windows runner, install and launch that package, verify
+single-instance handoff, repeat an in-place overlay installation, and uninstall
+it. After the change is merged into `main`, pushing a tag named
+`desktop-v<version>` builds and signs the NSIS installer. A separate Linux job
+downloads that exact workflow artifact and publishes it to R2. The tag version
+must exactly match the version in `tauri.conf.json`.
 
-The Windows build job receives only `TAURI_SIGNING_PRIVATE_KEY` and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The R2 publication job receives only
-`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `R2_BUCKET`, and
-`R2_PUBLIC_URL`. These values are GitHub Actions secrets and must never be
-committed to the repository.
+The Windows release build receives `TAURI_SIGNING_PRIVATE_KEY`,
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, a base64-encoded
+`WINDOWS_CERTIFICATE` PFX, and `WINDOWS_CERTIFICATE_PASSWORD`. The R2
+publication job receives only `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+`R2_ENDPOINT`, `R2_BUCKET`, and `R2_PUBLIC_URL`. These values are GitHub Actions
+secrets and must never be committed to the repository.
 
 Local development packages are unsigned; public releases must be code-signed
 before distribution. If a managed-enterprise MSI becomes necessary, generate

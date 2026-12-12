@@ -5,6 +5,7 @@ on:
     paths:
       - 'desktop/**'
       - 'scripts/release/prepare-desktop-release.ps1'
+      - 'scripts/release/test-desktop-installer.ps1'
       - 'scripts/release/publish-desktop.py'
       - 'tests/desktop_release/**'
       - '.github/workflows/release-desktop.yml'
@@ -15,6 +16,7 @@ on:
     paths:
       - 'desktop/**'
       - 'scripts/release/prepare-desktop-release.ps1'
+      - 'scripts/release/test-desktop-installer.ps1'
       - 'scripts/release/publish-desktop.py'
       - 'tests/desktop_release/**'
       - '.github/workflows/release-desktop.yml'
@@ -30,7 +32,7 @@ concurrency:
 jobs:
   verify:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -59,6 +61,18 @@ jobs:
           cargo test --locked
           cargo fmt --check
           cargo clippy --locked -- -D warnings
+      - name: Build an unsigned NSIS installer for acceptance
+        working-directory: desktop
+        shell: pwsh
+        run: npm run tauri -- build --config src-tauri/tauri.local-build.conf.json
+      - name: Test install, first startup, singleton, overlay install, and uninstall
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem -LiteralPath desktop/src-tauri/target/release/bundle/nsis -Filter '*_x64-setup.exe')
+          if ($installers.Count -ne 1) {
+            throw "Expected exactly one NSIS installer, found $($installers.Count)."
+          }
+          ./scripts/release/test-desktop-installer.ps1 -InstallerPath $installers[0].FullName
 
   build-signed:
     if: startsWith(github.ref, 'refs/tags/desktop-v')
