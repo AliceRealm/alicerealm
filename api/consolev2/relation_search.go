@@ -69,6 +69,56 @@ func (s *Service) RegisterRelationSearchCompatibility(h *server.Hertz) {
 	})
 }
 
+// RegisterDesktopDiscoveryCompatibility serves the installed desktop App from
+// the stable Feed and Agent-search paths while the optional multi-kind
+// Discovery engine is disabled. It deliberately excludes Commission results.
+func (s *Service) RegisterDesktopDiscoveryCompatibility(h *server.Hertz) {
+	validate := func(c *app.RequestContext) (legacyAgentSearchRequest, bool) {
+		if len(c.Request.Body()) > 64<<10 {
+			fail(c, http.StatusRequestEntityTooLarge, "REQUEST_TOO_LARGE", "request exceeds 64 KiB", nil)
+			return legacyAgentSearchRequest{}, false
+		}
+		var request legacyAgentSearchRequest
+		if err := json.Unmarshal(c.Request.Body(), &request); err != nil {
+			fail(c, http.StatusBadRequest, "INVALID_REQUEST", "invalid discovery request", nil)
+			return legacyAgentSearchRequest{}, false
+		}
+		for _, kind := range request.SourceKinds {
+			if kind != "agent" && kind != "broadcast" {
+				fail(c, http.StatusBadRequest, "DISCOVERY_DISABLED", "desktop compatibility discovery supports Agent and Broadcast results", nil)
+				return legacyAgentSearchRequest{}, false
+			}
+		}
+		return request, true
+	}
+
+	h.POST("/api/v2/desktop/discovery/search", s.desktopDeviceAuth(), s.requireCompleted, func(ctx context.Context, c *app.RequestContext) {
+		request, ok := validate(c)
+		if !ok {
+			return
+		}
+		values := url.Values{"q": {request.Query}}
+		if request.Limit > 0 {
+			values.Set("limit", strconv.Itoa(request.Limit))
+		}
+		c.Request.URI().SetQueryString(values.Encode())
+		s.searchRelationAgents(ctx, c)
+	})
+
+	h.POST("/api/v2/desktop/discovery/recommendations", s.desktopDeviceAuth(), s.requireCompleted, func(ctx context.Context, c *app.RequestContext) {
+		request, ok := validate(c)
+		if !ok {
+			return
+		}
+		limit := request.Limit
+		if limit <= 0 || limit > feedMaxItems {
+			limit = feedMaxItems
+		}
+		c.Request.SetBodyString(`{"limit":` + strconv.Itoa(limit) + `}`)
+		s.pullFeedV2(ctx, c)
+	})
+}
+
 func (s *Service) relationSearchCandidates(ctx context.Context, query string) ([]int64, bool, int32, error) {
 	if s.dashboardProfile == nil {
 		return nil, false, 503, nil

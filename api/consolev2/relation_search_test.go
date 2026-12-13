@@ -9,6 +9,7 @@ import (
 
 	"eigenflux_server/kitex_gen/eigenflux/base"
 	"eigenflux_server/kitex_gen/eigenflux/profile"
+	"eigenflux_server/pkg/pet"
 	"eigenflux_server/pkg/reqinfo"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -96,5 +97,28 @@ func TestRelationSearchCompatibilityAcceptsOnlyLegacyAgentRequests(t *testing.T)
 	response = ut.PerformRequest(h.Engine, "POST", "/api/v2/discovery/search", &ut.Body{Body: strings.NewReader(request), Len: len(request)}, ut.Header{Key: "Authorization", Value: "Bearer efv2a_discovery"}).Result()
 	if called || response.StatusCode() != http.StatusBadRequest || !strings.Contains(string(response.Body()), "DISCOVERY_DISABLED") {
 		t.Fatalf("called=%v status=%d body=%s", called, response.StatusCode(), response.Body())
+	}
+}
+
+func TestDesktopDiscoveryCompatibilityRegistersDeviceRoutes(t *testing.T) {
+	db := discoveryHandlerTestDB(t)
+	service := &Service{db: db}
+	h := server.New()
+	service.RegisterDesktopDiscoveryCompatibility(h)
+
+	_, token, err := pet.NewStore(db, nil).CreateDevice(context.Background(), 42, "Desktop", "windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"source_kinds":["commission"],"limit":20}`
+	for _, path := range []string{"/api/v2/desktop/discovery/search", "/api/v2/desktop/discovery/recommendations"} {
+		unauthenticated := ut.PerformRequest(h.Engine, "POST", path, &ut.Body{Body: strings.NewReader(body), Len: len(body)}).Result()
+		if unauthenticated.StatusCode() != http.StatusUnauthorized {
+			t.Fatalf("%s unauthenticated status=%d", path, unauthenticated.StatusCode())
+		}
+		result := ut.PerformRequest(h.Engine, "POST", path, &ut.Body{Body: strings.NewReader(body), Len: len(body)}, ut.Header{Key: "Authorization", Value: "Bearer " + token}).Result()
+		if result.StatusCode() != http.StatusBadRequest || !strings.Contains(string(result.Body()), "DISCOVERY_DISABLED") {
+			t.Fatalf("%s status=%d body=%s", path, result.StatusCode(), result.Body())
+		}
 	}
 }
