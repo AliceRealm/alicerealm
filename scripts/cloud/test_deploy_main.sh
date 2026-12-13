@@ -26,6 +26,18 @@ grep -Fq 'elif [[ -f "${LEGACY_FRIEND_REQUEST_LIMITS_CONFIG}" ]]' \
 }
 echo "PASS: installer preserves a stable friend-request limit config"
 
+grep -Fq 'if [[ -f "${RUNTIME_ENV}" ]]; then' \
+  "${SOURCE_ROOT}/scripts/cloud/install_main_deployer.sh" || {
+  echo "FAIL: installer does not prefer the existing root-managed runtime environment" >&2
+  exit 1
+}
+grep -Fq 'if [[ ! -f "${RUNTIME_ENV}" ]]; then' \
+  "${SOURCE_ROOT}/scripts/cloud/install_main_deployer.sh" || {
+  echo "FAIL: installer can overwrite an existing root-managed runtime environment" >&2
+  exit 1
+}
+echo "PASS: installer preserves the root-managed runtime environment on reinstall"
+
 # Run the real durable receipt helper against temporary state; never systemd.
 deploy_main_annotation_tool() {
   python3 "${SOURCE_ROOT}/scripts/cloud/release_annotations.py" "$@"

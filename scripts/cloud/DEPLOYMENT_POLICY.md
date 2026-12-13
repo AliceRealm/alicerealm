@@ -54,7 +54,7 @@ the override is named `zz-api-only.conf` so it loads after the template's
 health-check failure restores the previous override and API release. The old
 release is retained. A later full deployment advances both release pointers.
 Do not run the full installer for this update: it bootstraps every service and
-copies environment values. API authorization remains disabled unless separately
+synchronizes the root-managed environment into the deployment checkout. API authorization remains disabled unless separately
 configured and approved. Installing this main-merged entrypoint and policy is
 permitted before its first API-only deployment.
 

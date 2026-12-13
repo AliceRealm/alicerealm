@@ -41,10 +41,20 @@ DEPLOY_HOME="$(getent passwd "${DEPLOY_USER}" | cut -d: -f6)"
 }
 command -v visudo >/dev/null
 command -v ssh-keygen >/dev/null
-[[ -f "${PROJECT_ROOT}/.env" ]] || {
-  echo "Production .env is required before installing the deployment gate." >&2
+if [[ -f "${RUNTIME_ENV}" ]]; then
+  bash -n "${RUNTIME_ENV}" || {
+    echo "Existing root-managed runtime environment is not valid shell syntax: ${RUNTIME_ENV}" >&2
+    exit 1
+  }
+elif [[ -f "${PROJECT_ROOT}/.env" ]]; then
+  bash -n "${PROJECT_ROOT}/.env" || {
+    echo "Production .env is not valid shell syntax: ${PROJECT_ROOT}/.env" >&2
+    exit 1
+  }
+else
+  echo "Production .env is required for the first deployment-gate installation." >&2
   exit 1
-}
+fi
 [[ -f "${DEPLOY_HOME}/.ssh/known_hosts" ]] || {
   echo "${DEPLOY_USER} must connect to github.com once before installation." >&2
   exit 1
@@ -73,7 +83,12 @@ ssh-keygen -F github.com -f "${DEPLOY_HOME}/.ssh/known_hosts" | \
   exit 1
 }
 install -o root -g root -m 0644 "${tmp_dir}/github_known_hosts" "${GITHUB_KNOWN_HOSTS}"
-install -o root -g root -m 0600 "${PROJECT_ROOT}/.env" "${RUNTIME_ENV}"
+if [[ ! -f "${RUNTIME_ENV}" ]]; then
+  install -o root -g root -m 0600 "${PROJECT_ROOT}/.env" "${RUNTIME_ENV}"
+else
+  chown root:root "${RUNTIME_ENV}"
+  chmod 0600 "${RUNTIME_ENV}"
+fi
 if [[ -f "${FRIEND_REQUEST_LIMITS_CONFIG}" ]]; then
   chown root:"${DEPLOY_GROUP}" "${FRIEND_REQUEST_LIMITS_CONFIG}"
   chmod 0640 "${FRIEND_REQUEST_LIMITS_CONFIG}"
