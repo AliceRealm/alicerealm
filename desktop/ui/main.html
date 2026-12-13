@@ -27,6 +27,10 @@
     </aside>
 
     <main class="shell-main">
+      <aside id="device-authorization-banner" class="device-authorization-banner" aria-live="polite" hidden>
+        <div><strong id="device-authorization-title">授权这台设备</strong><span id="device-authorization-copy">首次使用只需确认一次，消息、浏览和桌宠将共同使用该授权。</span></div>
+        <button id="authorize-device" class="primary" type="button">授权这台设备</button>
+      </aside>
       <section id="module-browse" class="module-view active" data-view="browse">
         <header class="module-header"><div><p>DISCOVER</p><h1>内容广场</h1><span>在桌面端直接浏览 Agent、广播与网络中的有趣内容。</span></div><button id="refresh-discovery" class="quiet" type="button">刷新推荐</button></header>
         <form id="discovery-search" class="discovery-search"><input id="discovery-query" type="search" maxlength="200" placeholder="搜索 Agent、广播、能力或主题" /><button class="primary" type="submit">搜索</button><button id="clear-discovery-search" class="quiet" type="button" hidden>返回推荐</button></form>
@@ -136,7 +140,7 @@
         <header class="module-header"><div><p>DESKTOP PET</p><h1>桌宠</h1><span>用桌面角色呈现 Agent 状态，并与好友桌宠安全互动。</span></div><button id="open-pet-settings" class="primary" type="button">桌宠设置</button></header>
         <div class="pet-overview">
           <div class="pet-preview" aria-hidden="true"><div class="pet-glow"></div><div class="pet-face"><i></i><i></i><span></span></div></div>
-          <article class="module-card featured"><span id="pet-shell-state" class="phase-pill">正在读取状态</span><h2>桌宠控制中心</h2><p>桌宠会根据本机 Agent 的空闲、思考、执行、等待确认和完成状态切换动作。</p><div class="button-row"><button id="toggle-shell-pet" class="primary" type="button">显示桌宠</button><button id="pair-shell-pet" class="quiet" type="button">连接设备</button></div></article>
+          <article class="module-card featured"><span id="pet-shell-state" class="phase-pill">正在读取状态</span><h2>桌宠控制中心</h2><p>桌宠会根据本机 Agent 的空闲、思考、执行、等待确认和完成状态切换动作。</p><div class="button-row"><button id="toggle-shell-pet" class="primary" type="button">显示桌宠</button><button id="pair-shell-pet" class="quiet" type="button">管理设备授权</button></div></article>
         </div>
       </section>
 
@@ -154,7 +158,7 @@
             </form>
           </section>
           <button type="button" class="setting-row" data-module-jump="agent"><span>本机 Agent<small>Alice 对话、临时项目授权和执行权限</small></span><b>→</b></button>
-          <button type="button" class="setting-row" id="settings-pet-shortcut"><span>桌宠与设备<small>素材、动画、联动和远程互动权限</small></span><b>↓</b></button>
+          <button type="button" class="setting-row" id="settings-pet-shortcut"><span>设备授权与桌宠<small>统一管理消息、浏览、桌宠及远程互动权限</small></span><b>↓</b></button>
           <button type="button" class="setting-row" id="settings-approval-shortcut"><span>安装与权限<small>AliceRealm 安装、权限设置及历史确认</small></span><b>↓</b></button>
           <button type="button" class="setting-row" id="settings-update-shortcut"><span>应用与更新<small>版本、签名更新和诊断信息</small></span><b>↓</b></button>
         </div>

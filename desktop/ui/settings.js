@@ -183,16 +183,16 @@ function renderPetStatus(status) {
   const stateLabels = {
     connected: '已连接',
     connecting: '正在连接',
-    pairing: '等待配对',
-    offline: '尚未连接',
-    error: '连接异常',
+    pairing: '等待授权',
+    offline: '尚未授权',
+    error: '授权异常',
   };
   petStatusBadge.textContent = stateLabels[status.connection_state] || '状态未知';
   petStatusCopy.textContent = status.paired
-    ? `这台电脑已绑定桌宠设备；桌宠当前${status.visible ? '显示' : '隐藏'}，${status.passthrough ? '鼠标穿透已开启' : '可以拖动'}。`
-    : '这台电脑尚未绑定桌宠设备。连接后才能接收好友和 Agent 的实时互动。';
-  pairPetButton.textContent = status.paired ? '重新连接设备' : '连接这台电脑';
-  pairPetButton.disabled = Boolean(status.pairing_active);
+    ? `这台设备已授权 AliceRealm；消息、浏览和桌宠共用此授权。桌宠当前${status.visible ? '显示' : '隐藏'}，${status.passthrough ? '鼠标穿透已开启' : '可以拖动'}。`
+    : '这台设备尚未授权。首次确认后，消息、浏览和桌宠会同时可用。';
+  pairPetButton.textContent = status.paired ? '设备已授权' : '授权这台设备';
+  pairPetButton.disabled = Boolean(status.paired || status.pairing_active);
   togglePetButton.textContent = status.visible ? '隐藏桌宠' : '显示桌宠';
   togglePetInputButton.textContent = status.passthrough ? '恢复拖动' : '开启鼠标穿透';
 }
@@ -344,12 +344,12 @@ savePetPreferencesButton.addEventListener('click', async () => {
 
 pairPetButton.addEventListener('click', async () => {
   pairPetButton.disabled = true;
-  petStatusBadge.textContent = '等待配对';
-  petStatusCopy.textContent = '已在 AliceRealm 主窗口打开确认页面，请完成设备连接。';
+  petStatusBadge.textContent = '等待授权';
+  petStatusCopy.textContent = '已打开 AliceRealm 确认页面。请确认一次，消息、浏览和桌宠会同时恢复。';
   try {
-    await invoke('start_desktop_pet_pairing');
+    await invoke('start_desktop_device_authorization');
   } catch (error) {
-    petStatusCopy.textContent = `桌宠连接未完成：${String(error)}`;
+    petStatusCopy.textContent = `设备授权未完成：${String(error)}`;
   } finally {
     await refreshPetStatus();
   }

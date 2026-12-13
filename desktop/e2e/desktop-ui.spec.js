@@ -30,6 +30,7 @@ async function installTauriMock(page) {
     const profile = { agent_name: 'Alice 验收', bio: '原始公开简介', short_id: 'alice-e2e', email: 'alice@example.test' };
     const controlContext = { context_revision: 1, network_goal: { text: '验证直连状态' }, intent_actions: [] };
     const scenario = new URLSearchParams(window.location.search).get('scenario') || 'default';
+    let deviceAuthorized = scenario !== 'device-authorization';
     let runtimeStatusCalls = 0;
     const readyRuntime = () => ({
       status: 'ready',
@@ -54,6 +55,7 @@ async function installTauriMock(page) {
     }
     const responses = {
       desktop_discover: { items: [] },
+      desktop_device_authorization_status: { authorized: true, authorization_active: false, state: 'authorized' },
       desktop_pet_status: { paired: true, visible: true, passthrough: false, connection_state: 'connected' },
       desktop_list_conversations: { conversations: fixture.conversations },
       desktop_list_friend_requests: { requests: [] },
@@ -93,6 +95,13 @@ async function installTauriMock(page) {
         }
         if (command === 'plugin:event|unlisten') {
           eventCallbacks.delete(args.event);
+          return null;
+        }
+        if (command === 'desktop_device_authorization_status') {
+          return { authorized: deviceAuthorized, authorization_active: false, state: deviceAuthorized ? 'authorized' : 'required' };
+        }
+        if (command === 'start_desktop_device_authorization') {
+          deviceAuthorized = true;
           return null;
         }
         if (scenario === 'message-auth-error' && command === 'desktop_list_conversations') {
@@ -197,6 +206,22 @@ async function installTauriMock(page) {
 test.beforeEach(async ({ page }) => {
   await installTauriMock(page);
   await page.goto('/main.html');
+});
+
+test('uses one device authorization for browse, messages, and pet', async ({ page }) => {
+  await page.goto('/main.html?scenario=device-authorization');
+  const banner = page.locator('#device-authorization-banner');
+  await expect(banner).toBeVisible();
+  await expect(page.locator('#discovery-status')).toContainText('只需确认一次');
+  await banner.getByRole('button', { name: '授权这台设备' }).click();
+  await expect(banner).toBeHidden();
+  await expect(page.locator('#discovery-status')).toHaveText('暂时没有匹配的内容');
+  await page.getByRole('button', { name: '消息' }).click();
+  await expect(page.locator('#network-unread-summary')).toHaveText('1 条未读');
+  await page.getByRole('button', { name: '桌宠' }).click();
+  await expect(page.locator('#pet-shell-state')).toHaveText('设备已授权');
+  const calls = await page.evaluate(() => window.__TAURI_E2E_CALLS__);
+  expect(calls.filter((call) => call.command === 'start_desktop_device_authorization')).toHaveLength(1);
 });
 
 test('navigates to messages and opens a real conversation view', async ({ page }) => {

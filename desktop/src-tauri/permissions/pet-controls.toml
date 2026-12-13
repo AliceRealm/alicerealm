@@ -4,6 +4,11 @@ description = "Allows the packaged settings window to read local AliceRealm pet 
 commands.allow = ["desktop_pet_status"]
 
 [[permission]]
+identifier = "allow-desktop-device-authorization-status"
+description = "Allows the packaged desktop shell to read whether this device has the shared AliceRealm platform authorization."
+commands.allow = ["desktop_device_authorization_status"]
+
+[[permission]]
 identifier = "allow-set-desktop-pet-visibility"
 description = "Allows the packaged settings window to show or hide the local AliceRealm pet."
 commands.allow = ["set_desktop_pet_visibility"]
@@ -17,6 +22,11 @@ commands.allow = ["set_desktop_pet_passthrough"]
 identifier = "allow-start-desktop-pet-pairing"
 description = "Allows the packaged settings window to start an owner-confirmed AliceRealm pet device pairing flow."
 commands.allow = ["start_desktop_pet_pairing"]
+
+[[permission]]
+identifier = "allow-start-desktop-device-authorization"
+description = "Allows the packaged desktop shell to start the one-time owner-confirmed authorization shared by messages, browse, and pet features."
+commands.allow = ["start_desktop_device_authorization"]
 
 [[permission]]
 identifier = "allow-get-desktop-pet-preferences"

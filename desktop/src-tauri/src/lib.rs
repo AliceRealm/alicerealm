@@ -143,6 +143,13 @@ struct DesktopPetStatus {
     connection_state: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+struct DesktopDeviceAuthorizationStatus {
+    authorized: bool,
+    authorization_active: bool,
+    state: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
@@ -537,7 +544,7 @@ fn desktop_url_arg(args: &[String]) -> Option<Url> {
 }
 
 async fn begin_pairing(app: AppHandle) -> Result<(), String> {
-    emit_connection(&app, "pairing", "正在创建安全配对请求");
+    emit_connection(&app, "pairing", "正在创建设备授权请求");
     let runtime = app.state::<PetRuntime>();
     let device_name = std::env::var("COMPUTERNAME")
         .ok()
@@ -557,22 +564,22 @@ async fn begin_pairing(app: AppHandle) -> Result<(), String> {
         return Err(envelope
             .error
             .map(|error| error.message)
-            .unwrap_or_else(|| "无法创建桌宠配对".into()));
+            .unwrap_or_else(|| "无法创建设备授权请求".into()));
     }
     let grant = envelope
         .data
-        .ok_or_else(|| "桌宠配对响应不完整".to_string())?;
+        .ok_or_else(|| "设备授权响应不完整".to_string())?;
     let dashboard_url = grant
         .dashboard_url
         .parse()
-        .map_err(|_| "桌宠配对地址无效".to_string())?;
+        .map_err(|_| "设备授权地址无效".to_string())?;
     if let Some(window) = app.get_webview_window("platform") {
         window
             .navigate(dashboard_url)
             .map_err(|error| error.to_string())?;
     }
     show_window(&app, "platform");
-    emit_connection(&app, "pairing", "请在安全设备连接页中确认");
+    emit_connection(&app, "pairing", "请在安全设备授权页中确认");
 
     for _ in 0..150 {
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -588,7 +595,7 @@ async fn begin_pairing(app: AppHandle) -> Result<(), String> {
         {
             Ok(response) => response,
             Err(_) => {
-                emit_connection(&app, "pairing", "网络暂时不可用，仍在等待配对确认");
+                emit_connection(&app, "pairing", "网络暂时不可用，仍在等待授权确认");
                 continue;
             }
         };
@@ -603,11 +610,11 @@ async fn begin_pairing(app: AppHandle) -> Result<(), String> {
         if status.is_success() {
             let exchange = envelope
                 .data
-                .ok_or_else(|| "桌宠配对交换响应不完整".to_string())?;
+                .ok_or_else(|| "设备授权交换响应不完整".to_string())?;
             save_device_token(&exchange.device_token)?;
             start_realtime(app.clone(), exchange.device_token.clone());
             start_message_realtime(app.clone(), exchange.device_token);
-            emit_connection(&app, "connected", "桌宠设备已安全连接");
+            emit_connection(&app, "connected", "这台设备已授权");
             finish_platform_flow(&app, "pet");
             return Ok(());
         }
@@ -615,16 +622,16 @@ async fn begin_pairing(app: AppHandle) -> Result<(), String> {
             Some(code) if code == "PET_PAIRING_PENDING" => continue,
             Some(code) if code == "PET_PAIRING_EXPIRED" => {
                 finish_platform_flow(&app, "pet");
-                return Err("桌宠配对已过期，请重新连接".into());
+                return Err("设备授权请求已过期，请重试".into());
             }
             _ => {
                 finish_platform_flow(&app, "pet");
-                return Err("桌宠配对交换失败".into());
+                return Err("设备授权确认失败".into());
             }
         }
     }
     finish_platform_flow(&app, "pet");
-    Err("桌宠配对等待确认超时".into())
+    Err("设备授权等待确认超时，请重试".into())
 }
 
 fn start_realtime(app: AppHandle, token: String) {
@@ -865,6 +872,32 @@ fn desktop_pet_status(
 }
 
 #[tauri::command]
+fn desktop_device_authorization_status(
+    runtime: State<'_, PetRuntime>,
+) -> Result<DesktopDeviceAuthorizationStatus, String> {
+    let authorized = load_device_token().is_some();
+    let authorization_active = runtime.pairing_active.load(Ordering::SeqCst);
+    let connection_state = runtime
+        .connection_state
+        .lock()
+        .map_err(|_| "设备授权状态暂时不可用".to_string())?
+        .clone();
+    Ok(DesktopDeviceAuthorizationStatus {
+        authorized,
+        authorization_active,
+        state: if authorization_active {
+            "authorizing".into()
+        } else if authorized {
+            "authorized".into()
+        } else if connection_state == "error" {
+            "error".into()
+        } else {
+            "required".into()
+        },
+    })
+}
+
+#[tauri::command]
 fn set_desktop_pet_visibility(app: AppHandle, visible: bool) -> Result<(), String> {
     let window = app
         .get_webview_window("pet")
@@ -911,6 +944,22 @@ async fn start_desktop_pet_pairing(
 ) -> Result<(), String> {
     if runtime.pairing_active.swap(true, Ordering::SeqCst) {
         return Err("已有桌宠配对正在等待确认".into());
+    }
+    let result = begin_pairing(app.clone()).await;
+    runtime.pairing_active.store(false, Ordering::SeqCst);
+    result
+}
+
+#[tauri::command]
+async fn start_desktop_device_authorization(
+    app: AppHandle,
+    runtime: State<'_, PetRuntime>,
+) -> Result<(), String> {
+    if load_device_token().is_some() {
+        return Ok(());
+    }
+    if runtime.pairing_active.swap(true, Ordering::SeqCst) {
+        return Err("已有设备授权正在等待确认".into());
     }
     let result = begin_pairing(app.clone()).await;
     runtime.pairing_active.store(false, Ordering::SeqCst);
@@ -1054,11 +1103,13 @@ pub fn run() {
             confirm_pet_action,
             cancel_pet_action,
             desktop_pet_status,
+            desktop_device_authorization_status,
             set_desktop_pet_visibility,
             set_desktop_pet_passthrough,
             get_desktop_pet_preferences,
             set_desktop_pet_preferences,
             start_desktop_pet_pairing,
+            start_desktop_device_authorization,
             desktop_update_status,
             install_desktop_update,
             show_codex_agent_window,
@@ -1107,7 +1158,7 @@ pub fn run() {
                 MenuItem::with_id(app, "dashboard", "打开 AliceRealm", true, None::<&str>)?;
             let agent = MenuItem::with_id(app, "agent", "Agent 对话", true, None::<&str>)?;
             let pair_device =
-                MenuItem::with_id(app, "pair_device", "连接桌宠设备", true, None::<&str>)?;
+                MenuItem::with_id(app, "pair_device", "授权这台设备", true, None::<&str>)?;
             let show_pet = MenuItem::with_id(app, "show_pet", "显示桌宠", true, None::<&str>)?;
             let hide_pet = MenuItem::with_id(app, "hide_pet", "隐藏桌宠", true, None::<&str>)?;
             let interactive =
@@ -1151,7 +1202,7 @@ pub fn run() {
                             .pairing_active
                             .swap(true, Ordering::SeqCst)
                         {
-                            emit_connection(&app, "pairing", "已有桌宠配对正在等待确认");
+                            emit_connection(&app, "pairing", "已有设备授权正在等待确认");
                             return;
                         }
                         tauri::async_runtime::spawn(async move {
@@ -1217,8 +1268,8 @@ pub fn run() {
                 start_realtime(app.handle().clone(), token.clone());
                 start_message_realtime(app.handle().clone(), token);
             } else {
-                emit_connection(app.handle(), "offline", "从托盘菜单连接桌宠设备");
-                emit_message_connection(app.handle(), "offline", "未连接桌面设备，消息将定期同步");
+                emit_connection(app.handle(), "offline", "需要授权这台设备");
+                emit_message_connection(app.handle(), "offline", "需要授权这台设备后使用平台功能");
             }
             Ok(())
         })

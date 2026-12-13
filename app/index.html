@@ -73,14 +73,14 @@
       <main class="pair-device-card">
         <span class="pair-device-icon">⌁</span>
         <p class="eyebrow">SECURE DEVICE LINK</p>
-        <h1>连接桌宠设备</h1>
-        <p id="pair-device-copy">正在读取这台设备的安全连接请求…</p>
+        <h1>授权这台设备</h1>
+        <p id="pair-device-copy">正在读取这台设备的授权请求…</p>
         <dl id="pair-device-details" hidden><div><dt>设备</dt><dd id="pair-device-name"></dd></div><div><dt>系统</dt><dd id="pair-device-platform"></dd></div></dl>
         <div class="pair-device-actions">
-          <button id="approve-device-pairing" class="primary-button" type="button" disabled>确认连接</button>
-          <button id="cancel-device-pairing" class="secondary-button" type="button">暂不连接</button>
+          <button id="approve-device-pairing" class="primary-button" type="button" disabled>确认授权</button>
+          <button id="cancel-device-pairing" class="secondary-button" type="button">暂不授权</button>
         </div>
-        <small>设备凭据只会由 AliceRealm 桌面客户端兑换一次，不会交给网页或 Agent。</small>
+        <small>只需为这台设备确认一次。设备凭据由 AliceRealm App 安全保存，消息、浏览和桌宠共同使用。</small>
       </main>
     </section>
 
@@ -135,6 +135,6 @@
       </nav>
     </div>
 
-    <script src="/app.js?v=20261214-device-pairing" defer></script>
+    <script src="/app.js?v=20261214-unified-device-auth" defer></script>
   </body>
 </html>

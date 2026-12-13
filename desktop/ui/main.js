@@ -36,6 +36,8 @@ let platformNotesLoading = false;
 let servicesLoaded = false;
 let servicesLoading = false;
 let serviceOverview = null;
+let deviceAuthorization = null;
+let deviceAuthorizationLoading = null;
 
 function showModule(name) {
   for (const view of moduleViews) {
@@ -432,6 +434,62 @@ function desktopError(error) {
   return { authRequired: false, message: raw };
 }
 
+function renderDeviceAuthorization(status, message = '') {
+  deviceAuthorization = status;
+  const banner = document.querySelector('#device-authorization-banner');
+  const title = document.querySelector('#device-authorization-title');
+  const copy = document.querySelector('#device-authorization-copy');
+  const button = document.querySelector('#authorize-device');
+  const authorized = Boolean(status?.authorized);
+  banner.hidden = authorized;
+  banner.classList.toggle('error', status?.state === 'error');
+  button.disabled = Boolean(status?.authorization_active);
+  button.textContent = status?.authorization_active ? '等待网页确认…' : '授权这台设备';
+  title.textContent = status?.state === 'error' ? '设备授权未完成' : '授权这台设备';
+  copy.textContent = message || (status?.authorization_active
+    ? '请在已打开的 AliceRealm 页面确认；完成后消息、浏览和桌宠会同时恢复。'
+    : '首次使用只需确认一次，消息、浏览和桌宠将共同使用该授权。');
+}
+
+async function refreshDeviceAuthorization() {
+  if (deviceAuthorizationLoading) return deviceAuthorizationLoading;
+  deviceAuthorizationLoading = invoke('desktop_device_authorization_status')
+    .then((status) => {
+      renderDeviceAuthorization(status);
+      return status;
+    })
+    .catch((error) => {
+      const status = { authorized: false, authorization_active: false, state: 'error' };
+      renderDeviceAuthorization(status, `暂时无法读取设备授权：${desktopError(error).message}`);
+      return status;
+    })
+    .finally(() => { deviceAuthorizationLoading = null; });
+  return deviceAuthorizationLoading;
+}
+
+async function deviceIsAuthorized() {
+  const status = deviceAuthorization || await refreshDeviceAuthorization();
+  return Boolean(status?.authorized);
+}
+
+async function authorizeCurrentDevice() {
+  renderDeviceAuthorization({ authorized: false, authorization_active: true, state: 'authorizing' });
+  try {
+    await invoke('start_desktop_device_authorization');
+    await refreshDeviceAuthorization();
+    discoveryLoaded = false;
+    conversationsLoaded = false;
+    await Promise.all([loadDiscovery(), loadConversations(), loadFriendRequests(), refreshPet()]);
+  } catch (error) {
+    renderDeviceAuthorization(
+      { authorized: false, authorization_active: false, state: 'error' },
+      `授权未完成：${desktopError(error).message}`,
+    );
+  }
+}
+
+document.querySelector('#authorize-device').addEventListener('click', authorizeCurrentDevice);
+
 function discoveryItems(data) {
   if (Array.isArray(data)) return data;
   for (const key of ['items', 'results', 'recommendations']) {
@@ -532,6 +590,11 @@ function renderDiscovery(data) {
 
 async function loadDiscovery(query = '') {
   if (discoveryLoading) return;
+  if (!await deviceIsAuthorized()) {
+    document.querySelector('#discovery-status').textContent = '授权这台设备后即可浏览 AliceRealm 内容；只需确认一次。';
+    document.querySelector('#discovery-results').replaceChildren();
+    return;
+  }
   discoveryLoading = true;
   const status = document.querySelector('#discovery-status');
   const refresh = document.querySelector('#refresh-discovery');
@@ -720,6 +783,11 @@ function renderConversationList() {
 
 async function loadConversations({ quiet = false } = {}) {
   if (conversationsLoading) return;
+  if (!await deviceIsAuthorized()) {
+    document.querySelector('#network-unread-summary').textContent = '等待设备授权';
+    setNetworkState('需要授权这台设备', '首次确认后，消息、浏览和桌宠会共同使用该授权。', false, false);
+    return;
+  }
   conversationsLoading = true;
   const refresh = document.querySelector('#refresh-conversations');
   refresh.disabled = true;
@@ -1231,6 +1299,7 @@ const embeddedSettingsCommands = new Set([
   'desktop_agent_link_status',
   'desktop_approval_requests',
   'desktop_pet_status',
+  'desktop_device_authorization_status',
   'desktop_update_status',
   'get_desktop_pet_preferences',
   'install_desktop_update',
@@ -1239,6 +1308,7 @@ const embeddedSettingsCommands = new Set([
   'set_desktop_pet_visibility',
   'show_codex_agent_window',
   'start_desktop_pet_pairing',
+  'start_desktop_device_authorization',
 ]);
 const embeddedSettingsEvents = [
   'approval-requested',
@@ -1288,7 +1358,7 @@ document.querySelector('#open-pet-settings').addEventListener('click', () => sho
 document.querySelector('#settings-pet-shortcut').addEventListener('click', () => showSettingsSection('pet'));
 document.querySelector('#settings-approval-shortcut').addEventListener('click', () => showSettingsSection('approvals'));
 document.querySelector('#settings-update-shortcut').addEventListener('click', () => showSettingsSection('update'));
-document.querySelector('#pair-shell-pet').addEventListener('click', () => invoke('start_desktop_pet_pairing'));
+document.querySelector('#pair-shell-pet').addEventListener('click', () => showSettingsSection('pet'));
 document.querySelector('#toggle-shell-pet').addEventListener('click', async () => {
   await invoke('set_desktop_pet_visibility', { visible: !petStatus?.visible });
   await refreshPet();
@@ -1297,7 +1367,7 @@ document.querySelector('#toggle-shell-pet').addEventListener('click', async () =
 async function refreshPet() {
   try {
     petStatus = await invoke('desktop_pet_status');
-    document.querySelector('#pet-shell-state').textContent = petStatus.paired ? '已连接 AliceRealm' : '本机模式';
+    document.querySelector('#pet-shell-state').textContent = petStatus.paired ? '设备已授权' : '仅本机模式';
     document.querySelector('#toggle-shell-pet').textContent = petStatus.visible ? '隐藏桌宠' : '显示桌宠';
   } catch (error) { document.querySelector('#pet-shell-state').textContent = String(error); }
 }
@@ -1312,9 +1382,20 @@ function updateAgentEntry(snapshot) {
 }
 
 const stopRuntime = await listen('codex-runtime', (event) => updateAgentEntry(event.payload));
-const stopPet = await listen('pet-connection', refreshPet);
+const stopPet = await listen('pet-connection', async (event) => {
+  await Promise.all([refreshPet(), refreshDeviceAuthorization()]);
+  if (event.payload?.state === 'connected' && deviceAuthorization?.authorized) {
+    discoveryLoaded = false;
+    conversationsLoaded = false;
+  }
+});
 function renderMessageConnection(payload) {
   const state = document.querySelector('#network-sync-state');
+  if (deviceAuthorization && !deviceAuthorization.authorized) {
+    state.textContent = deviceAuthorization.authorization_active ? '正在等待设备授权确认…' : '授权这台设备后自动连接消息';
+    state.className = 'network-sync-state';
+    return;
+  }
   state.textContent = payload?.message || '消息同步状态已更新';
   state.className = `network-sync-state${payload?.state === 'connected' ? ' connected' : payload?.state === 'offline' ? ' error' : ''}`;
 }
@@ -1336,5 +1417,7 @@ const stopMessageEvents = await listen('desktop-message-event', async (event) =>
 const stopNavigation = await listen('shell-navigate', (event) => showModule(event.payload));
 window.addEventListener('beforeunload', () => { stopRuntime(); stopPet(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); for (const stop of embeddedSettingsEventStops) stop(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
 renderNotes();
+await refreshDeviceAuthorization();
 await refreshPet();
+await loadDiscovery();
 try { updateAgentEntry(await invoke('codex_runtime_status')); } catch { /* Agent status remains disconnected. */ }

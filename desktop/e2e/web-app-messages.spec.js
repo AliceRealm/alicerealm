@@ -219,9 +219,9 @@ test('device pairing restores CSRF from the active account cookie after a restar
   });
 
   await page.goto(`${appURL}/pair-device?pet_pair=petpair_1234567890abcdef1234567890abcdef`);
-  await expect(page.getByRole('button', { name: '确认连接' })).toBeEnabled();
-  await page.getByRole('button', { name: '确认连接' }).click();
-  await expect(page.locator('#pair-device-copy')).toContainText('连接已确认');
+  await expect(page.getByRole('button', { name: '确认授权' })).toBeEnabled();
+  await page.getByRole('button', { name: '确认授权' }).click();
+  await expect(page.locator('#pair-device-copy')).toContainText('设备授权已确认');
 
   const approve = calls.find((call) => call.path.endsWith('/approve'));
   expect(approve).toMatchObject({ method: 'POST', csrf: 'csrf-from-cookie' });

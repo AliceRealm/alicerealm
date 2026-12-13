@@ -166,14 +166,14 @@ async function renderDevicePairing() {
   details.hidden = true;
   approve.disabled = true;
   if (!pairingID) {
-    copy.textContent = '设备连接地址不完整，请返回 AliceRealm App 重新发起。';
+    copy.textContent = '设备授权地址不完整，请返回 AliceRealm App 重新发起。';
     return;
   }
   try {
     const pairing = await api(`/api/v2/pet/pairings/${encodeURIComponent(pairingID)}`);
     $('#pair-device-name').textContent = pairing.device_name || 'AliceRealm 桌面设备';
     $('#pair-device-platform').textContent = pairing.platform || 'Windows';
-    copy.textContent = '这台设备正在请求使用你的桌宠与实时互动连接。请确认设备名称无误。';
+    copy.textContent = 'AliceRealm App 正在请求授权这台设备。确认后，消息、浏览和桌宠将共同使用此授权。';
     details.hidden = false;
     approve.disabled = false;
   } catch (error) {
@@ -1115,15 +1115,15 @@ async function renderSettings() {
   const boundary = context.security_boundary || {};
   $('#page-content').innerHTML = `
     <div class="settings-grid">
-      ${pairingID ? `<section class="settings-section pet-pairing-card"><header><div><span class="eyebrow">DESKTOP PET PAIRING</span><h2>连接这台桌宠设备</h2><p>${pairingPage?.error ? escapeHTML(pairingPage.error.message) : `设备“${escapeHTML(pairingPage.device_name)}”正在请求连接。确认后，设备密钥只会由桌面客户端兑换一次。`}</p></div><span class="tag">${pairingPage?.error ? '不可用' : '等待确认'}</span></header>${pairingPage?.error ? '' : `<div class="action-row"><button id="approve-pet-pairing" class="primary-action" type="button">确认连接</button><button id="cancel-pet-pairing" class="secondary-action" type="button">暂不连接</button></div>`}</section>` : ''}
+      ${pairingID ? `<section class="settings-section pet-pairing-card"><header><div><span class="eyebrow">DEVICE AUTHORIZATION</span><h2>授权这台设备</h2><p>${pairingPage?.error ? escapeHTML(pairingPage.error.message) : `设备“${escapeHTML(pairingPage.device_name)}”正在请求授权。确认后，消息、浏览和桌宠会共同使用此设备凭据。`}</p></div><span class="tag">${pairingPage?.error ? '不可用' : '等待确认'}</span></header>${pairingPage?.error ? '' : `<div class="action-row"><button id="approve-pet-pairing" class="primary-action" type="button">确认授权</button><button id="cancel-pet-pairing" class="secondary-action" type="button">暂不授权</button></div>`}</section>` : ''}
       <section class="settings-section">
-        <header><div><span class="eyebrow">DESKTOP PET</span><h2>桌宠设备与互动</h2><p>桌面客户端使用独立设备凭据；撤销设备不会影响 Agent 或浏览器登录。</p></div><span class="tag">${petDevices.filter((device) => Number(device.status) === 1).length} 台有效</span></header>
+        <header><div><span class="eyebrow">AUTHORIZED DEVICES</span><h2>设备授权与互动</h2><p>消息、浏览和桌宠共同使用独立设备凭据；撤销设备不会影响 Agent 或浏览器登录。</p></div><span class="tag">${petDevices.filter((device) => Number(device.status) === 1).length} 台有效</span></header>
         <form id="pet-preferences-form" class="stack-form"><div class="boundary-list">
           ${settingsBoundary('allow_friend_interactions', '允许好友桌宠互动', '好友可以向你的桌宠挥手、击掌、送礼物或发起串门。', petPreferences.allow_friend_interactions)}
           ${settingsBoundary('allow_agent_messages', '允许 Agent 发起桌宠互动', '已授权的本机 Agent 可以请求白名单桌宠动作。', petPreferences.allow_agent_messages)}
           ${settingsBoundary('do_not_disturb', '桌宠免打扰', '暂时拒绝所有新的远程桌宠互动。', petPreferences.do_not_disturb)}
         </div><div class="action-row"><button class="primary-action" type="submit">保存桌宠设置</button></div></form>
-        <div class="pet-device-list">${petDevices.length ? petDevices.map((device) => `<article><div><strong>${escapeHTML(device.device_name)}</strong><p>${escapeHTML(device.platform)} · ${Number(device.status) === 1 ? `最近活动 ${formatTime(device.last_seen_at)}` : '已撤销'}</p></div>${Number(device.status) === 1 ? `<button class="danger-button" type="button" data-revoke-pet-device="${escapeHTML(device.device_id)}">撤销</button>` : '<span class="tag">已撤销</span>'}</article>`).join('') : emptyState('◇', '还没有桌宠设备', '安装 AliceRealm 桌面客户端后，从托盘菜单选择“连接桌宠设备”。')}</div>
+        <div class="pet-device-list">${petDevices.length ? petDevices.map((device) => `<article><div><strong>${escapeHTML(device.device_name)}</strong><p>${escapeHTML(device.platform)} · ${Number(device.status) === 1 ? `最近活动 ${formatTime(device.last_seen_at)}` : '已撤销'}</p></div>${Number(device.status) === 1 ? `<button class="danger-button" type="button" data-revoke-pet-device="${escapeHTML(device.device_id)}">撤销</button>` : '<span class="tag">已撤销</span>'}</article>`).join('') : emptyState('◇', '还没有已授权设备', '安装 AliceRealm App 后，从主窗口或托盘菜单选择“授权这台设备”。')}</div>
       </section>
       <section class="settings-section">
         <header><div><span class="eyebrow">SECURITY BOUNDARY</span><h2>安全边界</h2><p>控制 Agent 可自动执行的网络行为；高风险外部操作仍需你的确认。</p></div></header>
@@ -1143,7 +1143,7 @@ async function renderSettings() {
     event.currentTarget.disabled = true;
     try {
       await api(`/api/v2/console/pet/pairings/${encodeURIComponent(pairingID)}/approve`, { method: 'POST', body: '{}', timeoutMs: 15_000 });
-      showToast('桌宠设备已授权，正在由客户端完成连接');
+      showToast('这台设备已授权，App 正在恢复消息、浏览和桌宠');
       history.replaceState({}, '', '/dashboard/settings');
       setTimeout(() => renderSettings(), 600);
     } catch (error) { event.currentTarget.disabled = false; showToast(error.message); }
@@ -1166,7 +1166,7 @@ async function renderSettings() {
     } catch (error) { showToast(error.message); } finally { button.disabled = false; }
   });
   $$('[data-revoke-pet-device]').forEach((button) => button.addEventListener('click', async () => {
-    if (!globalThis.confirm('撤销后，这台设备需要重新配对。确定继续吗？')) return;
+    if (!globalThis.confirm('撤销后，这台设备需要重新授权。确定继续吗？')) return;
     button.disabled = true;
     try {
       await api(`/api/v2/console/pet/devices/${encodeURIComponent(button.dataset.revokePetDevice)}`, { method: 'DELETE' });
@@ -1477,16 +1477,16 @@ function bindGlobalEvents() {
     event.currentTarget.disabled = true;
     try {
       await api(`/api/v2/console/pet/pairings/${encodeURIComponent(pairingID)}/approve`, { method: 'POST', body: '{}', timeoutMs: 15_000 });
-      $('#pair-device-copy').textContent = '连接已确认。AliceRealm App 正在完成安全连接，你现在可以关闭此窗口。';
+      $('#pair-device-copy').textContent = '设备授权已确认。AliceRealm App 正在恢复消息、浏览和桌宠，你现在可以关闭此窗口。';
       $('#pair-device-details').hidden = true;
       $('.pair-device-actions').hidden = true;
     } catch (error) {
       event.currentTarget.disabled = false;
-      $('#pair-device-copy').textContent = error.message || '设备连接确认失败，请重试。';
+      $('#pair-device-copy').textContent = error.message || '设备授权确认失败，请重试。';
     }
   });
   $('#cancel-device-pairing').addEventListener('click', () => {
-    $('#pair-device-copy').textContent = '已取消连接。你可以关闭此窗口。';
+    $('#pair-device-copy').textContent = '已取消授权。你可以关闭此窗口。';
     $('#pair-device-details').hidden = true;
     $('.pair-device-actions').hidden = true;
   });

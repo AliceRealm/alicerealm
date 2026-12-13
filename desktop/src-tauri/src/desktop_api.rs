@@ -74,7 +74,7 @@ impl DesktopApiClient {
             return Err("AliceRealm 桌面请求路径无效".into());
         }
         let token = load_device_token()
-            .ok_or_else(|| "AliceRealm 桌面设备尚未连接，请先在设置中连接此设备".to_string())?;
+            .ok_or_else(|| "这台设备尚未授权 AliceRealm，请先完成一次设备授权".to_string())?;
         Ok(self
             .client
             .request(method, format!("{}{path}", self.origin))
@@ -128,7 +128,7 @@ fn decode_response(status: StatusCode, bytes: &[u8]) -> Result<Value, String> {
         )
     {
         delete_device_token();
-        return Err("AliceRealm 桌面设备授权已失效，请重新连接此设备".into());
+        return Err("AliceRealm 设备授权已失效，请重新授权这台设备".into());
     }
     if status == StatusCode::NOT_FOUND {
         return Err("当前 AliceRealm 服务器尚未启用桌面直连功能".into());

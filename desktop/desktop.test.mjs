@@ -361,9 +361,11 @@ test('main shell hosts the sole Codex app-server conversation and approvals', ()
 test('desktop settings exposes a discoverable local pet control center', () => {
   for (const command of [
     'desktop_pet_status',
+    'desktop_device_authorization_status',
     'set_desktop_pet_visibility',
     'set_desktop_pet_passthrough',
     'start_desktop_pet_pairing',
+    'start_desktop_device_authorization',
     'get_desktop_pet_preferences',
     'set_desktop_pet_preferences',
     'desktop_agent_link_status',
@@ -374,9 +376,11 @@ test('desktop settings exposes a discoverable local pet control center', () => {
   }
   for (const permission of [
     'allow-desktop-pet-status',
+    'allow-desktop-device-authorization-status',
     'allow-set-desktop-pet-visibility',
     'allow-set-desktop-pet-passthrough',
     'allow-start-desktop-pet-pairing',
+    'allow-start-desktop-device-authorization',
     'allow-get-desktop-pet-preferences',
     'allow-set-desktop-pet-preferences',
     'allow-desktop-agent-link-status',
@@ -389,7 +393,7 @@ test('desktop settings exposes a discoverable local pet control center', () => {
   assert.match(settingsHTML, /id="toggle-pet"/);
   assert.match(settingsHTML, /id="toggle-pet-input"/);
   assert.match(settingsJS, /invoke\('desktop_pet_status'\)/);
-  assert.match(settingsJS, /invoke\('start_desktop_pet_pairing'\)/);
+  assert.match(settingsJS, /invoke\('start_desktop_device_authorization'\)/);
   assert.match(settingsJS, /invoke\('set_desktop_pet_visibility'/);
   assert.match(settingsJS, /invoke\('set_desktop_pet_passthrough'/);
   assert.match(settingsHTML, /id="pet-library"/);
