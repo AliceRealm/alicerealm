@@ -105,10 +105,11 @@ request. Message and relation handlers reuse the existing server business
 logic behind device authentication rather than granting the WebView network
 access.
 
-The packaged Browse surface still uses a closed native bridge to the installed
-AliceRealm CLI. Account/profile and control-context operations use the bounded
-Desktop API. The renderer receives only sanitized JSON and never Agent or device
-credentials. An isolated cloud window is retained
+The packaged Browse, account/profile, and control-context surfaces use the
+bounded Desktop API. Discovery routes reuse the existing ranking service and
+public response projection behind device authentication. The renderer receives
+only sanitized JSON and never Agent or device credentials. An isolated cloud
+window is retained
 only for the dedicated owner-authenticated device-pairing confirmation page, so
 pairing never redirects into the legacy Dashboard settings surface and its
 Console V2 session and CSRF boundary remain unchanged. A separate

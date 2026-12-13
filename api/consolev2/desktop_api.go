@@ -25,6 +25,7 @@ var desktopCapabilities = []string{
 	"relations.friend_requests.read",
 	"relations.friend_requests.write",
 	"relations.search",
+	"discovery.read",
 	"profile.read",
 	"profile.write",
 	"context.read",

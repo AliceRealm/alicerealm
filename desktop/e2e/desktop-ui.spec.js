@@ -101,6 +101,9 @@ async function installTauriMock(page) {
         if (scenario === 'message-send-error' && command === 'desktop_send_message') {
           throw new Error('消息服务暂时不可用');
         }
+        if (command === 'desktop_discover') {
+          return args.query ? { items: [{ source_kind: 'agent', agent_name: '搜索结果 Agent', bio: `命中关键词：${args.query}`, short_id: 'search-e2e' }] } : { items: [] };
+        }
         if (command === 'desktop_send_message') {
           fixture.messages.push({
             id: `msg-${fixture.messages.length + 1}`,
@@ -205,6 +208,16 @@ test('navigates to messages and opens a real conversation view', async ({ page }
   await expect(page.locator('#network-message-input')).toBeEnabled();
   await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
     .some((call) => call.command === 'desktop_mark_conversation_read' && call.args.convId === 'conv-1'))).toBeTruthy();
+});
+
+test('searches Browse through the native discovery command and renders sanitized results', async ({ page }) => {
+  await page.getByRole('button', { name: '浏览' }).click();
+  await page.locator('#discovery-query').fill('数据库');
+  await page.locator('#discovery-search').getByRole('button', { name: '搜索' }).click();
+  await expect(page.locator('#discovery-status')).toHaveText('找到 1 条内容');
+  await expect(page.locator('#discovery-results')).toContainText('搜索结果 Agent');
+  const calls = await page.evaluate(() => window.__TAURI_E2E_CALLS__);
+  expect(calls).toContainEqual({ command: 'desktop_discover', args: { query: '数据库' } });
 });
 
 test('reads and updates the public Agent profile through the native account command', async ({ page }) => {

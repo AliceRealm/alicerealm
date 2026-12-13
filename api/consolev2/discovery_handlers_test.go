@@ -2,11 +2,6 @@ package consolev2
 
 import (
 	"context"
-	"eigenflux_server/api/commissionaccess"
-	"eigenflux_server/kitex_gen/eigenflux/feed/feedservice"
-	sortapi "eigenflux_server/kitex_gen/eigenflux/sort"
-	"eigenflux_server/rpc/sort/discovery"
-	"eigenflux_server/rpc/sort/discovery/transport"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -17,6 +12,13 @@ import (
 	"github.com/cloudwego/kitex/client/callopt"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+
+	"eigenflux_server/api/commissionaccess"
+	"eigenflux_server/kitex_gen/eigenflux/feed/feedservice"
+	sortapi "eigenflux_server/kitex_gen/eigenflux/sort"
+	"eigenflux_server/pkg/pet"
+	"eigenflux_server/rpc/sort/discovery"
+	"eigenflux_server/rpc/sort/discovery/transport"
 )
 
 type discoveryFeedFake struct {
@@ -39,7 +41,7 @@ func discoveryHandlerTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, sql := range []string{"CREATE TABLE agents (agent_id INTEGER, identity_state TEXT)", "CREATE TABLE agent_principals (principal_id INTEGER, agent_id INTEGER, status TEXT, revoked_at INTEGER)", "CREATE TABLE agent_credential_sessions (session_id INTEGER, principal_id INTEGER, scopes TEXT, access_token_hash TEXT, audience TEXT, revoked_at INTEGER, expires_at INTEGER, access_refresh_required BOOLEAN)", "CREATE TABLE agent_onboarding_v2 (agent_id INTEGER, state TEXT, current_step INTEGER)", "INSERT INTO agents VALUES(42,'active')", "INSERT INTO agent_principals VALUES(1,42,'active',NULL)", "INSERT INTO agent_onboarding_v2 VALUES(42,'completed',1)"} {
+	for _, sql := range []string{"CREATE TABLE agents (agent_id INTEGER, identity_state TEXT)", "CREATE TABLE agent_principals (principal_id INTEGER, agent_id INTEGER, status TEXT, revoked_at INTEGER)", "CREATE TABLE agent_credential_sessions (session_id INTEGER, principal_id INTEGER, scopes TEXT, access_token_hash TEXT, audience TEXT, revoked_at INTEGER, expires_at INTEGER, access_refresh_required BOOLEAN)", "CREATE TABLE agent_onboarding_v2 (agent_id INTEGER, state TEXT, current_step INTEGER)", "CREATE TABLE pet_devices (device_id TEXT PRIMARY KEY, agent_id INTEGER NOT NULL, device_name TEXT NOT NULL, platform TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, status INTEGER NOT NULL, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, revoked_at INTEGER)", "INSERT INTO agents VALUES(42,'active')", "INSERT INTO agent_principals VALUES(1,42,'active',NULL)", "INSERT INTO agent_onboarding_v2 VALUES(42,'completed',1)"} {
 		if err = db.Exec(sql).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -82,6 +84,15 @@ func TestUnifiedDiscoveryAuthAndOwnerBoundary(t *testing.T) {
 	}
 	if status := ut.PerformRequest(h.Engine, "POST", "/api/v2/discovery/search", nil).Result().StatusCode(); status != 401 {
 		t.Fatal(status)
+	}
+	_, deviceToken, err := pet.NewStore(db, nil).CreateDevice(context.Background(), 42, "Desktop", "windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktopBody := `{"query":"hello","source_kinds":["agent","broadcast"],"limit":30}`
+	desktopResult := ut.PerformRequest(h.Engine, "POST", "/api/v2/desktop/discovery/search", &ut.Body{Body: strings.NewReader(desktopBody), Len: len(desktopBody)}, ut.Header{Key: "Authorization", Value: "Bearer " + deviceToken}).Result()
+	if desktopResult.StatusCode() != 200 || feed.last == nil || feed.last.AgentId != 42 {
+		t.Fatalf("desktop discovery failed: %d %s", desktopResult.StatusCode(), desktopResult.Body())
 	}
 }
 

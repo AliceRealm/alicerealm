@@ -1,6 +1,6 @@
 [[permission]]
 identifier = "allow-desktop-discover"
-description = "Allows the packaged AliceRealm shell to load sanitized recommendations or search results through the installed CLI."
+description = "Allows the packaged AliceRealm shell to load sanitized recommendations or search results through the device-authenticated Desktop API."
 commands.allow = ["desktop_discover"]
 
 [[permission]]

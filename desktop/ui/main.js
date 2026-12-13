@@ -1004,7 +1004,7 @@ async function openConversation(conversation) {
   const send = document.querySelector('#network-send-message');
   input.disabled = true;
   send.disabled = true;
-  setNetworkState('正在读取会话', '正在通过本机 AliceRealm CLI 同步消息…');
+  setNetworkState('正在读取会话', '正在通过设备认证的 Desktop API 同步消息…');
   try {
     const data = await invoke('desktop_conversation_history', { convId: String(conversation.conv_id) });
     renderNetworkMessages(Array.isArray(data?.messages) ? data.messages : []);

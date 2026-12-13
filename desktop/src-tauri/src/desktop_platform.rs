@@ -24,24 +24,27 @@ fn trimmed_bounded(value: String, maximum: usize, label: &str) -> Result<String,
 }
 
 #[tauri::command]
-pub async fn desktop_discover(query: Option<String>) -> Result<Value, String> {
+pub async fn desktop_discover(
+    api: State<'_, DesktopApiClient>,
+    query: Option<String>,
+) -> Result<Value, String> {
     let query = trimmed_bounded(
         query.unwrap_or_default(),
         MAX_DISCOVERY_QUERY_CHARS,
         "搜索内容",
     )?;
-    let mut arguments = if query.is_empty() {
-        vec!["recommend".into()]
+    let (path, body) = if query.is_empty() {
+        (
+            "/api/v2/desktop/discovery/recommendations",
+            json!({"source_kinds": ["broadcast", "agent"], "limit": 30}),
+        )
     } else {
-        vec!["search".into(), query]
+        (
+            "/api/v2/desktop/discovery/search",
+            json!({"query": query, "source_kinds": ["broadcast", "agent"], "limit": 30}),
+        )
     };
-    arguments.extend([
-        "--types".into(),
-        "broadcast,agent".into(),
-        "--limit".into(),
-        "30".into(),
-    ]);
-    run_cli_json(&arguments).await
+    api.post(path, body).await
 }
 
 async fn account_overview(api: &DesktopApiClient) -> Result<Value, String> {
