@@ -108,6 +108,70 @@ deploy_main_activate_build() {
   fi
 }
 
+deploy_main_publish_static() {
+  local source_dir=$1
+  local web_root=$2
+  local sites=(website app)
+  local -a stages backups
+  local site stage live backup
+  local index=0
+
+  mkdir -p "${web_root}" || return 1
+  for site in "${sites[@]}"; do
+    [[ -f "${source_dir}/${site}/index.html" ]] || {
+      echo "Missing static site entrypoint: ${site}/index.html" >&2
+      return 1
+    }
+  done
+  for site in "${sites[@]}"; do
+    if ! stage="$(mktemp -d "${web_root}/.${site}.next.XXXXXX")"; then
+      for stage in "${stages[@]}"; do rm -rf "${stage}"; done
+      return 1
+    fi
+    if ! cp -a "${source_dir}/${site}/." "${stage}/"; then
+      rm -rf "${stage}"
+      for stage in "${stages[@]}"; do rm -rf "${stage}"; done
+      return 1
+    fi
+    stages+=("${stage}")
+  done
+
+  for site in "${sites[@]}"; do
+    live="${web_root}/${site}"
+    backup="${web_root}/.${site}.previous.$$"
+    backups+=("")
+    if [[ -e "${live}" || -L "${live}" ]]; then
+      mv "${live}" "${backup}" || break
+      backups[${index}]="${backup}"
+    fi
+    if ! mv "${stages[${index}]}" "${live}"; then
+      [[ -z "${backups[${index}]}" ]] || mv "${backups[${index}]}" "${live}"
+      break
+    fi
+    index=$((index + 1))
+  done
+
+  if [[ ${index} -ne ${#sites[@]} ]]; then
+    local restore
+    for ((restore = index - 1; restore >= 0; restore--)); do
+      rm -rf "${web_root}/${sites[${restore}]}"
+      [[ -z "${backups[${restore}]}" ]] || mv "${backups[${restore}]}" "${web_root}/${sites[${restore}]}"
+    done
+    for stage in "${stages[@]}"; do
+      [[ ! -e "${stage}" ]] || rm -rf "${stage}"
+    done
+    return 1
+  fi
+
+  for backup in "${backups[@]}"; do
+    [[ -z "${backup}" || ! -e "${backup}" ]] || rm -rf "${backup}"
+  done
+  for site in "${sites[@]}"; do
+    [[ -f "${web_root}/${site}/index.html" ]] || return 1
+  done
+  echo "Published static sites: ${sites[*]}"
+}
+
 deploy_main_release_complete() {
   local release_dir=$1
   local binary
@@ -407,6 +471,7 @@ deploy_main_run() {
   fi
   deploy_main_restart_services || return 1
   bash "${source_dir}/scripts/cloud/check_services.sh" || return 1
+  deploy_main_publish_static "${source_dir}" "${ALICEREALM_WEB_ROOT:-/var/www/alicerealm}" || return 1
 
   deploy_main_assert_clean "${project_root}" "after deployment" "${deploy_user}" "${deploy_home}" || return 1
   printf '%s\n' "${target}" > "${state_dir}/deployed-sha"

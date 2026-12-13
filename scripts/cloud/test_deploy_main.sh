@@ -46,6 +46,7 @@ TRACE="${TEST_ROOT}/trace"
 TEST_BIN="${TEST_ROOT}/bin"
 STATE_DIR="${TEST_ROOT}/state"
 RUNTIME_ENV="${TEST_ROOT}/runtime.env"
+export ALICEREALM_WEB_ROOT="${TEST_ROOT}/www"
 printf 'APP_ENV=test\n' > "${RUNTIME_ENV}"
 
 deploy_main_restart_services() {
@@ -76,7 +77,9 @@ git -C "${REPO}" remote add origin "${REMOTE}"
 mkdir -p "${REPO}/scripts/common" "${REPO}/scripts/cloud"
 
 write_fixture_scripts() {
-  mkdir -p "${REPO}/scripts/common" "${REPO}/scripts/cloud"
+  mkdir -p "${REPO}/scripts/common" "${REPO}/scripts/cloud" "${REPO}/website" "${REPO}/app"
+  printf 'website initial\n' > "${REPO}/website/index.html"
+  printf 'app initial\n' > "${REPO}/app/index.html"
   cat > "${REPO}/scripts/common/build.sh" <<EOF
 #!/bin/bash
 echo build >> "${TRACE}"
@@ -117,7 +120,10 @@ FIRST_SHA="$(git -C "${REPO}" rev-parse HEAD)"
 git -C "${REPO}" push -qu origin main
 
 echo second > "${REPO}/version"
+printf 'website second\n' > "${REPO}/website/index.html"
+printf 'app second\n' > "${REPO}/app/index.html"
 git -C "${REPO}" add version
+git -C "${REPO}" add website/index.html app/index.html
 git -C "${REPO}" commit -qm second
 LATEST_SHA="$(git -C "${REPO}" rev-parse HEAD)"
 git -C "${REPO}" push -qu origin main
@@ -131,6 +137,8 @@ run_success
 [[ "$(cat "${STATE_DIR}/deployed-sha")" == "${LATEST_SHA}" ]]
 [[ "$(tr '\n' ' ' < "${TRACE}")" == "build migrate restart health " ]]
 [[ -x "${STATE_DIR}/current/bin/api" ]]
+[[ "$(cat "${ALICEREALM_WEB_ROOT}/website/index.html")" == "website second" ]]
+[[ "$(cat "${ALICEREALM_WEB_ROOT}/app/index.html")" == "app second" ]]
 [[ "$(LC_ALL=C ls -ld "$(readlink "${STATE_DIR}/current")" | awk '{print $1}')" == "drwxr-xr-x" ]]
 [[ -f "${STATE_DIR}/current/source/scripts/cloud/check_services.sh" ]]
 [[ -z "$(find "${STATE_DIR}" -maxdepth 1 -name '.current.*' -print -quit)" ]]
@@ -179,6 +187,8 @@ run_success --rollback "${FIRST_SHA}"
 [[ "$(cat "${STATE_DIR}/deployed-sha")" == "${FIRST_SHA}" ]]
 [[ "$(tr '\n' ' ' < "${TRACE}")" == "build restart health " ]]
 [[ ! -e "${STATE_DIR}/current/bin/obsolete" ]]
+[[ "$(cat "${ALICEREALM_WEB_ROOT}/website/index.html")" == "website initial" ]]
+[[ "$(cat "${ALICEREALM_WEB_ROOT}/app/index.html")" == "app initial" ]]
 ! grep -q MALICIOUS "${STATE_DIR}/current/bin/api"
 echo "PASS: rollback accepts a commit contained in main and skips migrations"
 
