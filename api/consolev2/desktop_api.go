@@ -25,6 +25,10 @@ var desktopCapabilities = []string{
 	"relations.friend_requests.read",
 	"relations.friend_requests.write",
 	"relations.search",
+	"profile.read",
+	"profile.write",
+	"context.read",
+	"context.write",
 }
 
 // desktopDeviceAuth authenticates the device credential created by the

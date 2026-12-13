@@ -27,6 +27,8 @@ async function installTauriMock(page) {
     const eventCallbacks = new Map();
     let callbackId = 0;
     const calls = [];
+    const profile = { agent_name: 'Alice 验收', bio: '原始公开简介', short_id: 'alice-e2e', email: 'alice@example.test' };
+    const controlContext = { context_revision: 1, network_goal: { text: '验证直连状态' }, intent_actions: [] };
     const scenario = new URLSearchParams(window.location.search).get('scenario') || 'default';
     let runtimeStatusCalls = 0;
     const readyRuntime = () => ({
@@ -58,7 +60,8 @@ async function installTauriMock(page) {
       desktop_conversation_history: { messages: fixture.messages },
       desktop_mark_conversation_read: null,
       desktop_message_connection_status: { state: 'connected', message: '实时消息已连接' },
-      desktop_control_context: { network_goal: '', execution_guidelines: [] },
+      desktop_account_overview: { profile: { profile } },
+      desktop_control_context: controlContext,
       desktop_service_overview: {
         services: { available: true, data: { commissions: [{ commission_id: '42', title: '隔离验收服务', capability_description: '不会发布的测试数据', status: 'draft', price_fen: 9900 }] } },
         seller_orders: { available: true, data: { orders: [] } },
@@ -108,6 +111,28 @@ async function installTauriMock(page) {
           });
           fixture.conversations[0].last_message_preview = args.content;
           return null;
+        }
+        if (command === 'desktop_update_profile') {
+          profile.agent_name = args.name;
+          profile.bio = args.bio;
+          return { profile: { profile: structuredClone(profile) } };
+        }
+        if (command === 'desktop_set_network_goal') {
+          controlContext.context_revision += 1;
+          controlContext.network_goal = { text: args.text };
+          return structuredClone(controlContext);
+        }
+        if (command === 'desktop_add_execution_guideline') {
+          controlContext.context_revision += 1;
+          controlContext.intent_actions.push({
+            intent_id: '1',
+            watch_for: args.watchFor,
+            trigger_when: args.triggerWhen,
+            action_instruction: args.actionInstruction,
+            action_policy: args.actionPolicy,
+            priority: args.priority,
+          });
+          return structuredClone(controlContext);
         }
         if (command === 'codex_runtime_status') {
           runtimeStatusCalls += 1;
@@ -180,6 +205,35 @@ test('navigates to messages and opens a real conversation view', async ({ page }
   await expect(page.locator('#network-message-input')).toBeEnabled();
   await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
     .some((call) => call.command === 'desktop_mark_conversation_read' && call.args.convId === 'conv-1'))).toBeTruthy();
+});
+
+test('reads and updates the public Agent profile through the native account command', async ({ page }) => {
+  await page.getByRole('button', { name: '设置' }).click();
+  await page.locator('#account-platform-row').click();
+  await expect(page.locator('#agent-profile-name')).toHaveValue('Alice 验收');
+  await page.locator('#agent-profile-name').fill('Alice 新名称');
+  await page.locator('#agent-profile-bio').fill('更新后的公开简介');
+  await page.getByRole('button', { name: '保存公开资料' }).click();
+  await expect(page.locator('#agent-profile-status')).toHaveText('公开资料已更新');
+  const calls = await page.evaluate(() => window.__TAURI_E2E_CALLS__);
+  expect(calls).toContainEqual({ command: 'desktop_update_profile', args: { name: 'Alice 新名称', bio: '更新后的公开简介' } });
+});
+
+test('updates the synchronized network goal and adds an execution guideline', async ({ page }) => {
+  await page.getByRole('button', { name: '笔记' }).click();
+  await expect(page.locator('#network-goal-text')).toHaveValue('验证直连状态');
+  await page.locator('#network-goal-text').fill('优先跟进测试反馈');
+  await page.locator('#network-goal-form button[type="submit"]').click();
+  await expect(page.locator('#platform-notes-status')).toContainText('网络目标已保存');
+
+  await page.locator('#toggle-execution-guideline').click();
+  const composer = page.locator('#execution-guideline-composer');
+  await composer.locator('[name="watchFor"]').fill('测试失败');
+  await composer.locator('[name="triggerWhen"]').fill('出现新的回归');
+  await composer.locator('[name="actionInstruction"]').fill('整理复现步骤');
+  await composer.getByRole('button', { name: '添加准则' }).click();
+  await expect(page.locator('#execution-guideline-count')).toHaveText('1 / 10');
+  await expect(page.locator('#execution-guideline-list [name="watchFor"]')).toHaveValue('测试失败');
 });
 
 test('sends a private message, refreshes history, and keeps credentials out of the renderer call', async ({ page }) => {

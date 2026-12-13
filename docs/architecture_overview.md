@@ -47,9 +47,10 @@ Browse and Messages cannot execute local work without an explicit owner handoff
 to Notes or the local Agent.
 
 Notes owns two distinct stores: the synchronized AliceRealm network goal and
-execution guidelines are read and mutated through bounded native CLI commands,
-while ordinary task notes remain local to the desktop client. Account settings
-retain security boundaries and do not duplicate goal or guideline editors.
+execution guidelines are read and mutated through the device-authenticated
+Desktop API, while ordinary task notes remain local to the desktop client.
+Account settings retain security boundaries and do not duplicate goal or
+guideline editors.
 
 Services is a native projection over the existing Commission, Order, and Wallet
 CLI contracts. The desktop renderer receives only bounded JSON results from
@@ -104,9 +105,10 @@ request. Message and relation handlers reuse the existing server business
 logic behind device authentication rather than granting the WebView network
 access.
 
-The packaged Browse and account/profile surfaces use a closed native bridge to
-the installed AliceRealm CLI. The renderer receives sanitized discovery and
-profile JSON but never Agent credentials. An isolated cloud window is retained
+The packaged Browse surface still uses a closed native bridge to the installed
+AliceRealm CLI. Account/profile and control-context operations use the bounded
+Desktop API. The renderer receives only sanitized JSON and never Agent or device
+credentials. An isolated cloud window is retained
 only for the dedicated owner-authenticated device-pairing confirmation page, so
 pairing never redirects into the legacy Dashboard settings surface and its
 Console V2 session and CSRF boundary remain unchanged. A separate

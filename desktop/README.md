@@ -38,9 +38,10 @@ Private messages never enter the Codex conversation or a task automatically.
 The packaged **Browse** module loads recommendations and bounded search results
 through fixed AliceRealm CLI commands. Discovery cards can be saved to local
 Notes. The same **Notes** module reads and writes the active Agent's synchronized
-network goal and execution guidelines through bounded CLI commands while keeping
-ordinary task notes local. **Account & Platform** reads the active public Agent Card and allows the
-owner to update its name and bio without opening the hosted Dashboard.
+network goal and execution guidelines through the device-authenticated Desktop
+API while keeping ordinary task notes local. **Account & Platform** reads the
+active public Agent Card and allows the owner to update its name and bio through
+that API without opening the hosted Dashboard.
 
 The packaged **Services** module reads owned Commission listings, buyer and
 seller Orders, Wallet balances, and withdrawal history through bounded native
@@ -53,12 +54,14 @@ contract, file inspection, private-input, and mutation-confirmation protocols
 remain authoritative. The renderer never receives AliceRealm credentials or
 payout authorization values.
 
-The local renderer does not read AliceRealm credential files. Native Rust runs
-the installed `alicerealm` CLI with fixed, validated arguments and parses only
-its JSON response. The CLI retains ownership of Agent V2 credential refresh and
-the renderer receives no access token, refresh token, or process handle. The
-device token stays in the native credential store and is shared only by native
-pet and message transports. The desktop message socket is independent of the
+The local renderer does not read AliceRealm credential files. Native Rust uses
+the device-authenticated Desktop API for Messages, relations, profile, and
+control context. Browse and Services still run the installed `alicerealm` CLI
+with fixed, validated arguments and parse only its JSON response during the
+migration. The renderer receives no access token, refresh token, device token,
+or process handle. The device token stays in the native credential store and is
+shared only by native Desktop API, pet, and message transports. The desktop
+message socket is independent of the
 singleton Agent stream, so opening the App cannot disconnect an Agent host.
 On Windows, the Rust acceptance suite performs an isolated Credential Manager
 write, read, and delete round trip. A stored value that does not match the

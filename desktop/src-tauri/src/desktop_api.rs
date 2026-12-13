@@ -35,6 +35,16 @@ impl DesktopApiClient {
         self.send(request).await
     }
 
+    pub(crate) async fn put(&self, path: &str, body: Value) -> Result<Value, String> {
+        let request = self.request(Method::PUT, path)?.json(&body);
+        self.send(request).await
+    }
+
+    pub(crate) async fn delete(&self, path: &str, body: Value) -> Result<Value, String> {
+        let request = self.request(Method::DELETE, path)?.json(&body);
+        self.send(request).await
+    }
+
     fn request(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder, String> {
         if !path.starts_with("/api/v2/desktop/") {
             return Err("AliceRealm 桌面请求路径无效".into());

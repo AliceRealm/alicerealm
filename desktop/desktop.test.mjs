@@ -79,7 +79,7 @@ test('local shell exposes six product modules and one fixed owner-Agent entry', 
   assert.doesNotMatch(desktopMessages, /message\.chars\(\)\.take\(800\)/);
 });
 
-test('local shell owns discovery and account profile surfaces through bounded CLI commands', () => {
+test('local shell keeps discovery bounded and uses the Desktop API for account profile', () => {
   for (const command of ['desktop_discover', 'desktop_account_overview', 'desktop_update_profile']) {
     assert.match(rust, new RegExp(command));
     assert.match(mainJS, new RegExp(`invoke\\('${command}'`));
@@ -90,6 +90,8 @@ test('local shell owns discovery and account profile surfaces through bounded CL
   assert.match(desktopPlatform, /"broadcast,agent"/);
   assert.match(desktopPlatform, /MAX_DISCOVERY_QUERY_CHARS/);
   assert.match(desktopPlatform, /MAX_PROFILE_BIO_CHARS/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/profile/);
+  assert.doesNotMatch(desktopPlatform, /run_cli_json\([^)]*(?:profile|account)/s);
   assert.doesNotMatch(mainJS, /access_token|refresh_token|agent-v2-credentials/);
   assert.doesNotMatch(mainJS, /innerHTML/);
 });
@@ -115,8 +117,9 @@ test('Notes owns the synchronized network goal and execution guidelines', () => 
   assert.match(mainHTML, /id="network-goal-form"/);
   assert.match(mainHTML, /id="execution-guideline-list"/);
   assert.match(mainHTML, /网络目标与执行准则/);
-  assert.match(desktopPlatform, /"context"\.into\(\),\s*"goal"\.into\(\),\s*"set"\.into\(\)/);
-  assert.match(desktopPlatform, /--confirm-elevated-policy/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/context\/network-goal/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/context\/intents/);
+  assert.doesNotMatch(desktopPlatform, /--confirm-elevated-policy/);
   assert.doesNotMatch(mainJS, /innerHTML/);
 });
 

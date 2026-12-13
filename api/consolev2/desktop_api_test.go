@@ -60,6 +60,19 @@ func TestDesktopCapabilitiesRequireAValidDeviceAndExposeStableContract(t *testin
 	if data["schema_version"] != desktopAPISchemaVersion || data["minimum_desktop_version"] != "0.2.5" {
 		t.Fatalf("unexpected capabilities: %#v", data)
 	}
+	capabilities, ok := data["capabilities"].([]interface{})
+	if !ok {
+		t.Fatalf("capabilities are not an array: %#v", data["capabilities"])
+	}
+	available := make(map[string]bool, len(capabilities))
+	for _, capability := range capabilities {
+		available[capability.(string)] = true
+	}
+	for _, required := range []string{"messages.send", "profile.read", "profile.write", "context.read", "context.write"} {
+		if !available[required] {
+			t.Fatalf("missing desktop capability %q: %#v", required, capabilities)
+		}
+	}
 
 	status, payload, _ = performJSON(t, h, http.MethodGet, "/api/v2/desktop/session", nil, auth)
 	if status != http.StatusOK || responseData(t, payload)["agent_id"] != "42" {

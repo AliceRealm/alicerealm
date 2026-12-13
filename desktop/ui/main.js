@@ -592,7 +592,7 @@ function renderAccount(data) {
   appendAccountFact(summary, '运行方式', firstText(profile.runtime_name, profile.runtime_mode, profile.runtime));
   document.querySelector('#agent-profile-name').value = name;
   document.querySelector('#agent-profile-bio').value = bio;
-  state.textContent = '资料通过本机 AliceRealm CLI 安全读取，登录密钥不会进入页面。';
+  state.textContent = '资料通过设备认证的 AliceRealm Desktop API 安全读取，设备密钥不会进入页面。';
   summary.hidden = false;
   form.hidden = false;
 }
