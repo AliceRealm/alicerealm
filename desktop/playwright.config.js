@@ -13,10 +13,18 @@ export default defineConfig({
     channel: 'msedge',
     trace: 'retain-on-failure',
   },
-  webServer: {
-    command: 'npm run frontend:build && npx vite preview --host 127.0.0.1 --port 4173',
-    url: 'http://127.0.0.1:4173/main.html',
-    reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      command: 'npm run frontend:build && npx vite preview --host 127.0.0.1 --port 4173',
+      url: 'http://127.0.0.1:4173/main.html',
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+    {
+      command: 'node ../app/server.mjs',
+      url: 'http://127.0.0.1:4180/',
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+  ],
 });

@@ -3,6 +3,7 @@ name: Desktop Release
 on:
   pull_request:
     paths:
+      - 'app/**'
       - 'desktop/**'
       - 'scripts/release/prepare-desktop-release.ps1'
       - 'scripts/release/test-desktop-installer.ps1'
@@ -14,6 +15,7 @@ on:
     tags:
       - 'desktop-v*.*.*'
     paths:
+      - 'app/**'
       - 'desktop/**'
       - 'scripts/release/prepare-desktop-release.ps1'
       - 'scripts/release/test-desktop-installer.ps1'
@@ -49,6 +51,7 @@ jobs:
         run: npm ci
       - name: Test desktop UI and release publisher
         run: |
+          node --test --test-isolation=none app/local-bridge.test.mjs app/server.test.mjs app/onboarding.test.mjs app/social-ui.test.mjs
           npm --prefix desktop run check
           python -m unittest discover -s tests/desktop_release -p 'test_*.py'
       - name: Build local desktop assets

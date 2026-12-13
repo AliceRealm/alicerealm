@@ -230,6 +230,21 @@ into a disposable schema and removes it afterward.
 
 ## Running Tests
 
+The desktop Playwright suite also starts the buildless User App on loopback and
+uses isolated API/native fixtures for message acceptance. It covers browser and
+packaged surfaces without contacting deployed accounts:
+
+```powershell
+npm --prefix desktop run e2e
+```
+
+The message cases exercise conversation and history pagination, literal search
+anchors, friend-request decisions, read acknowledgement, CSRF and idempotency
+payloads, topic status, successful and failed sends with draft preservation,
+native credential isolation, realtime refresh, connection-state recovery, and
+expired-login recovery. Real two-account delivery and deployed WebSocket
+reconnection remain environment acceptance checks, not fixture E2E coverage.
+
 Publish persistence has colocated failure, cancellation and own-listing tests
 in `rpc/item`. Native PostgreSQL tests also exercise competing dispatchers,
 Redis failures, lost SQL acknowledgements, interrupted cleanup, legacy ownership

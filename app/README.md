@@ -133,7 +133,15 @@ Console V2 browser mutations enforce a same-origin boundary.
 
 ```powershell
 node --test --test-isolation=none app/local-bridge.test.mjs app/server.test.mjs app/onboarding.test.mjs app/social-ui.test.mjs
+npm --prefix desktop run e2e
 ```
+
+The Playwright suite starts both the packaged desktop preview and this App's
+loopback web server. Its isolated API fixtures exercise message-list and history
+pagination, search anchors, friend-request decisions, read acknowledgement,
+idempotent send payloads, topic state, failed-send draft preservation, desktop
+realtime reconciliation, connection recovery, and expired-login recovery. It
+does not contact a deployed AliceRealm environment or mutate real accounts.
 
 The Windows-first Tauri prototype has a separate structural check:
 

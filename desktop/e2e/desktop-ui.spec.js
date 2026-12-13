@@ -24,6 +24,7 @@ const fixture = {
 async function installTauriMock(page) {
   await page.addInitScript(({ fixture }) => {
     const callbacks = new Map();
+    const eventCallbacks = new Map();
     let callbackId = 0;
     const calls = [];
     const scenario = new URLSearchParams(window.location.search).get('scenario') || 'default';
@@ -82,8 +83,31 @@ async function installTauriMock(page) {
       convertFileSrc(path) { return path; },
       async invoke(command, args = {}) {
         calls.push({ command, args });
-        if (command === 'plugin:event|listen') return calls.length;
-        if (command === 'plugin:event|unlisten') return null;
+        if (command === 'plugin:event|listen') {
+          eventCallbacks.set(args.event, args.handler);
+          return calls.length;
+        }
+        if (command === 'plugin:event|unlisten') {
+          eventCallbacks.delete(args.event);
+          return null;
+        }
+        if (scenario === 'message-auth-error' && command === 'desktop_list_conversations') {
+          return Promise.reject('ALICEREALM_AUTH_REQUIRED:AliceRealm 登录已失效');
+        }
+        if (scenario === 'message-send-error' && command === 'desktop_send_message') {
+          throw new Error('消息服务暂时不可用');
+        }
+        if (command === 'desktop_send_message') {
+          fixture.messages.push({
+            id: `msg-${fixture.messages.length + 1}`,
+            content: args.content,
+            created_at: Date.now(),
+            sender_name: '我',
+            sender_id: 'owner',
+          });
+          fixture.conversations[0].last_message_preview = args.content;
+          return null;
+        }
         if (command === 'codex_runtime_status') {
           runtimeStatusCalls += 1;
           if (scenario === 'codex-missing') {
@@ -122,6 +146,22 @@ async function installTauriMock(page) {
         return structuredClone(responses[command] ?? null);
       },
     };
+    window.__TAURI_E2E_EMIT__ = async (event, payload) => {
+      const callback = callbacks.get(eventCallbacks.get(event));
+      if (callback) await callback.callback({ event, payload, id: Date.now() });
+    };
+    window.__TAURI_E2E_PUSH_MESSAGE__ = async (content) => {
+      fixture.messages.push({
+        id: `msg-${fixture.messages.length + 1}`,
+        content,
+        created_at: Date.now(),
+        sender_name: '测试伙伴',
+        sender_id: fixture.conversations[0].peer_agent_id,
+      });
+      fixture.conversations[0].last_message_preview = content;
+      fixture.conversations[0].unread_count += 1;
+      await window.__TAURI_E2E_EMIT__('desktop-message-event', { type: 'pm_push' });
+    };
   }, { fixture });
 }
 
@@ -137,6 +177,62 @@ test('navigates to messages and opens a real conversation view', async ({ page }
   await expect(page.locator('#network-thread-title')).toHaveText('测试伙伴');
   await expect(page.locator('#network-message-list')).toContainText('这是一条隔离测试消息');
   await expect(page.locator('#network-message-input')).toBeEnabled();
+  await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .some((call) => call.command === 'desktop_mark_conversation_read' && call.args.convId === 'conv-1'))).toBeTruthy();
+});
+
+test('sends a private message, refreshes history, and keeps credentials out of the renderer call', async ({ page }) => {
+  await page.getByRole('button', { name: '消息' }).click();
+  await page.getByRole('button', { name: /测试伙伴/ }).click();
+  const composer = page.locator('#network-message-input');
+  await composer.fill('桌面端发送的新消息');
+  await page.locator('#network-message-composer').getByRole('button', { name: '发送' }).click();
+
+  await expect(page.locator('#network-message-list')).toContainText('桌面端发送的新消息');
+  await expect(page.locator('#network-message-status')).toHaveText('已发送');
+  await expect(composer).toHaveValue('');
+  const send = await page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .find((call) => call.command === 'desktop_send_message'));
+  expect(send.args).toEqual({ convId: 'conv-1', content: '桌面端发送的新消息' });
+  expect(JSON.stringify(send)).not.toMatch(/access_token|refresh_token|credential/i);
+});
+
+test('preserves the desktop message draft and permits retry after a send failure', async ({ page }) => {
+  await page.goto('/main.html?scenario=message-send-error');
+  await page.getByRole('button', { name: '消息' }).click();
+  await page.getByRole('button', { name: /测试伙伴/ }).click();
+  const composer = page.locator('#network-message-input');
+  await composer.fill('失败后保留的桌面草稿');
+  await page.locator('#network-message-composer').getByRole('button', { name: '发送' }).click();
+
+  await expect(page.locator('#network-message-status')).toContainText('消息服务暂时不可用');
+  await expect(composer).toHaveValue('失败后保留的桌面草稿');
+  await expect(composer).toBeEnabled();
+  await expect(page.locator('#network-send-message')).toBeEnabled();
+});
+
+test('reconciles a realtime message event and reports connection loss and recovery', async ({ page }) => {
+  await page.getByRole('button', { name: '消息' }).click();
+  await page.getByRole('button', { name: /测试伙伴/ }).click();
+  await page.evaluate(() => window.__TAURI_E2E_PUSH_MESSAGE__('实时推送到达的消息'));
+  await expect(page.locator('#network-message-list')).toContainText('实时推送到达的消息');
+
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('desktop-message-connection', { state: 'offline', message: '实时连接已断开，正在重试' }));
+  await expect(page.locator('#network-sync-state')).toHaveText('实时连接已断开，正在重试');
+  await expect(page.locator('#network-sync-state')).toHaveClass(/error/);
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('desktop-message-connection', { state: 'connected', message: '实时消息已连接' }));
+  await expect(page.locator('#network-sync-state')).toHaveText('实时消息已连接');
+  await expect(page.locator('#network-sync-state')).toHaveClass(/connected/);
+});
+
+test('offers explicit account recovery when desktop message authentication expires', async ({ page }) => {
+  await page.goto('/main.html?scenario=message-auth-error');
+  await page.getByRole('button', { name: '消息' }).click();
+  await expect(page.locator('#network-message-state')).toContainText('AliceRealm 登录已失效');
+  await expect(page.locator('#network-recovery-action')).toBeVisible();
+  await page.locator('#network-recovery-action').click();
+  await expect(page.locator('#module-agent')).toBeVisible();
+  await expect(page.locator('#message-input')).toHaveValue(/恢复我当前的 AliceRealm 账号/);
 });
 
 test('loads Commission service data without publishing or paying', async ({ page }) => {
