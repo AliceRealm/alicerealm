@@ -93,4 +93,17 @@ else
   status=1
 fi
 
+# This authenticated desktop endpoint must be registered even though this
+# unauthenticated probe is expected to be rejected. A 404 means production is
+# serving an API binary that predates the desktop direct-connect routes.
+desktop_discovery_status="$({ curl -sS -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' -d '{}' \
+  "http://127.0.0.1:${API_PORT:-8080}/api/v2/desktop/discovery/recommendations" || true; })"
+if [[ "${desktop_discovery_status}" == "401" || "${desktop_discovery_status}" == "403" ]]; then
+  echo "[OK]   api desktop discovery route registered"
+else
+  echo "[FAIL] api desktop discovery route returned HTTP ${desktop_discovery_status:-000}"
+  status=1
+fi
+
 exit "${status}"

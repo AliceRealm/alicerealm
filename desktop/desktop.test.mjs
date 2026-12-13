@@ -29,6 +29,7 @@ const agentJS = await readFile(new URL('./ui/agent.js', import.meta.url), 'utf8'
 const agentCSS = await readFile(new URL('./ui/agent.css', import.meta.url), 'utf8');
 const mainHTML = await readFile(new URL('./ui/main.html', import.meta.url), 'utf8');
 const mainJS = await readFile(new URL('./ui/main.js', import.meta.url), 'utf8');
+const webAppHTML = await readFile(new URL('../app/index.html', import.meta.url), 'utf8');
 const viteConfig = await readFile(new URL('./vite.config.js', import.meta.url), 'utf8');
 const petCatalogJS = await readFile(new URL('./ui/pet-catalog.js', import.meta.url), 'utf8');
 const orbitManifest = JSON.parse(await readFile(new URL('./ui/pets/alice-orbit/manifest.json', import.meta.url), 'utf8'));
@@ -45,6 +46,10 @@ test('desktop owns a local shell and reserves the isolated platform window for a
   assert.equal(windows.pet.skipTaskbar, true);
   assert.equal(windows.agent, undefined);
   assert.equal(windows.settings, undefined);
+});
+
+test('hosted pairing entrypoint versions its script to bypass stale WebView cache', () => {
+  assert.match(webAppHTML, /src="\/app\.js\?v=[^"]+"/);
 });
 
 test('local shell exposes six product modules and one fixed owner-Agent entry', () => {
