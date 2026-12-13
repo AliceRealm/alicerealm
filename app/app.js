@@ -1,11 +1,31 @@
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
+function cookieValue(name) {
+  const prefix = `${encodeURIComponent(name)}=`;
+  const match = document.cookie.split(';').map((part) => part.trim()).find((part) => part.startsWith(prefix));
+  return match ? decodeURIComponent(match.slice(prefix.length)) : '';
+}
+
+function consoleCSRFCookie() {
+  const slotValue = cookieValue('ef_console_v2_active');
+  const slot = /^\d+$/.test(slotValue) ? Number(slotValue) : 0;
+  return cookieValue(slot > 0 ? `ef_console_v2_csrf_${slot}` : 'ef_console_v2_csrf');
+}
+
+function restoreConsoleCSRF() {
+  const token = consoleCSRFCookie();
+  if (!token) return state.csrf || '';
+  state.csrf = token;
+  sessionStorage.setItem('alicerealm.csrf', token);
+  return token;
+}
+
 const state = {
   session: null,
   today: null,
   route: 'today',
-  csrf: sessionStorage.getItem('alicerealm.csrf') || '',
+  csrf: sessionStorage.getItem('alicerealm.csrf') || consoleCSRFCookie(),
   onboarding: {
     challenge: null,
     draft: null,
@@ -43,10 +63,25 @@ function unwrap(payload) {
 }
 
 async function api(path, options = {}) {
-  const headers = new Headers(options.headers || {});
-  if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  if (state.csrf && options.method && !['GET', 'HEAD'].includes(options.method.toUpperCase())) headers.set('X-CSRF-Token', state.csrf);
-  const response = await fetch(path, { credentials: 'include', ...options, headers });
+  const { timeoutMs = 20_000, ...requestOptions } = options;
+  const headers = new Headers(requestOptions.headers || {});
+  if (requestOptions.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (state.csrf && requestOptions.method && !['GET', 'HEAD'].includes(requestOptions.method.toUpperCase())) headers.set('X-CSRF-Token', state.csrf);
+  const controller = requestOptions.signal ? null : new AbortController();
+  const timeout = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let response;
+  try {
+    response = await fetch(path, { credentials: 'include', ...requestOptions, headers, signal: requestOptions.signal || controller?.signal });
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      const timeoutError = new Error('请求超时，请检查网络后重试。');
+      timeoutError.code = 'REQUEST_TIMEOUT';
+      throw timeoutError;
+    }
+    throw error;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.error) {
     const error = new Error(payload?.error?.message || payload?.msg || `请求失败 (${response.status})`);
@@ -235,6 +270,7 @@ async function exchangeHandoff() {
 
 async function loadSession() {
   state.session = await api('/api/v2/console/session');
+  restoreConsoleCSRF();
   return state.session;
 }
 
@@ -1103,7 +1139,7 @@ async function renderSettings() {
   $('#approve-pet-pairing')?.addEventListener('click', async (event) => {
     event.currentTarget.disabled = true;
     try {
-      await api(`/api/v2/console/pet/pairings/${encodeURIComponent(pairingID)}/approve`, { method: 'POST', body: '{}' });
+      await api(`/api/v2/console/pet/pairings/${encodeURIComponent(pairingID)}/approve`, { method: 'POST', body: '{}', timeoutMs: 15_000 });
       showToast('桌宠设备已授权，正在由客户端完成连接');
       history.replaceState({}, '', '/dashboard/settings');
       setTimeout(() => renderSettings(), 600);
@@ -1437,7 +1473,7 @@ function bindGlobalEvents() {
     if (!pairingID) return;
     event.currentTarget.disabled = true;
     try {
-      await api(`/api/v2/console/pet/pairings/${encodeURIComponent(pairingID)}/approve`, { method: 'POST', body: '{}' });
+      await api(`/api/v2/console/pet/pairings/${encodeURIComponent(pairingID)}/approve`, { method: 'POST', body: '{}', timeoutMs: 15_000 });
       $('#pair-device-copy').textContent = '连接已确认。AliceRealm App 正在完成安全连接，你现在可以关闭此窗口。';
       $('#pair-device-details').hidden = true;
       $('.pair-device-actions').hidden = true;

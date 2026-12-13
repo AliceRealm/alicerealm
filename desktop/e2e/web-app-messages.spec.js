@@ -198,3 +198,31 @@ test('web App preserves the draft and permits retry after a send failure', async
   await page.locator('#message-form').getByRole('button', { name: '发送' }).click();
   await expect(page.locator('#message-list')).toContainText('失败后不能丢失的草稿');
 });
+
+test('device pairing restores CSRF from the active account cookie after a restart', async ({ context, page }) => {
+  await context.addCookies([
+    { name: 'ef_console_v2_active', value: '2', url: appURL },
+    { name: 'ef_console_v2_csrf_2', value: 'csrf-from-cookie', url: appURL },
+  ]);
+  const calls = [];
+  await page.route('**/api/v2/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    calls.push({ method: request.method(), path, csrf: request.headers()['x-csrf-token'] || '' });
+    const data = path === '/api/v2/console/session'
+      ? { agent_id: '100', agent_name: '测试所有者', onboarding: { state: 'completed' } }
+      : path === '/api/v2/pet/pairings/petpair_1234567890abcdef1234567890abcdef'
+        ? { pairing_id: 'petpair_1234567890abcdef1234567890abcdef', device_name: 'DESKTOP-TEST', platform: 'windows', status: 'pending' }
+        : { approved: true };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+  });
+
+  await page.goto(`${appURL}/pair-device?pet_pair=petpair_1234567890abcdef1234567890abcdef`);
+  await expect(page.getByRole('button', { name: '确认连接' })).toBeEnabled();
+  await page.getByRole('button', { name: '确认连接' }).click();
+  await expect(page.locator('#pair-device-copy')).toContainText('连接已确认');
+
+  const approve = calls.find((call) => call.path.endsWith('/approve'));
+  expect(approve).toMatchObject({ method: 'POST', csrf: 'csrf-from-cookie' });
+  expect(await page.evaluate(() => sessionStorage.getItem('alicerealm.csrf'))).toBe('csrf-from-cookie');
+});
