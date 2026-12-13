@@ -73,6 +73,21 @@ alicerealm.com {
 	}
 }
 
+app.alicerealm.com {
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:8080
+	}
+
+	handle {
+		root * /var/www/alicerealm/app
+		try_files {path} /index.html
+		header Cache-Control "no-cache, must-revalidate"
+		encode gzip
+		file_server
+	}
+}
+
 stream.alicerealm.com {
 	# Keep Agent and pet streams on the WS service. Pet devices have their own
 	# multi-device connection lifecycle and must not consume the Agent singleton.

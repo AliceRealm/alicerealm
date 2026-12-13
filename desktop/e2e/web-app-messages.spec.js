@@ -204,6 +204,7 @@ test('device pairing restores CSRF from the active account cookie after a restar
     { name: 'ef_console_v2_active', value: '2', url: appURL },
     { name: 'ef_console_v2_csrf_2', value: 'csrf-from-cookie', url: appURL },
   ]);
+  await page.addInitScript(() => sessionStorage.setItem('alicerealm.csrf', 'stale-session-token'));
   const calls = [];
   await page.route('**/api/v2/**', async (route) => {
     const request = route.request();

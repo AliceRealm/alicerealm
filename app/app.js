@@ -66,7 +66,10 @@ async function api(path, options = {}) {
   const { timeoutMs = 20_000, ...requestOptions } = options;
   const headers = new Headers(requestOptions.headers || {});
   if (requestOptions.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  if (state.csrf && requestOptions.method && !['GET', 'HEAD'].includes(requestOptions.method.toUpperCase())) headers.set('X-CSRF-Token', state.csrf);
+  if (requestOptions.method && !['GET', 'HEAD'].includes(requestOptions.method.toUpperCase())) {
+    const csrf = restoreConsoleCSRF();
+    if (csrf) headers.set('X-CSRF-Token', csrf);
+  }
   const controller = requestOptions.signal ? null : new AbortController();
   const timeout = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let response;
