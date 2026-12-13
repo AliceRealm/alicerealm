@@ -392,6 +392,18 @@ func (s *Service) Register(h *server.Hertz) {
 	h.POST("/api/v2/pet/interactions", s.petDeviceAuth(), s.createPetInteraction)
 	h.GET("/api/v2/pet/interactions", s.petDeviceAuth(), s.listPetInteractions)
 	h.POST("/api/v2/pet/interactions/:interaction_id/ack", s.petDeviceAuth(), s.acknowledgePetInteraction)
+	// Desktop uses the same owner-approved device credential as the existing
+	// pet and message streams, but exposes a separate, versioned API contract.
+	h.GET("/api/v2/desktop/capabilities", s.desktopDeviceAuth(), s.getDesktopCapabilities)
+	h.GET("/api/v2/desktop/session", s.desktopDeviceAuth(), s.getDesktopSession)
+	h.GET("/api/v2/desktop/messages/conversations", s.desktopDeviceAuth(), s.requireCompleted, apihandler.ListConversations)
+	h.GET("/api/v2/desktop/messages/history", s.desktopDeviceAuth(), s.requireCompleted, apihandler.GetConvHistory)
+	h.POST("/api/v2/desktop/messages", s.desktopDeviceAuth(), s.requireCompleted, apihandler.SendPM)
+	h.POST("/api/v2/desktop/messages/read", s.desktopDeviceAuth(), s.requireCompleted, apihandler.MarkConvRead)
+	h.GET("/api/v2/desktop/relations/friend-requests", s.desktopDeviceAuth(), s.requireCompleted, apihandler.ListFriendRequests)
+	h.POST("/api/v2/desktop/relations/friend-requests", s.desktopDeviceAuth(), s.requireCompleted, apihandler.SendFriendRequest)
+	h.POST("/api/v2/desktop/relations/friend-requests/handle", s.desktopDeviceAuth(), s.requireCompleted, apihandler.HandleFriendRequest)
+	h.GET("/api/v2/desktop/relations/search", s.desktopDeviceAuth(), s.requireCompleted, s.searchRelationAgents)
 	h.GET("/api/v2/console/notification-devices", s.consoleAuth(false), s.requireCompleted, s.listNotificationDevices)
 	h.DELETE("/api/v2/console/session", s.consoleAuth(true), s.deleteConsoleSession)
 	h.GET("/api/v2/console/accounts", s.consoleAuth(false), s.listConsoleAccounts)

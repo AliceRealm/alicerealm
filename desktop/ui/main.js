@@ -1313,11 +1313,14 @@ function updateAgentEntry(snapshot) {
 
 const stopRuntime = await listen('codex-runtime', (event) => updateAgentEntry(event.payload));
 const stopPet = await listen('pet-connection', refreshPet);
-const stopMessageConnection = await listen('desktop-message-connection', (event) => {
+function renderMessageConnection(payload) {
   const state = document.querySelector('#network-sync-state');
-  state.textContent = event.payload?.message || '消息同步状态已更新';
-  state.className = `network-sync-state${event.payload?.state === 'connected' ? ' connected' : event.payload?.state === 'offline' ? ' error' : ''}`;
-});
+  state.textContent = payload?.message || '消息同步状态已更新';
+  state.className = `network-sync-state${payload?.state === 'connected' ? ' connected' : payload?.state === 'offline' ? ' error' : ''}`;
+}
+const stopMessageConnection = await listen('desktop-message-connection', (event) => renderMessageConnection(event.payload));
+try { renderMessageConnection(await invoke('desktop_message_connection_status')); }
+catch { renderMessageConnection({ state: 'offline', message: '实时消息连接状态不可用' }); }
 const stopMessageEvents = await listen('desktop-message-event', async (event) => {
   const type = event.payload?.type;
   if (type === 'pm_push') {

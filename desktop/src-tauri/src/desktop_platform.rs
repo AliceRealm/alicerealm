@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use crate::desktop_messages::run_cli_json;
+use crate::cli_bridge::run_cli_json;
 
 const MAX_DISCOVERY_QUERY_CHARS: usize = 200;
 const MAX_PROFILE_NAME_CHARS: usize = 100;

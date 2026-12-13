@@ -25,11 +25,13 @@ use url::Url;
 use uuid::Uuid;
 
 mod approval_bridge;
+mod cli_bridge;
 mod codex_runtime;
+mod desktop_api;
 mod desktop_messages;
 mod desktop_platform;
 
-const API_ORIGIN: &str = "https://app.alicerealm.com";
+pub(crate) const API_ORIGIN: &str = "https://app.alicerealm.com";
 const PET_STREAM_URL: &str = "wss://stream.alicerealm.com/api/v2/pet/events/ws";
 const DESKTOP_MESSAGE_STREAM_URL: &str = "wss://stream.alicerealm.com/api/v2/desktop/messages/ws";
 const CREDENTIAL_SERVICE: &str = "com.alicerealm.desktop";
@@ -48,6 +50,7 @@ struct PetRuntime {
 struct DesktopMessageRuntime {
     connection_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     connection_state: Mutex<String>,
+    connection_message: Mutex<String>,
     cursor: AtomicI64,
 }
 
@@ -56,6 +59,7 @@ impl DesktopMessageRuntime {
         Self {
             connection_task: Mutex::new(None),
             connection_state: Mutex::new("offline".into()),
+            connection_message: Mutex::new("尚未连接实时消息".into()),
             cursor: AtomicI64::new(0),
         }
     }
@@ -343,6 +347,9 @@ fn emit_message_connection(app: &AppHandle, state: &'static str, message: impl I
         if let Ok(mut current) = runtime.connection_state.lock() {
             *current = state.into();
         }
+        if let Ok(mut current) = runtime.connection_message.lock() {
+            *current = message.clone();
+        }
     }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.emit(
@@ -350,6 +357,28 @@ fn emit_message_connection(app: &AppHandle, state: &'static str, message: impl I
             DesktopMessageConnectionEvent { state, message },
         );
     }
+}
+
+#[tauri::command]
+fn desktop_message_connection_status(
+    runtime: State<'_, DesktopMessageRuntime>,
+) -> Result<DesktopMessageConnectionEvent, String> {
+    let state = runtime
+        .connection_state
+        .lock()
+        .map_err(|_| "实时消息连接状态不可用".to_string())?
+        .clone();
+    let message = runtime
+        .connection_message
+        .lock()
+        .map_err(|_| "实时消息连接状态不可用".to_string())?
+        .clone();
+    let state = match state.as_str() {
+        "connecting" => "connecting",
+        "connected" => "connected",
+        _ => "offline",
+    };
+    Ok(DesktopMessageConnectionEvent { state, message })
 }
 
 fn credential_entry() -> Result<Entry, String> {
@@ -364,7 +393,7 @@ fn valid_device_token(token: &str) -> bool {
             .all(|value| value.is_ascii_digit() || matches!(value, b'a'..=b'f'))
 }
 
-fn load_device_token() -> Option<String> {
+pub(crate) fn load_device_token() -> Option<String> {
     let entry = credential_entry().ok()?;
     let token = entry.get_password().ok()?;
     if valid_device_token(&token) {
@@ -384,7 +413,7 @@ fn save_device_token(token: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn delete_device_token() {
+pub(crate) fn delete_device_token() {
     if let Ok(entry) = credential_entry() {
         let _ = entry.delete_credential();
     }
@@ -1008,6 +1037,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(PetRuntime::new())
         .manage(DesktopMessageRuntime::new())
+        .manage(desktop_api::DesktopApiClient::new())
         .manage(UpdateRuntime::new())
         .manage(codex_runtime::CodexRuntime::new())
         .plugin(tauri_plugin_deep_link::init())
@@ -1042,6 +1072,7 @@ pub fn run() {
             desktop_messages::desktop_handle_friend_request,
             desktop_messages::desktop_search_agents,
             desktop_messages::desktop_apply_friend,
+            desktop_message_connection_status,
             desktop_platform::desktop_discover,
             desktop_platform::desktop_account_overview,
             desktop_platform::desktop_update_profile,

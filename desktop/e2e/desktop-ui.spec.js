@@ -57,6 +57,7 @@ async function installTauriMock(page) {
       desktop_list_friend_requests: { requests: [] },
       desktop_conversation_history: { messages: fixture.messages },
       desktop_mark_conversation_read: null,
+      desktop_message_connection_status: { state: 'connected', message: '实时消息已连接' },
       desktop_control_context: { network_goal: '', execution_guidelines: [] },
       desktop_service_overview: {
         services: { available: true, data: { commissions: [{ commission_id: '42', title: '隔离验收服务', capability_description: '不会发布的测试数据', status: 'draft', price_fen: 9900 }] } },

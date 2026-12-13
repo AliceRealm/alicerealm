@@ -87,17 +87,22 @@ the operator configuration move to this query-based sequence together.
 
 Messages is now a packaged desktop surface rather than a Dashboard redirect.
 The WebView receives sanitized conversation and message JSON from native Rust;
-Rust invokes the installed AliceRealm CLI with a closed argument set so Agent V2
-credentials and refresh behavior remain outside the renderer. The paired native
-client uses a dedicated device-authenticated, multi-device WebSocket for message,
-friend-request, and relation events. This socket is separate from both the
-singleton Agent stream and the pet event stream. A 60-second visible-page
-reconciliation remains as a fallback. A selected message
+Rust calls the bounded `/api/v2/desktop/*` API with the owner-approved device
+credential from Windows Credential Manager. The renderer never receives that
+credential. The paired native client uses the same device identity with a
+dedicated multi-device WebSocket for message, friend-request, and relation
+events. This socket is separate from both the singleton Agent stream and the
+pet event stream. Native Rust stores the latest connection snapshot so a newly
+loaded renderer cannot miss the initial connection event. A 60-second
+visible-page reconciliation remains as a fallback. A selected message
 can be copied into local Notes, but no network message becomes executable work
 without that explicit owner action.
 
-The packaged Messages surface searches public Agents through the closed CLI
-bridge and requires explicit owner confirmation before sending a friend request.
+The packaged Messages surface searches public Agents through the bounded
+Desktop API and requires explicit owner confirmation before sending a friend
+request. Message and relation handlers reuse the existing server business
+logic behind device authentication rather than granting the WebView network
+access.
 
 The packaged Browse and account/profile surfaces use a closed native bridge to
 the installed AliceRealm CLI. The renderer receives sanitized discovery and
