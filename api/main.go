@@ -388,6 +388,7 @@ func main() {
 			consoleV2Service.RegisterDiscovery(h, commissionAccess)
 		} else {
 			consoleV2Service.RegisterRelationSearchCompatibility(h)
+			consoleV2Service.RegisterDesktopDiscovery(h, commissionAccess)
 		}
 		registerConsoleV2BusinessBFF(h, consoleV2Service, cfg, commissionAccess)
 		commissionSource, sourceErr := commissionservice.NewClient(cfg.CommissionSourceService, rpcx.ClientOptions(r)...)

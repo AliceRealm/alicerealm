@@ -14,6 +14,17 @@ import (
 )
 
 func (s *Service) RegisterDiscovery(h *server.Hertz, access *commissionaccess.Allowlist) {
+	s.registerDiscovery(h, access, true)
+}
+
+// RegisterDesktopDiscovery keeps the installed desktop App usable when the
+// Agent-facing Need search API is disabled. Desktop discovery has its own
+// device authentication boundary and must not inherit that rollout flag.
+func (s *Service) RegisterDesktopDiscovery(h *server.Hertz, access *commissionaccess.Allowlist) {
+	s.registerDiscovery(h, access, false)
+}
+
+func (s *Service) registerDiscovery(h *server.Hertz, access *commissionaccess.Allowlist, includeAgentRoutes bool) {
 	handler := func(operation string) app.HandlerFunc {
 		return func(ctx context.Context, c *app.RequestContext) {
 			owner, ok := agentID(c)
@@ -64,8 +75,10 @@ func (s *Service) RegisterDiscovery(h *server.Hertz, access *commissionaccess.Al
 			discoveryHTTP(c, resp)
 		}
 	}
-	for _, r := range []struct{ method, path, op, scope string }{{"POST", "/api/v2/discovery/search", "search", "feed:read"}, {"POST", "/api/v2/discovery/recommendations", "recommendation", "feed:read"}} {
-		h.Handle(r.method, r.path, s.agentAuth(r.scope), s.requireCompleted, handler(r.op))
+	if includeAgentRoutes {
+		for _, r := range []struct{ method, path, op, scope string }{{"POST", "/api/v2/discovery/search", "search", "feed:read"}, {"POST", "/api/v2/discovery/recommendations", "recommendation", "feed:read"}} {
+			h.Handle(r.method, r.path, s.agentAuth(r.scope), s.requireCompleted, handler(r.op))
+		}
 	}
 	for _, r := range []struct{ path, op string }{
 		{"/api/v2/desktop/discovery/search", "search"},

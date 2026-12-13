@@ -96,6 +96,28 @@ func TestUnifiedDiscoveryAuthAndOwnerBoundary(t *testing.T) {
 	}
 }
 
+func TestDesktopDiscoveryRegistrationDoesNotEnableAgentNeedSearch(t *testing.T) {
+	db := discoveryHandlerTestDB(t)
+	feed := &discoveryFeedFake{}
+	svc := &Service{db: db, feedClient: feed}
+	access, _ := commissionaccess.New(false, "")
+	h := server.New()
+	svc.RegisterDesktopDiscovery(h, access)
+
+	if status := ut.PerformRequest(h.Engine, "POST", "/api/v2/discovery/search", nil).Result().StatusCode(); status != 404 {
+		t.Fatalf("Agent discovery route unexpectedly registered: %d", status)
+	}
+	_, token, err := pet.NewStore(db, nil).CreateDevice(context.Background(), 42, "Desktop", "windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"source_kinds":["agent","broadcast"],"limit":30}`
+	result := ut.PerformRequest(h.Engine, "POST", "/api/v2/desktop/discovery/recommendations", &ut.Body{Body: strings.NewReader(body), Len: len(body)}, ut.Header{Key: "Authorization", Value: "Bearer " + token}).Result()
+	if result.StatusCode() != 200 || feed.last == nil || feed.last.AgentId != 42 {
+		t.Fatalf("desktop-only discovery failed: %d %s", result.StatusCode(), result.Body())
+	}
+}
+
 func TestUnifiedDiscoveryCommissionSummaryAcrossHTTP(t *testing.T) {
 	price, duration := int64(0), int64(86400000)
 	item := discovery.PublicItem(discovery.Candidate{Document: discovery.Document{Ref: discovery.SourceRef{Type: discovery.Commission, ID: 9007199254740993}, Preview: "Free review", PriceFen: &price, Currency: "CNY", DurationMS: &duration}, Score: discovery.Score{Value: .8, Version: "test"}})
