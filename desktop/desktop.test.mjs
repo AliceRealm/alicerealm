@@ -358,7 +358,7 @@ test('main shell hosts the sole Codex app-server conversation and approvals', ()
   assert.match(rust, /show_main_module\(&app, "agent"\)/);
 });
 
-test('desktop settings exposes a discoverable local pet control center', () => {
+test('Pet module owns the discoverable local pet control center', () => {
   for (const command of [
     'desktop_pet_status',
     'desktop_device_authorization_status',
@@ -389,6 +389,9 @@ test('desktop settings exposes a discoverable local pet control center', () => {
     assert.ok(mainCapability.permissions.includes(permission));
   }
   assert.match(settingsHTML, /id="pet-control-title"/);
+  assert.match(mainHTML, /id="pet-settings-frame"[^>]+section=pet/);
+  assert.match(mainHTML, /id="embedded-settings-frame"[^>]+section=general/);
+  assert.doesNotMatch(mainHTML, /id="settings-pet-shortcut"/);
   assert.match(settingsHTML, /id="pair-pet"/);
   assert.match(settingsHTML, /id="toggle-pet"/);
   assert.match(settingsHTML, /id="toggle-pet-input"/);

@@ -224,6 +224,21 @@ test('uses one device authorization for browse, messages, and pet', async ({ pag
   expect(calls.filter((call) => call.command === 'start_desktop_device_authorization')).toHaveLength(1);
 });
 
+test('keeps the complete pet control center inside the Pet module', async ({ page }) => {
+  await page.getByRole('button', { name: '桌宠' }).click();
+  const petSettings = page.frameLocator('#pet-settings-frame');
+  await expect(petSettings.getByRole('heading', { name: '设备授权与桌宠' })).toBeVisible();
+  await expect(petSettings.getByRole('heading', { name: '外观与动画' })).toBeVisible();
+  await expect(petSettings.locator('#desktop-settings-approvals')).toBeHidden();
+  await expect(petSettings.locator('#desktop-settings-update')).toBeHidden();
+
+  await page.locator('[data-module="settings"]').click();
+  await expect(page.locator('#settings-pet-shortcut')).toHaveCount(0);
+  const generalSettings = page.frameLocator('#embedded-settings-frame');
+  await expect(generalSettings.locator('#desktop-settings-pet')).toBeHidden();
+  await expect(generalSettings.getByRole('heading', { name: 'Agent 安装与权限' })).toBeVisible();
+});
+
 test('navigates to messages and opens a real conversation view', async ({ page }) => {
   await page.getByRole('button', { name: '消息' }).click();
   await expect(page.locator('#module-messages')).toBeVisible();

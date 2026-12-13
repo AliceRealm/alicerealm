@@ -1293,6 +1293,8 @@ document.querySelector('#service-draft-form').addEventListener('submit', async (
 document.querySelector('#manage-payout').addEventListener('click', () => handoffToAlice('请读取我的 AliceRealm Wallet、余额、支付宝绑定和 KYC 状态，再告诉我当前可执行的收款或提现步骤。不要在对话中要求我提供授权码、真实姓名或身份证号；所有私密输入必须走本地安全流程。'));
 
 const embeddedSettingsFrame = document.querySelector('#embedded-settings-frame');
+const petSettingsFrame = document.querySelector('#pet-settings-frame');
+const embeddedSettingsFrames = [embeddedSettingsFrame, petSettingsFrame];
 const embeddedSettingsCommands = new Set([
   'decide_desktop_approval',
   'desktop_agent_hook_status',
@@ -1323,14 +1325,15 @@ function showSettingsSection(section = 'all') {
   embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-focus', section }, window.location.origin);
 }
 async function handleSettingsFrameMessage(event) {
-  if (event.origin !== window.location.origin || event.source !== embeddedSettingsFrame.contentWindow) return;
+  const frame = embeddedSettingsFrames.find((candidate) => event.source === candidate.contentWindow);
+  if (event.origin !== window.location.origin || !frame) return;
   if (event.data?.type === 'alicerealm-settings-hello') {
     event.source.postMessage({ type: 'alicerealm-settings-ready' }, event.origin);
     return;
   }
   if (event.data?.type === 'alicerealm-settings-height') {
     const height = Math.max(720, Math.min(5000, Number(event.data.height) || 0));
-    embeddedSettingsFrame.style.height = `${height}px`;
+    frame.style.height = `${height}px`;
     return;
   }
   if (event.data?.type !== 'alicerealm-settings-invoke') return;
@@ -1347,18 +1350,23 @@ async function handleSettingsFrameMessage(event) {
   }
 }
 window.addEventListener('message', handleSettingsFrameMessage);
-embeddedSettingsFrame.addEventListener('load', () => {
-  embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-ready' }, window.location.origin);
-  embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-focus', section: 'all' }, window.location.origin);
+for (const frame of embeddedSettingsFrames) frame.addEventListener('load', () => {
+  frame.contentWindow?.postMessage({ type: 'alicerealm-settings-ready' }, window.location.origin);
+  frame.contentWindow?.postMessage({ type: 'alicerealm-settings-focus', section: frame.dataset.settingsSection }, window.location.origin);
 });
 const embeddedSettingsEventStops = await Promise.all(embeddedSettingsEvents.map((eventName) => listen(eventName, (event) => {
-  embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-event', event: eventName, payload: event.payload }, window.location.origin);
+  for (const frame of embeddedSettingsFrames) {
+    frame.contentWindow?.postMessage({ type: 'alicerealm-settings-event', event: eventName, payload: event.payload }, window.location.origin);
+  }
 })));
-document.querySelector('#open-pet-settings').addEventListener('click', () => showSettingsSection('pet'));
-document.querySelector('#settings-pet-shortcut').addEventListener('click', () => showSettingsSection('pet'));
+function showPetSettings() {
+  showModule('pet');
+  petSettingsFrame.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+document.querySelector('#open-pet-settings').addEventListener('click', showPetSettings);
 document.querySelector('#settings-approval-shortcut').addEventListener('click', () => showSettingsSection('approvals'));
 document.querySelector('#settings-update-shortcut').addEventListener('click', () => showSettingsSection('update'));
-document.querySelector('#pair-shell-pet').addEventListener('click', () => showSettingsSection('pet'));
+document.querySelector('#pair-shell-pet').addEventListener('click', showPetSettings);
 document.querySelector('#toggle-shell-pet').addEventListener('click', async () => {
   await invoke('set_desktop_pet_visibility', { visible: !petStatus?.visible });
   await refreshPet();

@@ -2,8 +2,16 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import { PET_CATALOG, normalizePetPreferences } from './pet-catalog.js';
 
-const embedded = new URLSearchParams(window.location.search).get('embedded') === '1';
+const settingsParams = new URLSearchParams(window.location.search);
+const embedded = settingsParams.get('embedded') === '1';
+const embeddedSection = settingsParams.get('section') || 'all';
 if (embedded) document.body.classList.add('embedded');
+if (embeddedSection === 'pet') {
+  document.querySelector('#desktop-settings-approvals').hidden = true;
+  document.querySelector('#desktop-settings-update').hidden = true;
+} else if (embeddedSection === 'general') {
+  document.querySelector('#desktop-settings-pet').hidden = true;
+}
 
 let embeddedRequestSequence = 0;
 let embeddedBridgeResolved = !embedded;
@@ -467,12 +475,10 @@ async function refreshAgentLinkStatus() {
   }
 }
 
-await Promise.allSettled([
-  renderApprovals(),
-  refreshPetStatus(),
-  refreshPetPreferences(),
-  refreshAgentHookStatus(),
-  refreshAgentLinkStatus(),
-  checkForUpdate(),
-]);
+const initialTasks = embeddedSection === 'pet'
+  ? [refreshPetStatus(), refreshPetPreferences(), refreshAgentHookStatus(), refreshAgentLinkStatus()]
+  : embeddedSection === 'general'
+    ? [renderApprovals(), checkForUpdate()]
+    : [renderApprovals(), refreshPetStatus(), refreshPetPreferences(), refreshAgentHookStatus(), refreshAgentLinkStatus(), checkForUpdate()];
+await Promise.allSettled(initialTasks);
 reportEmbeddedHeight();
