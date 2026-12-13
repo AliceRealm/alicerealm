@@ -55,10 +55,10 @@ commands.allow = ["desktop_order_detail"]
 
 [[permission]]
 identifier = "allow-desktop-create-service-draft"
-description = "Allows the owner to create a bounded unpublished Commission draft after confirming the Alipay payout limitation."
+description = "Allows the owner to create a bounded unpublished Commission draft through the device-authenticated Desktop API after confirming the Alipay payout limitation."
 commands.allow = ["desktop_create_service_draft"]
 
 [[permission]]
 identifier = "allow-desktop-service-lifecycle"
-description = "Allows the owner to take an owned service offline or delete it after an explicit confirmation and fresh listing read."
+description = "Allows the owner to take an owned service offline or delete it through the device-authenticated Desktop API after an explicit confirmation and fresh listing read."
 commands.allow = ["desktop_service_lifecycle"]

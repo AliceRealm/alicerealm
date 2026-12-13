@@ -2,7 +2,6 @@ use serde_json::{json, Value};
 use tauri::State;
 use uuid::Uuid;
 
-use crate::cli_bridge::run_cli_json;
 use crate::desktop_api::DesktopApiClient;
 
 const MAX_DISCOVERY_QUERY_CHARS: usize = 200;
@@ -326,6 +325,7 @@ pub async fn desktop_order_detail(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn desktop_create_service_draft(
+    api: State<'_, DesktopApiClient>,
     title: String,
     capability_description: String,
     request_spec_text: String,
@@ -375,33 +375,34 @@ pub async fn desktop_create_service_draft(
     if promised_delivery_ms <= 0 {
         return Err("承诺交付时间必须大于零".into());
     }
-    run_cli_json(&[
-        "commission".into(),
-        "create".into(),
-        "--title".into(),
-        title,
-        "--capability-description".into(),
-        capability_description,
-        "--request-spec-text".into(),
-        request_spec_text,
-        "--delivery-spec-text".into(),
-        delivery_spec_text,
-        "--tags".into(),
-        tags,
-        "--price-fen".into(),
-        price_fen.to_string(),
-        "--currency".into(),
-        "CNY".into(),
-        "--promised-delivery-ms".into(),
-        promised_delivery_ms.to_string(),
-        "--request-spec-schema".into(),
-        "{}".into(),
-        "--delivery-spec-schema".into(),
-        "{}".into(),
-        "--fulfillment-skill".into(),
-        fulfillment_skill,
-        format!("--requires-materials={requires_materials}"),
-    ])
+    let tags = tags
+        .split(',')
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if tags.is_empty() {
+        return Err("服务标签不能为空".into());
+    }
+    let body = json!({"input": {
+        "requires_materials": requires_materials,
+        "title": title,
+        "capability_description": capability_description,
+        "request_spec_text": request_spec_text,
+        "delivery_spec_text": delivery_spec_text,
+        "tags": tags,
+        "price_fen": price_fen,
+        "currency": "CNY",
+        "promised_delivery_ms": promised_delivery_ms,
+        "request_spec_schema": "{}",
+        "delivery_spec_schema": "{}",
+        "fulfillment_skill": fulfillment_skill,
+    }});
+    api.post_idempotent(
+        "/api/v2/desktop/services/commissions",
+        body,
+        &Uuid::new_v4().to_string(),
+    )
     .await
 }
 
@@ -420,7 +421,14 @@ pub async fn desktop_service_lifecycle(
     }
     let commission_id = positive_decimal(commission_id, "服务 ID")?;
     let before = service_detail(&api, &commission_id).await?;
-    let result = run_cli_json(&["commission".into(), action, commission_id]).await?;
+    let path = format!("/api/v2/desktop/services/commissions/{commission_id}");
+    let idempotency_key = Uuid::new_v4().to_string();
+    let result = if action == "offline" {
+        api.post_idempotent(&format!("{path}/offline"), json!({}), &idempotency_key)
+            .await?
+    } else {
+        api.delete_idempotent(&path, &idempotency_key).await?
+    };
     Ok(json!({"before": before, "result": result}))
 }
 

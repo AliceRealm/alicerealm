@@ -54,8 +54,8 @@ guideline editors.
 
 Services reads the existing Commission, Order, and Wallet BFF projections
 through device-authenticated Desktop routes. The desktop renderer receives only
-bounded JSON results. Draft creation and listing lifecycle mutations temporarily
-remain fixed native CLI commands. It owns listing, Order, earnings, and
+bounded JSON results. Draft creation and listing lifecycle mutations use
+idempotency-bound Commission delegation behind the same device boundary. It owns listing, Order, earnings, and
 withdrawal-history views plus unpublished draft creation. Contract-sensitive publication,
 fulfillment, payment, acceptance, review, binding, KYC, and withdrawal flows are
 handed to the fixed owner-Agent conversation; this preserves Commission trial,

@@ -156,6 +156,9 @@ test('Services reads listings, Orders, and Wallet through the Desktop API while 
   assert.doesNotMatch(desktopPlatform, /run_cli_json\([^)]*(?:list|balance|get)/s);
   assert.match(desktopPlatform, /confirmed_alipay/);
   assert.match(desktopPlatform, /matches!\(action\.as_str\(\), "offline" \| "delete"\)/);
+  assert.match(desktopPlatform, /post_idempotent/);
+  assert.match(desktopPlatform, /delete_idempotent/);
+  assert.doesNotMatch(desktopPlatform, /run_cli_json/);
   assert.doesNotMatch(desktopPlatform, /"wallet"\.into\(\),\s*"bind"\.into\(\)/);
   assert.match(mainJS, /请处理 AliceRealm 订单/);
   assert.match(mainJS, /私密输入必须走本地安全流程/);

@@ -25,7 +25,6 @@ use url::Url;
 use uuid::Uuid;
 
 mod approval_bridge;
-mod cli_bridge;
 mod codex_runtime;
 mod desktop_api;
 mod desktop_messages;

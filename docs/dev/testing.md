@@ -249,8 +249,8 @@ Desktop Device API authentication and capability contracts are covered in
 `api/consolev2`. Native Rust tests cover current and legacy response envelopes,
 bounded responses, and renderer-safe errors. The structural desktop suite
 asserts that discovery, message, relation, profile, control-context, and
-read-only Services commands use the device-authenticated Desktop API and do not
-invoke the legacy CLI bridge.
+Services commands use the device-authenticated Desktop API. The legacy CLI
+bridge is absent from the packaged desktop runtime.
 
 Publish persistence has colocated failure, cancellation and own-listing tests
 in `rpc/item`. Native PostgreSQL tests also exercise competing dispatchers,

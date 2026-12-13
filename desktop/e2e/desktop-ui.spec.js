@@ -313,6 +313,25 @@ test('loads Commission service data without publishing or paying', async ({ page
   expect(calls.some((call) => /publish|pay|withdraw/i.test(call.command))).toBeFalsy();
 });
 
+test('creates an unpublished Commission draft through the native device command', async ({ page }) => {
+  await page.getByRole('button', { name: '服务' }).click();
+  await page.locator('#new-service-draft').click();
+  const form = page.locator('#service-draft-form');
+  await form.locator('[name="title"]').fill('隔离验收服务');
+  await form.locator('[name="capabilityDescription"]').fill('检查一份测试文档');
+  await form.locator('[name="requestSpecText"]').fill('提供 inputs/request.txt');
+  await form.locator('[name="deliverySpecText"]').fill('交付一份审阅报告');
+  await form.locator('[name="tags"]').fill('审阅,测试');
+  await form.locator('[name="fulfillmentSkill"]').fill('document-review');
+  await form.locator('[name="priceYuan"]').fill('99');
+  await form.locator('[name="deliveryHours"]').fill('24');
+  await form.locator('[name="confirmedAlipay"]').check();
+  await form.getByRole('button', { name: '保存草稿' }).click();
+  await expect(page.locator('#service-draft-panel')).toBeHidden();
+  const calls = await page.evaluate(() => window.__TAURI_E2E_CALLS__);
+  expect(calls.some((call) => call.command === 'desktop_create_service_draft' && call.args.priceFen === 9900 && call.args.promisedDeliveryMs === 86_400_000 && call.args.confirmedAlipay === true)).toBe(true);
+});
+
 test('bridges embedded settings and handles an explicit permission denial', async ({ page }) => {
   await page.getByRole('button', { name: '设置' }).click();
   const settings = page.frameLocator('#embedded-settings-frame');

@@ -35,6 +35,19 @@ impl DesktopApiClient {
         self.send(request).await
     }
 
+    pub(crate) async fn post_idempotent(
+        &self,
+        path: &str,
+        body: Value,
+        idempotency_key: &str,
+    ) -> Result<Value, String> {
+        let request = self
+            .request(Method::POST, path)?
+            .header("Idempotency-Key", idempotency_key)
+            .json(&body);
+        self.send(request).await
+    }
+
     pub(crate) async fn put(&self, path: &str, body: Value) -> Result<Value, String> {
         let request = self.request(Method::PUT, path)?.json(&body);
         self.send(request).await
@@ -42,6 +55,17 @@ impl DesktopApiClient {
 
     pub(crate) async fn delete(&self, path: &str, body: Value) -> Result<Value, String> {
         let request = self.request(Method::DELETE, path)?.json(&body);
+        self.send(request).await
+    }
+
+    pub(crate) async fn delete_idempotent(
+        &self,
+        path: &str,
+        idempotency_key: &str,
+    ) -> Result<Value, String> {
+        let request = self
+            .request(Method::DELETE, path)?
+            .header("Idempotency-Key", idempotency_key);
         self.send(request).await
     }
 
