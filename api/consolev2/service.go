@@ -307,6 +307,18 @@ func (s *Service) ConsoleBFFHandlers(mutation bool, handlers ...app.HandlerFunc)
 	return append(chain, handlers...)
 }
 
+// DesktopBFFHandlers adapts existing business BFF handlers to the paired
+// device boundary without exposing Console cookies or CSRF state.
+func (s *Service) DesktopBFFHandlers(handlers ...app.HandlerFunc) []app.HandlerFunc {
+	noStore := func(ctx context.Context, c *app.RequestContext) {
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("Pragma", "no-cache")
+		c.Next(ctx)
+	}
+	chain := []app.HandlerFunc{s.desktopDeviceAuth(), s.requireCompleted, noStore}
+	return append(chain, handlers...)
+}
+
 func (s *Service) CommunicationEnabled() bool { return s.enableCommunication }
 
 func (s *Service) CommunicationConversationsHandler() app.HandlerFunc {

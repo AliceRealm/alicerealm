@@ -251,48 +251,40 @@ fn positive_decimal(value: String, label: &str) -> Result<String, String> {
     Ok(value)
 }
 
-async fn service_section(arguments: &[String]) -> Value {
-    match run_cli_json(arguments).await {
+async fn service_section(api: &DesktopApiClient, path: &str, query: &[(&str, &str)]) -> Value {
+    match api.get(path, query).await {
         Ok(data) => json!({"available": true, "data": data}),
         Err(error) => json!({"available": false, "error": error}),
     }
 }
 
 #[tauri::command]
-pub async fn desktop_service_overview() -> Result<Value, String> {
-    let services = service_section(&[
-        "commission".into(),
-        "list".into(),
-        "--limit".into(),
-        "50".into(),
-    ])
+pub async fn desktop_service_overview(api: State<'_, DesktopApiClient>) -> Result<Value, String> {
+    let services = service_section(
+        &api,
+        "/api/v2/desktop/services/commissions",
+        &[("limit", "50")],
+    )
     .await;
-    let seller_orders = service_section(&[
-        "order".into(),
-        "list".into(),
-        "--role".into(),
-        "seller".into(),
-        "--limit".into(),
-        "50".into(),
-    ])
+    let seller_orders = service_section(
+        &api,
+        "/api/v2/desktop/services/orders",
+        &[("role", "seller"), ("limit", "50")],
+    )
     .await;
-    let buyer_orders = service_section(&[
-        "order".into(),
-        "list".into(),
-        "--role".into(),
-        "buyer".into(),
-        "--limit".into(),
-        "50".into(),
-    ])
+    let buyer_orders = service_section(
+        &api,
+        "/api/v2/desktop/services/orders",
+        &[("role", "buyer"), ("limit", "50")],
+    )
     .await;
-    let wallet = service_section(&["wallet".into(), "get".into()]).await;
-    let balance = service_section(&["wallet".into(), "balance".into()]).await;
-    let withdrawals = service_section(&[
-        "wallet".into(),
-        "withdrawals".into(),
-        "--limit".into(),
-        "20".into(),
-    ])
+    let wallet = service_section(&api, "/api/v2/desktop/services/payout-method", &[]).await;
+    let balance = service_section(&api, "/api/v2/desktop/services/earnings/summary", &[]).await;
+    let withdrawals = service_section(
+        &api,
+        "/api/v2/desktop/services/earnings/records",
+        &[("type", "withdrawal"), ("limit", "20")],
+    )
     .await;
     Ok(json!({
         "services": services,
@@ -304,16 +296,31 @@ pub async fn desktop_service_overview() -> Result<Value, String> {
     }))
 }
 
-#[tauri::command]
-pub async fn desktop_service_detail(commission_id: String) -> Result<Value, String> {
-    let commission_id = positive_decimal(commission_id, "服务 ID")?;
-    run_cli_json(&["commission".into(), "get".into(), commission_id]).await
+async fn service_detail(api: &DesktopApiClient, commission_id: &str) -> Result<Value, String> {
+    api.get(
+        "/api/v2/desktop/services/commissions",
+        &[("commission_id", commission_id), ("limit", "1")],
+    )
+    .await
 }
 
 #[tauri::command]
-pub async fn desktop_order_detail(order_id: String) -> Result<Value, String> {
+pub async fn desktop_service_detail(
+    api: State<'_, DesktopApiClient>,
+    commission_id: String,
+) -> Result<Value, String> {
+    let commission_id = positive_decimal(commission_id, "服务 ID")?;
+    service_detail(&api, &commission_id).await
+}
+
+#[tauri::command]
+pub async fn desktop_order_detail(
+    api: State<'_, DesktopApiClient>,
+    order_id: String,
+) -> Result<Value, String> {
     let order_id = positive_decimal(order_id, "订单 ID")?;
-    run_cli_json(&["order".into(), "get".into(), order_id]).await
+    api.get(&format!("/api/v2/desktop/services/orders/{order_id}"), &[])
+        .await
 }
 
 #[tauri::command]
@@ -400,6 +407,7 @@ pub async fn desktop_create_service_draft(
 
 #[tauri::command]
 pub async fn desktop_service_lifecycle(
+    api: State<'_, DesktopApiClient>,
     commission_id: String,
     action: String,
     confirmed: bool,
@@ -411,7 +419,7 @@ pub async fn desktop_service_lifecycle(
         return Err("不支持的服务操作".into());
     }
     let commission_id = positive_decimal(commission_id, "服务 ID")?;
-    let before = desktop_service_detail(commission_id.clone()).await?;
+    let before = service_detail(&api, &commission_id).await?;
     let result = run_cli_json(&["commission".into(), action, commission_id]).await?;
     Ok(json!({"before": before, "result": result}))
 }

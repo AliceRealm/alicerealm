@@ -52,10 +52,11 @@ Desktop API, while ordinary task notes remain local to the desktop client.
 Account settings retain security boundaries and do not duplicate goal or
 guideline editors.
 
-Services is a native projection over the existing Commission, Order, and Wallet
-CLI contracts. The desktop renderer receives only bounded JSON results from
-fixed native commands. It owns listing, Order, earnings, and withdrawal-history
-views plus unpublished draft creation. Contract-sensitive publication,
+Services reads the existing Commission, Order, and Wallet BFF projections
+through device-authenticated Desktop routes. The desktop renderer receives only
+bounded JSON results. Draft creation and listing lifecycle mutations temporarily
+remain fixed native CLI commands. It owns listing, Order, earnings, and
+withdrawal-history views plus unpublished draft creation. Contract-sensitive publication,
 fulfillment, payment, acceptance, review, binding, KYC, and withdrawal flows are
 handed to the fixed owner-Agent conversation; this preserves Commission trial,
 workspace inspection, private-input, and explicit-confirmation boundaries.

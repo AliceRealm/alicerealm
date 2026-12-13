@@ -483,12 +483,26 @@ func registerConsoleV2BusinessBFF(h *server.Hertz, service *consolev2.Service, c
 	read("items/:item_id", apihandler.GetItem)
 
 	registerCommissionConsoleBFFRoutes(read, write, commissionAccess.ConsoleMiddleware(), trade)
+	registerCommissionDesktopReadRoutes(h, service, commissionAccess.ConsoleMiddleware(), trade)
 	authorization := tradebff.NewAlipayAuthorization(trade, mq.RDB, tradebff.AlipayAuthorizationConfig{AppID: cfg.AlipayAuthAppID, CallbackURL: cfg.AlipayAuthCallbackURL, Production: cfg.AlipayAuthProduction})
 	write(http.MethodPost, "payout-method/alipay/authorizations", commissionAccess.ConsoleMiddleware(), authorization.Start)
 	read("payout-method/alipay/authorizations/:authorization_id", commissionAccess.ConsoleMiddleware(), authorization.Status)
 	write(http.MethodPost, "payout-method/alipay/authorizations/:authorization_id/confirm", commissionAccess.ConsoleMiddleware(), authorization.Confirm)
 	h.GET(tradebff.AlipayAuthorizationCallbackPath, authorization.Callback)
 	h.GET(tradebff.AlipayAuthorizationResultPath, tradebff.AlipayAuthorizationResult)
+}
+
+func registerCommissionDesktopReadRoutes(h *server.Hertz, service *consolev2.Service, access app.HandlerFunc, trade *tradebff.Service) {
+	read := func(path string, handler app.HandlerFunc) {
+		h.GET("/api/v2/desktop/services/"+path, service.DesktopBFFHandlers(access, handler)...)
+	}
+	read("overview", trade.TradeOverview)
+	read("commissions", trade.TradeCommissions)
+	read("orders", trade.TradeOrders)
+	read("orders/:order_id", trade.TradeOrder)
+	read("earnings/summary", trade.EarningsSummary)
+	read("earnings/records", trade.EarningsRecords)
+	read("payout-method", trade.PayoutMethod)
 }
 
 type consoleBFFReadRegistrar func(string, ...app.HandlerFunc)

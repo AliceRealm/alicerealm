@@ -125,7 +125,7 @@ test('Notes owns the synchronized network goal and execution guidelines', () => 
   assert.doesNotMatch(mainJS, /innerHTML/);
 });
 
-test('Services integrates owned listings, Orders, and Wallet through bounded native commands', () => {
+test('Services reads listings, Orders, and Wallet through the Desktop API while mutations stay bounded', () => {
   for (const permission of [
     'allow-desktop-service-overview',
     'allow-desktop-service-detail',
@@ -150,9 +150,10 @@ test('Services integrates owned listings, Orders, and Wallet through bounded nat
   assert.match(mainHTML, /仅支持人民币结算/);
   assert.match(mainHTML, /20% 平台佣金/);
   assert.match(mainJS, /平台佣金 20% · 卖方净收入 80%/);
-  assert.match(desktopPlatform, /"commission"\.into\(\),\s*"list"\.into\(\)/);
-  assert.match(desktopPlatform, /"order"\.into\(\),\s*"list"\.into\(\)/);
-  assert.match(desktopPlatform, /"wallet"\.into\(\),\s*"balance"\.into\(\)/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/services\/commissions/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/services\/orders/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/services\/earnings\/summary/);
+  assert.doesNotMatch(desktopPlatform, /run_cli_json\([^)]*(?:list|balance|get)/s);
   assert.match(desktopPlatform, /confirmed_alipay/);
   assert.match(desktopPlatform, /matches!\(action\.as_str\(\), "offline" \| "delete"\)/);
   assert.doesNotMatch(desktopPlatform, /"wallet"\.into\(\),\s*"bind"\.into\(\)/);

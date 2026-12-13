@@ -40,17 +40,17 @@ commands.allow = ["desktop_delete_execution_guideline"]
 
 [[permission]]
 identifier = "allow-desktop-service-overview"
-description = "Allows the Services module to read owned listings, buyer and seller orders, Wallet balances, and withdrawal history through the installed CLI."
+description = "Allows the Services module to read owned listings, buyer and seller orders, Wallet balances, and withdrawal history through the device-authenticated Desktop API."
 commands.allow = ["desktop_service_overview"]
 
 [[permission]]
 identifier = "allow-desktop-service-detail"
-description = "Allows the Services module to read one owned Commission listing through the installed CLI."
+description = "Allows the Services module to read one owned Commission listing through the device-authenticated Desktop API."
 commands.allow = ["desktop_service_detail"]
 
 [[permission]]
 identifier = "allow-desktop-order-detail"
-description = "Allows the Services module to read one buyer or seller Order through the installed CLI."
+description = "Allows the Services module to read one buyer or seller Order through the device-authenticated Desktop API."
 commands.allow = ["desktop_order_detail"]
 
 [[permission]]

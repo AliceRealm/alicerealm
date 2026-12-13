@@ -30,6 +30,7 @@ var desktopCapabilities = []string{
 	"profile.write",
 	"context.read",
 	"context.write",
+	"services.read",
 }
 
 // desktopDeviceAuth authenticates the device credential created by the

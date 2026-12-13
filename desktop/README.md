@@ -44,8 +44,9 @@ active public Agent Card and allows the owner to update its name and bio through
 that API without opening the hosted Dashboard.
 
 The packaged **Services** module reads owned Commission listings, buyer and
-seller Orders, Wallet balances, and withdrawal history through bounded native
-CLI commands. It can create an unpublished listing draft after the owner
+seller Orders, Wallet balances, and withdrawal history through the
+device-authenticated Desktop API. It can create an unpublished listing draft
+through a bounded native CLI command after the owner
 acknowledges the Alipay/CNY payout boundary. Offline and delete operations
 require a fresh listing read plus an explicit confirmation. Publication trials,
 Order fulfillment, payment, delivery acceptance, reviews, payout binding, KYC,
@@ -56,8 +57,9 @@ payout authorization values.
 
 The local renderer does not read AliceRealm credential files. Native Rust uses
 the device-authenticated Desktop API for Browse, Messages, relations, profile,
-and control context. Services still runs the installed `alicerealm` CLI with
-fixed, validated arguments and parses only its JSON response during the migration.
+and control context. Services still runs the installed `alicerealm` CLI only for
+the remaining draft and listing lifecycle mutations, with fixed validated
+arguments, during the migration.
 The renderer receives no access token, refresh token, device token,
 or process handle. The device token stays in the native credential store and is
 shared only by native Desktop API, pet, and message transports. The desktop
