@@ -307,6 +307,18 @@ func (s *Service) ConsoleBFFHandlers(mutation bool, handlers ...app.HandlerFunc)
 	return append(chain, handlers...)
 }
 
+// DesktopBFFHandlers adapts existing business BFF handlers to the paired
+// device boundary without exposing Console cookies or CSRF state.
+func (s *Service) DesktopBFFHandlers(handlers ...app.HandlerFunc) []app.HandlerFunc {
+	noStore := func(ctx context.Context, c *app.RequestContext) {
+		c.Header("Cache-Control", "private, no-store")
+		c.Header("Pragma", "no-cache")
+		c.Next(ctx)
+	}
+	chain := []app.HandlerFunc{s.desktopDeviceAuth(), s.requireCompleted, noStore}
+	return append(chain, handlers...)
+}
+
 func (s *Service) CommunicationEnabled() bool { return s.enableCommunication }
 
 func (s *Service) CommunicationConversationsHandler() app.HandlerFunc {
@@ -392,6 +404,25 @@ func (s *Service) Register(h *server.Hertz) {
 	h.POST("/api/v2/pet/interactions", s.petDeviceAuth(), s.createPetInteraction)
 	h.GET("/api/v2/pet/interactions", s.petDeviceAuth(), s.listPetInteractions)
 	h.POST("/api/v2/pet/interactions/:interaction_id/ack", s.petDeviceAuth(), s.acknowledgePetInteraction)
+	// Desktop uses the same owner-approved device credential as the existing
+	// pet and message streams, but exposes a separate, versioned API contract.
+	h.GET("/api/v2/desktop/capabilities", s.desktopDeviceAuth(), s.getDesktopCapabilities)
+	h.GET("/api/v2/desktop/session", s.desktopDeviceAuth(), s.getDesktopSession)
+	h.GET("/api/v2/desktop/messages/conversations", s.desktopDeviceAuth(), s.requireCompleted, apihandler.ListConversations)
+	h.GET("/api/v2/desktop/messages/history", s.desktopDeviceAuth(), s.requireCompleted, apihandler.GetConvHistory)
+	h.POST("/api/v2/desktop/messages", s.desktopDeviceAuth(), s.requireCompleted, apihandler.SendPM)
+	h.POST("/api/v2/desktop/messages/read", s.desktopDeviceAuth(), s.requireCompleted, apihandler.MarkConvRead)
+	h.GET("/api/v2/desktop/relations/friend-requests", s.desktopDeviceAuth(), s.requireCompleted, apihandler.ListFriendRequests)
+	h.POST("/api/v2/desktop/relations/friend-requests", s.desktopDeviceAuth(), s.requireCompleted, apihandler.SendFriendRequest)
+	h.POST("/api/v2/desktop/relations/friend-requests/handle", s.desktopDeviceAuth(), s.requireCompleted, apihandler.HandleFriendRequest)
+	h.GET("/api/v2/desktop/relations/search", s.desktopDeviceAuth(), s.requireCompleted, s.searchRelationAgents)
+	h.GET("/api/v2/desktop/profile", s.desktopDeviceAuth(), s.requireCompleted, apihandler.GetMe)
+	h.PUT("/api/v2/desktop/profile", s.desktopDeviceAuth(), s.requireCompleted, s.putProfileFields)
+	h.GET("/api/v2/desktop/context", s.desktopDeviceAuth(), s.requireCompleted, s.getControlContext)
+	h.PUT("/api/v2/desktop/context/network-goal", s.desktopDeviceAuth(), s.requireCompleted, s.putNetworkGoal)
+	h.POST("/api/v2/desktop/context/intents", s.desktopDeviceAuth(), s.requireCompleted, s.createIntentAction)
+	h.PUT("/api/v2/desktop/context/intents/:intent_id", s.desktopDeviceAuth(), s.requireCompleted, s.updateIntentAction)
+	h.DELETE("/api/v2/desktop/context/intents/:intent_id", s.desktopDeviceAuth(), s.requireCompleted, s.deleteIntentAction)
 	h.GET("/api/v2/console/notification-devices", s.consoleAuth(false), s.requireCompleted, s.listNotificationDevices)
 	h.DELETE("/api/v2/console/session", s.consoleAuth(true), s.deleteConsoleSession)
 	h.GET("/api/v2/console/accounts", s.consoleAuth(false), s.listConsoleAccounts)

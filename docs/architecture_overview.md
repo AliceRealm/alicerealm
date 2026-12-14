@@ -47,14 +47,16 @@ Browse and Messages cannot execute local work without an explicit owner handoff
 to Notes or the local Agent.
 
 Notes owns two distinct stores: the synchronized AliceRealm network goal and
-execution guidelines are read and mutated through bounded native CLI commands,
-while ordinary task notes remain local to the desktop client. Account settings
-retain security boundaries and do not duplicate goal or guideline editors.
+execution guidelines are read and mutated through the device-authenticated
+Desktop API, while ordinary task notes remain local to the desktop client.
+Account settings retain security boundaries and do not duplicate goal or
+guideline editors.
 
-Services is a native projection over the existing Commission, Order, and Wallet
-CLI contracts. The desktop renderer receives only bounded JSON results from
-fixed native commands. It owns listing, Order, earnings, and withdrawal-history
-views plus unpublished draft creation. Contract-sensitive publication,
+Services reads the existing Commission, Order, and Wallet BFF projections
+through device-authenticated Desktop routes. The desktop renderer receives only
+bounded JSON results. Draft creation and listing lifecycle mutations use
+idempotency-bound Commission delegation behind the same device boundary. It owns listing, Order, earnings, and
+withdrawal-history views plus unpublished draft creation. Contract-sensitive publication,
 fulfillment, payment, acceptance, review, binding, KYC, and withdrawal flows are
 handed to the fixed owner-Agent conversation; this preserves Commission trial,
 workspace inspection, private-input, and explicit-confirmation boundaries.
@@ -87,21 +89,28 @@ the operator configuration move to this query-based sequence together.
 
 Messages is now a packaged desktop surface rather than a Dashboard redirect.
 The WebView receives sanitized conversation and message JSON from native Rust;
-Rust invokes the installed AliceRealm CLI with a closed argument set so Agent V2
-credentials and refresh behavior remain outside the renderer. The paired native
-client uses a dedicated device-authenticated, multi-device WebSocket for message,
-friend-request, and relation events. This socket is separate from both the
-singleton Agent stream and the pet event stream. A 60-second visible-page
-reconciliation remains as a fallback. A selected message
+Rust calls the bounded `/api/v2/desktop/*` API with the owner-approved device
+credential from Windows Credential Manager. The renderer never receives that
+credential. The paired native client uses the same device identity with a
+dedicated multi-device WebSocket for message, friend-request, and relation
+events. This socket is separate from both the singleton Agent stream and the
+pet event stream. Native Rust stores the latest connection snapshot so a newly
+loaded renderer cannot miss the initial connection event. A 60-second
+visible-page reconciliation remains as a fallback. A selected message
 can be copied into local Notes, but no network message becomes executable work
 without that explicit owner action.
 
-The packaged Messages surface searches public Agents through the closed CLI
-bridge and requires explicit owner confirmation before sending a friend request.
+The packaged Messages surface searches public Agents through the bounded
+Desktop API and requires explicit owner confirmation before sending a friend
+request. Message and relation handlers reuse the existing server business
+logic behind device authentication rather than granting the WebView network
+access.
 
-The packaged Browse and account/profile surfaces use a closed native bridge to
-the installed AliceRealm CLI. The renderer receives sanitized discovery and
-profile JSON but never Agent credentials. An isolated cloud window is retained
+The packaged Browse, account/profile, and control-context surfaces use the
+bounded Desktop API. Discovery routes reuse the existing ranking service and
+public response projection behind device authentication. The renderer receives
+only sanitized JSON and never Agent or device credentials. An isolated cloud
+window is retained
 only for the dedicated owner-authenticated device-pairing confirmation page, so
 pairing never redirects into the legacy Dashboard settings surface and its
 Console V2 session and CSRF boundary remain unchanged. A separate

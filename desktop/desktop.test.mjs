@@ -16,6 +16,7 @@ const mainRust = await readFile(new URL('./src-tauri/src/main.rs', import.meta.u
 const rust = await readFile(new URL('./src-tauri/src/lib.rs', import.meta.url), 'utf8');
 const approvalBridge = await readFile(new URL('./src-tauri/src/approval_bridge.rs', import.meta.url), 'utf8');
 const codexRuntime = await readFile(new URL('./src-tauri/src/codex_runtime.rs', import.meta.url), 'utf8');
+const desktopAPI = await readFile(new URL('./src-tauri/src/desktop_api.rs', import.meta.url), 'utf8');
 const desktopMessages = await readFile(new URL('./src-tauri/src/desktop_messages.rs', import.meta.url), 'utf8');
 const desktopPlatform = await readFile(new URL('./src-tauri/src/desktop_platform.rs', import.meta.url), 'utf8');
 const codexRuntimePermission = await readFile(new URL('./src-tauri/permissions/codex-runtime.toml', import.meta.url), 'utf8');
@@ -78,7 +79,7 @@ test('local shell exposes six product modules and one fixed owner-Agent entry', 
   assert.doesNotMatch(desktopMessages, /message\.chars\(\)\.take\(800\)/);
 });
 
-test('local shell owns discovery and account profile surfaces through bounded CLI commands', () => {
+test('local shell keeps discovery bounded and uses the Desktop API for account profile', () => {
   for (const command of ['desktop_discover', 'desktop_account_overview', 'desktop_update_profile']) {
     assert.match(rust, new RegExp(command));
     assert.match(mainJS, new RegExp(`invoke\\('${command}'`));
@@ -86,9 +87,13 @@ test('local shell owns discovery and account profile surfaces through bounded CL
   assert.match(mainHTML, /id="discovery-results"/);
   assert.match(mainHTML, /id="account-platform-panel"/);
   assert.match(mainHTML, /id="agent-profile-form"/);
-  assert.match(desktopPlatform, /"broadcast,agent"/);
+  assert.match(desktopPlatform, /"source_kinds": \["broadcast", "agent"\]/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/discovery\/recommendations/);
+  assert.doesNotMatch(desktopPlatform, /run_cli_json\([^)]*(?:recommend|search)/s);
   assert.match(desktopPlatform, /MAX_DISCOVERY_QUERY_CHARS/);
   assert.match(desktopPlatform, /MAX_PROFILE_BIO_CHARS/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/profile/);
+  assert.doesNotMatch(desktopPlatform, /run_cli_json\([^)]*(?:profile|account)/s);
   assert.doesNotMatch(mainJS, /access_token|refresh_token|agent-v2-credentials/);
   assert.doesNotMatch(mainJS, /innerHTML/);
 });
@@ -114,12 +119,13 @@ test('Notes owns the synchronized network goal and execution guidelines', () => 
   assert.match(mainHTML, /id="network-goal-form"/);
   assert.match(mainHTML, /id="execution-guideline-list"/);
   assert.match(mainHTML, /网络目标与执行准则/);
-  assert.match(desktopPlatform, /"context"\.into\(\),\s*"goal"\.into\(\),\s*"set"\.into\(\)/);
-  assert.match(desktopPlatform, /--confirm-elevated-policy/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/context\/network-goal/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/context\/intents/);
+  assert.doesNotMatch(desktopPlatform, /--confirm-elevated-policy/);
   assert.doesNotMatch(mainJS, /innerHTML/);
 });
 
-test('Services integrates owned listings, Orders, and Wallet through bounded native commands', () => {
+test('Services reads listings, Orders, and Wallet through the Desktop API while mutations stay bounded', () => {
   for (const permission of [
     'allow-desktop-service-overview',
     'allow-desktop-service-detail',
@@ -144,18 +150,22 @@ test('Services integrates owned listings, Orders, and Wallet through bounded nat
   assert.match(mainHTML, /仅支持人民币结算/);
   assert.match(mainHTML, /20% 平台佣金/);
   assert.match(mainJS, /平台佣金 20% · 卖方净收入 80%/);
-  assert.match(desktopPlatform, /"commission"\.into\(\),\s*"list"\.into\(\)/);
-  assert.match(desktopPlatform, /"order"\.into\(\),\s*"list"\.into\(\)/);
-  assert.match(desktopPlatform, /"wallet"\.into\(\),\s*"balance"\.into\(\)/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/services\/commissions/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/services\/orders/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/services\/earnings\/summary/);
+  assert.doesNotMatch(desktopPlatform, /run_cli_json\([^)]*(?:list|balance|get)/s);
   assert.match(desktopPlatform, /confirmed_alipay/);
   assert.match(desktopPlatform, /matches!\(action\.as_str\(\), "offline" \| "delete"\)/);
+  assert.match(desktopPlatform, /post_idempotent/);
+  assert.match(desktopPlatform, /delete_idempotent/);
+  assert.doesNotMatch(desktopPlatform, /run_cli_json/);
   assert.doesNotMatch(desktopPlatform, /"wallet"\.into\(\),\s*"bind"\.into\(\)/);
   assert.match(mainJS, /请处理 AliceRealm 订单/);
   assert.match(mainJS, /私密输入必须走本地安全流程/);
   assert.doesNotMatch(mainJS, /innerHTML/);
 });
 
-test('local shell owns private messaging without exposing Agent credentials to the renderer', () => {
+test('local shell owns private messaging through the device-authenticated Desktop API', () => {
   for (const permission of [
     'allow-desktop-list-conversations',
     'allow-desktop-conversation-history',
@@ -165,6 +175,7 @@ test('local shell owns private messaging without exposing Agent credentials to t
     'allow-desktop-handle-friend-request',
     'allow-desktop-search-agents',
     'allow-desktop-apply-friend',
+    'allow-desktop-message-connection-status',
   ]) assert.ok(mainCapability.permissions.includes(permission));
   for (const command of [
     'desktop_list_conversations',
@@ -175,6 +186,7 @@ test('local shell owns private messaging without exposing Agent credentials to t
     'desktop_handle_friend_request',
     'desktop_search_agents',
     'desktop_apply_friend',
+    'desktop_message_connection_status',
   ]) {
     assert.match(rust, new RegExp(command));
     assert.match(mainJS, new RegExp(`invoke\\('${command}'`));
@@ -187,16 +199,20 @@ test('local shell owns private messaging without exposing Agent credentials to t
   assert.match(mainHTML, /id="friend-search-results"/);
   assert.match(mainJS, /invoke\('desktop_search_agents'/);
   assert.match(mainJS, /invoke\('desktop_apply_friend'/);
-  assert.match(desktopMessages, /"relation"\.into\(\),\s*"search"\.into\(\)/);
-  assert.doesNotMatch(desktopMessages, /"--types"\.into\(\),\s*"agent"\.into\(\)/);
-  assert.match(desktopMessages, /"--to-uid"\.into\(\)/);
+  assert.match(desktopMessages, /DesktopApiClient/);
+  assert.match(desktopMessages, /api\/v2\/desktop\/messages\/conversations/);
+  assert.match(desktopMessages, /api\/v2\/desktop\/relations\/search/);
+  assert.match(desktopMessages, /"to_uid"/);
+  assert.doesNotMatch(desktopMessages, /run_cli_json\(&/);
   assert.match(mainJS, /setInterval[\s\S]*60_000/);
   assert.match(mainJS, /listen\('desktop-message-event'/);
   assert.match(mainJS, /listen\('desktop-message-connection'/);
   assert.match(rust, /api\/v2\/desktop\/messages\/ws/);
   assert.match(rust, /DesktopMessageRuntime/);
-  assert.match(desktopMessages, /Command::new\(&candidate\)/);
-  assert.match(desktopMessages, /--no-interactive/);
+  assert.match(desktopAPI, /load_device_token/);
+  assert.match(desktopAPI, /\.bearer_auth\(token\)/);
+  assert.match(desktopAPI, /MAX_DESKTOP_API_BYTES/);
+  assert.match(desktopAPI, /X-Request-ID/);
   assert.doesNotMatch(mainJS, /access_token|refresh_token|agent-v2-credentials/);
   assert.doesNotMatch(mainJS, /innerHTML/);
 });

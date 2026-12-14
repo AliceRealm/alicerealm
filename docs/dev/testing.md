@@ -245,6 +245,13 @@ native credential isolation, realtime refresh, connection-state recovery, and
 expired-login recovery. Real two-account delivery and deployed WebSocket
 reconnection remain environment acceptance checks, not fixture E2E coverage.
 
+Desktop Device API authentication and capability contracts are covered in
+`api/consolev2`. Native Rust tests cover current and legacy response envelopes,
+bounded responses, and renderer-safe errors. The structural desktop suite
+asserts that discovery, message, relation, profile, control-context, and
+Services commands use the device-authenticated Desktop API. The legacy CLI
+bridge is absent from the packaged desktop runtime.
+
 Publish persistence has colocated failure, cancellation and own-listing tests
 in `rpc/item`. Native PostgreSQL tests also exercise competing dispatchers,
 Redis failures, lost SQL acknowledgements, interrupted cleanup, legacy ownership

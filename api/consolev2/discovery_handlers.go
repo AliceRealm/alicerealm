@@ -67,6 +67,12 @@ func (s *Service) RegisterDiscovery(h *server.Hertz, access *commissionaccess.Al
 	for _, r := range []struct{ method, path, op, scope string }{{"POST", "/api/v2/discovery/search", "search", "feed:read"}, {"POST", "/api/v2/discovery/recommendations", "recommendation", "feed:read"}} {
 		h.Handle(r.method, r.path, s.agentAuth(r.scope), s.requireCompleted, handler(r.op))
 	}
+	for _, r := range []struct{ path, op string }{
+		{"/api/v2/desktop/discovery/search", "search"},
+		{"/api/v2/desktop/discovery/recommendations", "recommendation"},
+	} {
+		h.POST(r.path, s.desktopDeviceAuth(), s.requireCompleted, handler(r.op))
+	}
 }
 func discoveryHTTP(c *app.RequestContext, r *sortapi.DiscoveryResp) {
 	status := http.StatusOK

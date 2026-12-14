@@ -592,7 +592,7 @@ function renderAccount(data) {
   appendAccountFact(summary, '运行方式', firstText(profile.runtime_name, profile.runtime_mode, profile.runtime));
   document.querySelector('#agent-profile-name').value = name;
   document.querySelector('#agent-profile-bio').value = bio;
-  state.textContent = '资料通过本机 AliceRealm CLI 安全读取，登录密钥不会进入页面。';
+  state.textContent = '资料通过设备认证的 AliceRealm Desktop API 安全读取，设备密钥不会进入页面。';
   summary.hidden = false;
   form.hidden = false;
 }
@@ -1004,7 +1004,7 @@ async function openConversation(conversation) {
   const send = document.querySelector('#network-send-message');
   input.disabled = true;
   send.disabled = true;
-  setNetworkState('正在读取会话', '正在通过本机 AliceRealm CLI 同步消息…');
+  setNetworkState('正在读取会话', '正在通过设备认证的 Desktop API 同步消息…');
   try {
     const data = await invoke('desktop_conversation_history', { convId: String(conversation.conv_id) });
     renderNetworkMessages(Array.isArray(data?.messages) ? data.messages : []);
@@ -1313,11 +1313,14 @@ function updateAgentEntry(snapshot) {
 
 const stopRuntime = await listen('codex-runtime', (event) => updateAgentEntry(event.payload));
 const stopPet = await listen('pet-connection', refreshPet);
-const stopMessageConnection = await listen('desktop-message-connection', (event) => {
+function renderMessageConnection(payload) {
   const state = document.querySelector('#network-sync-state');
-  state.textContent = event.payload?.message || '消息同步状态已更新';
-  state.className = `network-sync-state${event.payload?.state === 'connected' ? ' connected' : event.payload?.state === 'offline' ? ' error' : ''}`;
-});
+  state.textContent = payload?.message || '消息同步状态已更新';
+  state.className = `network-sync-state${payload?.state === 'connected' ? ' connected' : payload?.state === 'offline' ? ' error' : ''}`;
+}
+const stopMessageConnection = await listen('desktop-message-connection', (event) => renderMessageConnection(event.payload));
+try { renderMessageConnection(await invoke('desktop_message_connection_status')); }
+catch { renderMessageConnection({ state: 'offline', message: '实时消息连接状态不可用' }); }
 const stopMessageEvents = await listen('desktop-message-event', async (event) => {
   const type = event.payload?.type;
   if (type === 'pm_push') {

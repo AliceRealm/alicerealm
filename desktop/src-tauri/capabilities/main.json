@@ -16,6 +16,7 @@
     "allow-desktop-handle-friend-request",
     "allow-desktop-search-agents",
     "allow-desktop-apply-friend",
+    "allow-desktop-message-connection-status",
     "allow-desktop-discover",
     "allow-desktop-account-overview",
     "allow-desktop-update-profile",

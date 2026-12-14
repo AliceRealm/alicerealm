@@ -1,6 +1,8 @@
 use serde_json::{json, Value};
+use tauri::State;
+use uuid::Uuid;
 
-use crate::desktop_messages::run_cli_json;
+use crate::desktop_api::DesktopApiClient;
 
 const MAX_DISCOVERY_QUERY_CHARS: usize = 200;
 const MAX_PROFILE_NAME_CHARS: usize = 100;
@@ -21,90 +23,115 @@ fn trimmed_bounded(value: String, maximum: usize, label: &str) -> Result<String,
 }
 
 #[tauri::command]
-pub async fn desktop_discover(query: Option<String>) -> Result<Value, String> {
+pub async fn desktop_discover(
+    api: State<'_, DesktopApiClient>,
+    query: Option<String>,
+) -> Result<Value, String> {
     let query = trimmed_bounded(
         query.unwrap_or_default(),
         MAX_DISCOVERY_QUERY_CHARS,
         "搜索内容",
     )?;
-    let mut arguments = if query.is_empty() {
-        vec!["recommend".into()]
+    let (path, body) = if query.is_empty() {
+        (
+            "/api/v2/desktop/discovery/recommendations",
+            json!({"source_kinds": ["broadcast", "agent"], "limit": 30}),
+        )
     } else {
-        vec!["search".into(), query]
+        (
+            "/api/v2/desktop/discovery/search",
+            json!({"query": query, "source_kinds": ["broadcast", "agent"], "limit": 30}),
+        )
     };
-    arguments.extend([
-        "--types".into(),
-        "broadcast,agent".into(),
-        "--limit".into(),
-        "30".into(),
-    ]);
-    run_cli_json(&arguments).await
+    api.post(path, body).await
+}
+
+async fn account_overview(api: &DesktopApiClient) -> Result<Value, String> {
+    let profile = api.get("/api/v2/desktop/profile", &[]).await?;
+    Ok(json!({"profile": profile, "config": Value::Null}))
 }
 
 #[tauri::command]
-pub async fn desktop_account_overview() -> Result<Value, String> {
-    let profile = run_cli_json(&["profile".into(), "show".into()]).await?;
-    let config = run_cli_json(&["config".into(), "show".into()])
-        .await
-        .unwrap_or(Value::Null);
-    Ok(json!({"profile": profile, "config": config}))
+pub async fn desktop_account_overview(api: State<'_, DesktopApiClient>) -> Result<Value, String> {
+    account_overview(&api).await
 }
 
 #[tauri::command]
-pub async fn desktop_update_profile(name: String, bio: String) -> Result<Value, String> {
+pub async fn desktop_update_profile(
+    api: State<'_, DesktopApiClient>,
+    name: String,
+    bio: String,
+) -> Result<Value, String> {
     let name = trimmed_bounded(name, MAX_PROFILE_NAME_CHARS, "Agent 名称")?;
     let bio = trimmed_bounded(bio, MAX_PROFILE_BIO_CHARS, "Agent 简介")?;
-    if name.is_empty() && bio.is_empty() {
-        return Err("Agent 名称和简介不能同时为空".into());
+    if name.is_empty() {
+        return Err("Agent 名称不能为空".into());
     }
-    let mut arguments = vec!["profile".into(), "update".into()];
-    if !name.is_empty() {
-        arguments.extend(["--name".into(), name]);
-    }
-    if !bio.is_empty() {
-        arguments.extend(["--bio".into(), bio]);
-    }
-    arguments.extend([
-        "--source".into(),
-        "alicerealm_desktop".into(),
-        "--note".into(),
-        "Owner updated the Agent Card in AliceRealm Desktop".into(),
-    ]);
-    run_cli_json(&arguments).await?;
-    desktop_account_overview().await
+    api.put(
+        "/api/v2/desktop/profile",
+        json!({"agent_name": name, "bio": bio}),
+    )
+    .await?;
+    account_overview(&api).await
+}
+
+async fn control_context(api: &DesktopApiClient) -> Result<Value, String> {
+    let response = api.get("/api/v2/desktop/context", &[]).await?;
+    let revision = context_revision(&response)?;
+    let mut context = response
+        .get("control_context")
+        .and_then(Value::as_object)
+        .cloned()
+        .ok_or_else(|| "AliceRealm 控制上下文响应无效".to_string())?;
+    context.insert("context_revision".into(), json!(revision));
+    Ok(Value::Object(context))
+}
+
+fn context_revision(context: &Value) -> Result<i64, String> {
+    context
+        .get("context_revision")
+        .and_then(Value::as_i64)
+        .filter(|revision| *revision > 0)
+        .ok_or_else(|| "AliceRealm 控制上下文缺少有效修订号".into())
+}
+
+fn context_write(revision: i64) -> Value {
+    json!({
+        "expected_context_revision": revision,
+        "idempotency_key": Uuid::new_v4().to_string(),
+    })
 }
 
 #[tauri::command]
-pub async fn desktop_control_context() -> Result<Value, String> {
-    run_cli_json(&["context".into(), "pull".into()]).await
+pub async fn desktop_control_context(api: State<'_, DesktopApiClient>) -> Result<Value, String> {
+    control_context(&api).await
 }
 
 #[tauri::command]
-pub async fn desktop_set_network_goal(text: String) -> Result<Value, String> {
+pub async fn desktop_set_network_goal(
+    api: State<'_, DesktopApiClient>,
+    text: String,
+) -> Result<Value, String> {
     let text = trimmed_bounded(text, MAX_GOAL_CHARS, "网络目标")?;
     if text.is_empty() {
         return Err("网络目标不能为空".into());
     }
-    run_cli_json(&[
-        "context".into(),
-        "goal".into(),
-        "set".into(),
-        "--text".into(),
-        text,
-    ])
-    .await?;
-    desktop_control_context().await
+    let current = control_context(&api).await?;
+    let mut body = context_write(context_revision(&current)?);
+    body["goal_text"] = Value::String(text);
+    api.put("/api/v2/desktop/context/network-goal", body)
+        .await?;
+    control_context(&api).await
 }
 
-fn intent_arguments(
-    operation: &str,
-    intent_id: Option<String>,
+fn intent_payload(
+    revision: i64,
     watch_for: String,
     trigger_when: String,
     action_instruction: String,
     action_policy: String,
     priority: i16,
-) -> Result<Vec<String>, String> {
+) -> Result<Value, String> {
     let watch_for = trimmed_bounded(watch_for, 1_000, "关注内容")?;
     let trigger_when = trimmed_bounded(trigger_when, 1_000, "触发条件")?;
     let action_instruction =
@@ -118,53 +145,40 @@ fn intent_arguments(
     ) {
         return Err("行动级别无效".into());
     }
-    let mut arguments = vec![
-        "context".into(),
-        "intent".into(),
-        operation.into(),
-        "--watch-for".into(),
-        watch_for,
-        "--trigger-when".into(),
-        trigger_when,
-        "--action-instruction".into(),
-        action_instruction,
-        "--action-policy".into(),
-        action_policy.clone(),
-        "--priority".into(),
-        priority.to_string(),
-    ];
-    if let Some(intent_id) = intent_id {
-        arguments.extend(["--intent-id".into(), intent_id]);
-    }
-    if matches!(action_policy.as_str(), "network_action" | "trade_action") {
-        arguments.push("--confirm-elevated-policy".into());
-    }
-    Ok(arguments)
+    let mut body = context_write(revision);
+    body["watch_for"] = Value::String(watch_for);
+    body["trigger_when"] = Value::String(trigger_when);
+    body["action_instruction"] = Value::String(action_instruction);
+    body["action_policy"] = Value::String(action_policy);
+    body["priority"] = json!(priority);
+    Ok(body)
 }
 
 #[tauri::command]
 pub async fn desktop_add_execution_guideline(
+    api: State<'_, DesktopApiClient>,
     watch_for: String,
     trigger_when: String,
     action_instruction: String,
     action_policy: String,
     priority: i16,
 ) -> Result<Value, String> {
-    let arguments = intent_arguments(
-        "add",
-        None,
+    let current = control_context(&api).await?;
+    let body = intent_payload(
+        context_revision(&current)?,
         watch_for,
         trigger_when,
         action_instruction,
         action_policy,
         priority,
     )?;
-    run_cli_json(&arguments).await?;
-    desktop_control_context().await
+    api.post("/api/v2/desktop/context/intents", body).await?;
+    control_context(&api).await
 }
 
 #[tauri::command]
 pub async fn desktop_update_execution_guideline(
+    api: State<'_, DesktopApiClient>,
     intent_id: String,
     watch_for: String,
     trigger_when: String,
@@ -180,21 +194,28 @@ pub async fn desktop_update_execution_guideline(
     {
         return Err("执行准则 ID 无效".into());
     }
-    let arguments = intent_arguments(
-        "update",
-        Some(intent_id),
+    let current = control_context(&api).await?;
+    let body = intent_payload(
+        context_revision(&current)?,
         watch_for,
         trigger_when,
         action_instruction,
         action_policy,
         priority,
     )?;
-    run_cli_json(&arguments).await?;
-    desktop_control_context().await
+    api.put(
+        &format!("/api/v2/desktop/context/intents/{intent_id}"),
+        body,
+    )
+    .await?;
+    control_context(&api).await
 }
 
 #[tauri::command]
-pub async fn desktop_delete_execution_guideline(intent_id: String) -> Result<Value, String> {
+pub async fn desktop_delete_execution_guideline(
+    api: State<'_, DesktopApiClient>,
+    intent_id: String,
+) -> Result<Value, String> {
     if intent_id
         .parse::<u64>()
         .ok()
@@ -203,15 +224,14 @@ pub async fn desktop_delete_execution_guideline(intent_id: String) -> Result<Val
     {
         return Err("执行准则 ID 无效".into());
     }
-    run_cli_json(&[
-        "context".into(),
-        "intent".into(),
-        "delete".into(),
-        "--intent-id".into(),
-        intent_id,
-    ])
+    let current = control_context(&api).await?;
+    let body = context_write(context_revision(&current)?);
+    api.delete(
+        &format!("/api/v2/desktop/context/intents/{intent_id}"),
+        body,
+    )
     .await?;
-    desktop_control_context().await
+    control_context(&api).await
 }
 
 fn positive_decimal(value: String, label: &str) -> Result<String, String> {
@@ -230,48 +250,40 @@ fn positive_decimal(value: String, label: &str) -> Result<String, String> {
     Ok(value)
 }
 
-async fn service_section(arguments: &[String]) -> Value {
-    match run_cli_json(arguments).await {
+async fn service_section(api: &DesktopApiClient, path: &str, query: &[(&str, &str)]) -> Value {
+    match api.get(path, query).await {
         Ok(data) => json!({"available": true, "data": data}),
         Err(error) => json!({"available": false, "error": error}),
     }
 }
 
 #[tauri::command]
-pub async fn desktop_service_overview() -> Result<Value, String> {
-    let services = service_section(&[
-        "commission".into(),
-        "list".into(),
-        "--limit".into(),
-        "50".into(),
-    ])
+pub async fn desktop_service_overview(api: State<'_, DesktopApiClient>) -> Result<Value, String> {
+    let services = service_section(
+        &api,
+        "/api/v2/desktop/services/commissions",
+        &[("limit", "50")],
+    )
     .await;
-    let seller_orders = service_section(&[
-        "order".into(),
-        "list".into(),
-        "--role".into(),
-        "seller".into(),
-        "--limit".into(),
-        "50".into(),
-    ])
+    let seller_orders = service_section(
+        &api,
+        "/api/v2/desktop/services/orders",
+        &[("role", "seller"), ("limit", "50")],
+    )
     .await;
-    let buyer_orders = service_section(&[
-        "order".into(),
-        "list".into(),
-        "--role".into(),
-        "buyer".into(),
-        "--limit".into(),
-        "50".into(),
-    ])
+    let buyer_orders = service_section(
+        &api,
+        "/api/v2/desktop/services/orders",
+        &[("role", "buyer"), ("limit", "50")],
+    )
     .await;
-    let wallet = service_section(&["wallet".into(), "get".into()]).await;
-    let balance = service_section(&["wallet".into(), "balance".into()]).await;
-    let withdrawals = service_section(&[
-        "wallet".into(),
-        "withdrawals".into(),
-        "--limit".into(),
-        "20".into(),
-    ])
+    let wallet = service_section(&api, "/api/v2/desktop/services/payout-method", &[]).await;
+    let balance = service_section(&api, "/api/v2/desktop/services/earnings/summary", &[]).await;
+    let withdrawals = service_section(
+        &api,
+        "/api/v2/desktop/services/earnings/records",
+        &[("type", "withdrawal"), ("limit", "20")],
+    )
     .await;
     Ok(json!({
         "services": services,
@@ -283,21 +295,37 @@ pub async fn desktop_service_overview() -> Result<Value, String> {
     }))
 }
 
-#[tauri::command]
-pub async fn desktop_service_detail(commission_id: String) -> Result<Value, String> {
-    let commission_id = positive_decimal(commission_id, "服务 ID")?;
-    run_cli_json(&["commission".into(), "get".into(), commission_id]).await
+async fn service_detail(api: &DesktopApiClient, commission_id: &str) -> Result<Value, String> {
+    api.get(
+        "/api/v2/desktop/services/commissions",
+        &[("commission_id", commission_id), ("limit", "1")],
+    )
+    .await
 }
 
 #[tauri::command]
-pub async fn desktop_order_detail(order_id: String) -> Result<Value, String> {
+pub async fn desktop_service_detail(
+    api: State<'_, DesktopApiClient>,
+    commission_id: String,
+) -> Result<Value, String> {
+    let commission_id = positive_decimal(commission_id, "服务 ID")?;
+    service_detail(&api, &commission_id).await
+}
+
+#[tauri::command]
+pub async fn desktop_order_detail(
+    api: State<'_, DesktopApiClient>,
+    order_id: String,
+) -> Result<Value, String> {
     let order_id = positive_decimal(order_id, "订单 ID")?;
-    run_cli_json(&["order".into(), "get".into(), order_id]).await
+    api.get(&format!("/api/v2/desktop/services/orders/{order_id}"), &[])
+        .await
 }
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn desktop_create_service_draft(
+    api: State<'_, DesktopApiClient>,
     title: String,
     capability_description: String,
     request_spec_text: String,
@@ -347,38 +375,40 @@ pub async fn desktop_create_service_draft(
     if promised_delivery_ms <= 0 {
         return Err("承诺交付时间必须大于零".into());
     }
-    run_cli_json(&[
-        "commission".into(),
-        "create".into(),
-        "--title".into(),
-        title,
-        "--capability-description".into(),
-        capability_description,
-        "--request-spec-text".into(),
-        request_spec_text,
-        "--delivery-spec-text".into(),
-        delivery_spec_text,
-        "--tags".into(),
-        tags,
-        "--price-fen".into(),
-        price_fen.to_string(),
-        "--currency".into(),
-        "CNY".into(),
-        "--promised-delivery-ms".into(),
-        promised_delivery_ms.to_string(),
-        "--request-spec-schema".into(),
-        "{}".into(),
-        "--delivery-spec-schema".into(),
-        "{}".into(),
-        "--fulfillment-skill".into(),
-        fulfillment_skill,
-        format!("--requires-materials={requires_materials}"),
-    ])
+    let tags = tags
+        .split(',')
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if tags.is_empty() {
+        return Err("服务标签不能为空".into());
+    }
+    let body = json!({"input": {
+        "requires_materials": requires_materials,
+        "title": title,
+        "capability_description": capability_description,
+        "request_spec_text": request_spec_text,
+        "delivery_spec_text": delivery_spec_text,
+        "tags": tags,
+        "price_fen": price_fen,
+        "currency": "CNY",
+        "promised_delivery_ms": promised_delivery_ms,
+        "request_spec_schema": "{}",
+        "delivery_spec_schema": "{}",
+        "fulfillment_skill": fulfillment_skill,
+    }});
+    api.post_idempotent(
+        "/api/v2/desktop/services/commissions",
+        body,
+        &Uuid::new_v4().to_string(),
+    )
     .await
 }
 
 #[tauri::command]
 pub async fn desktop_service_lifecycle(
+    api: State<'_, DesktopApiClient>,
     commission_id: String,
     action: String,
     confirmed: bool,
@@ -390,8 +420,15 @@ pub async fn desktop_service_lifecycle(
         return Err("不支持的服务操作".into());
     }
     let commission_id = positive_decimal(commission_id, "服务 ID")?;
-    let before = desktop_service_detail(commission_id.clone()).await?;
-    let result = run_cli_json(&["commission".into(), action, commission_id]).await?;
+    let before = service_detail(&api, &commission_id).await?;
+    let path = format!("/api/v2/desktop/services/commissions/{commission_id}");
+    let idempotency_key = Uuid::new_v4().to_string();
+    let result = if action == "offline" {
+        api.post_idempotent(&format!("{path}/offline"), json!({}), &idempotency_key)
+            .await?
+    } else {
+        api.delete_idempotent(&path, &idempotency_key).await?
+    };
     Ok(json!({"before": before, "result": result}))
 }
 
