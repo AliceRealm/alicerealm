@@ -667,12 +667,36 @@ function renderAccount(data) {
   form.hidden = false;
 }
 
+function renderAccountAgents(data) {
+  const select = document.querySelector('#account-agent-select');
+  const state = document.querySelector('#account-agent-selector-state');
+  if (!select) return;
+  const agents = Array.isArray(data?.agents) ? data.agents : [];
+  const active = String(data?.active_agent_id || '');
+  select.replaceChildren();
+  for (const agent of agents) {
+    const option = new Option(`${agent.agent_name || 'AliceRealm Agent'} · ${agent.agent_id}`, String(agent.agent_id));
+    option.selected = String(agent.agent_id) === active;
+    select.append(option);
+  }
+  select.disabled = agents.length < 2;
+  if (!agents.length) {
+    select.append(new Option('当前账号暂无已授权 Agent', ''));
+    state.textContent = '请先在账号管理中授权一个执行 Agent。';
+  } else if (agents.length === 1) {
+    state.textContent = '当前账号只有一个已授权 Agent。';
+  } else {
+    state.textContent = '切换后将重新建立消息、浏览和桌宠连接。';
+  }
+}
+
 async function loadAccount() {
   if (accountLoading) return;
   accountLoading = true;
   document.querySelector('#account-platform-state').textContent = '正在读取账号资料…';
   try {
     renderAccount(await invoke('desktop_account_overview'));
+    renderAccountAgents(await invoke('desktop_account_agents'));
     accountLoaded = true;
   } catch (error) {
     document.querySelector('#account-platform-state').textContent = `账号资料读取失败：${error}`;
@@ -1370,6 +1394,23 @@ function showPetSettings() {
   showModule('pet');
   petSettingsFrame.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
+
+document.querySelector('#account-agent-select').addEventListener('change', async (event) => {
+  const agentId = event.currentTarget.value;
+  if (!agentId) return;
+  const select = event.currentTarget;
+  const state = document.querySelector('#account-agent-selector-state');
+  select.disabled = true;
+  state.textContent = '正在切换执行 Agent…';
+  try {
+    await invoke('desktop_select_account_agent', { agentId });
+    state.textContent = 'Agent 已切换，正在重新连接…';
+    window.setTimeout(() => window.location.reload(), 250);
+  } catch (error) {
+    state.textContent = `Agent 切换失败：${String(error)}`;
+    select.disabled = false;
+  }
+});
 
 document.querySelector('#rebind-account').addEventListener('click', authorizeCurrentDevice);
 document.querySelector('#open-pet-settings').addEventListener('click', showPetSettings);

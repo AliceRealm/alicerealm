@@ -158,6 +158,13 @@
           <section id="account-platform-panel" class="account-platform-panel" hidden>
             <div id="account-platform-state" class="account-platform-state">正在读取账号资料…</div>
             <div id="account-platform-summary" class="account-platform-summary" hidden></div>
+            <div class="account-agent-selector">
+              <label for="account-agent-select">当前执行 Agent</label>
+              <select id="account-agent-select" disabled>
+                <option value="">正在读取账号可用 Agent…</option>
+              </select>
+              <small id="account-agent-selector-state">Agent 只来自当前账号的授权列表。</small>
+            </div>
             <div class="identity-binding-note">
               <strong>桌面 App 只绑定一个 AliceRealm 网络账号</strong>
               <span>Codex、WorkBuddy 等其他本地 Agent 可以作为运行时接入，但不会自动切换或合并账号。重新授权设备时，请在网页中明确选择要绑定的账号。</span>
