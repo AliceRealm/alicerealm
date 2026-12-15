@@ -73,7 +73,7 @@ async function installTauriMock(page) {
         withdrawals: { available: true, data: { withdrawals: [] } },
       },
       desktop_approval_requests: fixture.approvals,
-      desktop_update_status: { current_version: '0.2.8', latest_version: '0.2.8', available: false },
+      desktop_update_status: { current_version: '0.2.9', latest_version: '0.2.9', available: false },
       desktop_agent_link_status: { connected: true, status: 'ready', agent_label: 'Alice' },
       desktop_agent_hook_status: { installed: true, command: 'alicerealm agent-event' },
       get_desktop_pet_preferences: { pet_id: 'alice', size: 'medium', motion: 'full', speed: 1, agent_link_enabled: true, agent_idle_timeout_seconds: 90, completion_alerts: true, do_not_disturb: false },
@@ -379,7 +379,7 @@ test('bridges embedded settings and handles an explicit permission denial', asyn
   await expect(settings.locator('#approval-count')).toHaveText('1 项待确认');
   await settings.getByRole('button', { name: '拒绝' }).click();
   await expect(settings.locator('#approval-list')).toContainText('已拒绝');
-  await expect(settings.locator('#version-badge')).toContainText('0.2.8');
+  await expect(settings.locator('#version-badge')).toContainText('0.2.9');
 });
 
 test('shows actionable Codex missing and signed-out failures', async ({ page }) => {
