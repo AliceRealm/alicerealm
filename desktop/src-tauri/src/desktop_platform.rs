@@ -62,6 +62,22 @@ pub async fn desktop_account_agents(api: State<'_, DesktopApiClient>) -> Result<
 }
 
 #[tauri::command]
+pub async fn desktop_select_account_agent(
+    api: State<'_, DesktopApiClient>,
+    agent_id: String,
+) -> Result<Value, String> {
+    let agent_id = trimmed_bounded(agent_id, 32, "Agent ID")?;
+    if agent_id.is_empty() || !agent_id.chars().all(|character| character.is_ascii_digit()) {
+        return Err("Agent ID 无效".into());
+    }
+    api.post(
+        &format!("/api/v2/desktop/account/agents/{agent_id}/select"),
+        Value::Null,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn desktop_update_profile(
     api: State<'_, DesktopApiClient>,
     name: String,

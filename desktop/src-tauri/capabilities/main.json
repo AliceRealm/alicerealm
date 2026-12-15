@@ -20,6 +20,7 @@
     "allow-desktop-discover",
     "allow-desktop-account-overview",
     "allow-desktop-account-agents",
+    "allow-desktop-select-account-agent",
     "allow-desktop-update-profile",
     "allow-desktop-control-context",
     "allow-desktop-set-network-goal",

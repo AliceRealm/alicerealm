@@ -185,6 +185,25 @@ func (s *Store) RevokeDevice(ctx context.Context, agentID int64, deviceID string
 	return nil
 }
 
+// ReassignDevice changes the active Agent for an already authenticated
+// device. Callers must prove the current Agent owns the device; account-level
+// authorization is enforced by the API layer before this method is called.
+func (s *Store) ReassignDevice(ctx context.Context, deviceID string, currentAgentID, targetAgentID int64) error {
+	if deviceID == "" || currentAgentID <= 0 || targetAgentID <= 0 {
+		return ErrInvalid
+	}
+	result := s.db.WithContext(ctx).Model(&Device{}).
+		Where("device_id = ? AND agent_id = ? AND status = 1 AND revoked_at IS NULL", deviceID, currentAgentID).
+		Update("agent_id", targetAgentID)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) AuthenticateDevice(ctx context.Context, token string) (Device, error) {
 	if !strings.HasPrefix(token, DeviceTokenPrefix) || len(token) != len(DeviceTokenPrefix)+64 {
 		return Device{}, ErrUnauthorized

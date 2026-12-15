@@ -14,6 +14,11 @@ description = "Allows the packaged AliceRealm shell to list only the Agents appr
 commands.allow = ["desktop_account_agents"]
 
 [[permission]]
+identifier = "allow-desktop-select-account-agent"
+description = "Allows the owner to select an Agent already approved for the signed-in AliceRealm account."
+commands.allow = ["desktop_select_account_agent"]
+
+[[permission]]
 identifier = "allow-desktop-update-profile"
 description = "Allows the owner to update the active public Agent name and bio through the device-authenticated Desktop API."
 commands.allow = ["desktop_update_profile"]

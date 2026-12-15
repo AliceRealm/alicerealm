@@ -106,8 +106,12 @@ test('local shell keeps discovery bounded and uses the Desktop API for account p
   assert.match(desktopPlatform, /\/api\/v2\/desktop\/profile/);
   assert.match(desktopPlatform, /desktop_account_agents/);
   assert.match(desktopPlatform, /\/api\/v2\/desktop\/account\/agents/);
+  assert.match(desktopPlatform, /desktop_select_account_agent/);
+  assert.match(desktopPlatform, /\/api\/v2\/desktop\/account\/agents\/\{agent_id\}\/select/);
   assert.match(rust, /desktop_platform::desktop_account_agents/);
+  assert.match(rust, /desktop_platform::desktop_select_account_agent/);
   assert.ok(mainCapability.permissions.includes('allow-desktop-account-agents'));
+  assert.ok(mainCapability.permissions.includes('allow-desktop-select-account-agent'));
   assert.doesNotMatch(desktopPlatform, /run_cli_json\([^)]*(?:profile|account)/s);
   assert.doesNotMatch(mainJS, /access_token|refresh_token|agent-v2-credentials/);
   assert.doesNotMatch(mainJS, /innerHTML/);

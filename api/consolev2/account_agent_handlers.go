@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"gorm.io/gorm"
@@ -62,4 +63,32 @@ func (s *Service) listDesktopAccountAgents(ctx context.Context, c *app.RequestCo
 		"agents":     agents,
 		"active_agent_id": strconv.FormatInt(device.AgentID, 10),
 	})
+}
+
+func (s *Service) selectDesktopAccountAgent(ctx context.Context, c *app.RequestContext) {
+	device, ok := desktopDevice(c)
+	if !ok {
+		fail(c, http.StatusUnauthorized, "DESKTOP_DEVICE_AUTH_REQUIRED", "desktop device session is unavailable", nil)
+		return
+	}
+	targetID, err := strconv.ParseInt(strings.TrimSpace(c.Param("agent_id")), 10, 64)
+	if err != nil || targetID <= 0 {
+		fail(c, http.StatusBadRequest, "DESKTOP_AGENT_INVALID", "agent_id is invalid", nil)
+		return
+	}
+	var allowed int64
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT aa.agent_id
+		FROM alice_account_agents current_link
+		JOIN alice_account_agents aa ON aa.account_id = current_link.account_id
+		WHERE current_link.agent_id = ? AND current_link.status = 'approved'
+		  AND aa.agent_id = ? AND aa.status = 'approved'`, device.AgentID, targetID).Scan(&allowed).Error; err != nil || allowed != targetID {
+		fail(c, http.StatusForbidden, "DESKTOP_AGENT_NOT_APPROVED", "the target Agent is not approved for this account", nil)
+		return
+	}
+	if err := s.petStore().ReassignDevice(ctx, device.DeviceID, device.AgentID, targetID); err != nil {
+		fail(c, http.StatusConflict, "DESKTOP_AGENT_SELECT_FAILED", "the desktop Agent could not be selected", nil)
+		return
+	}
+	reply(c, http.StatusOK, map[string]string{"active_agent_id": strconv.FormatInt(targetID, 10)})
 }
