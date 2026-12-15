@@ -17,6 +17,30 @@ type desktopAccountAgent struct {
 	Status    string `json:"status"`
 }
 
+type desktopAccount struct {
+	AccountID int64  `gorm:"column:account_id"`
+	Email     string `gorm:"column:email"`
+}
+
+// desktopAccountForAgent resolves the account subject independently from the
+// currently selected executor Agent. This keeps account-owned data stable
+// when the desktop switches between approved Agents.
+func (s *Service) desktopAccountForAgent(ctx context.Context, agentID int64) (desktopAccount, error) {
+	var account desktopAccount
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT a.account_id, a.email
+		FROM alice_accounts a
+		JOIN alice_account_agents aa ON aa.account_id = a.account_id
+		WHERE aa.agent_id = ? AND aa.status = 'approved'`, agentID).Scan(&account).Error
+	if err != nil {
+		return desktopAccount{}, err
+	}
+	if account.AccountID == 0 {
+		return desktopAccount{}, gorm.ErrRecordNotFound
+	}
+	return account, nil
+}
+
 // listDesktopAccountAgents is the first account-centric compatibility
 // endpoint. It resolves the account through the authenticated device's
 // current Agent, then returns only Agents explicitly approved for that
@@ -27,15 +51,8 @@ func (s *Service) listDesktopAccountAgents(ctx context.Context, c *app.RequestCo
 		fail(c, http.StatusUnauthorized, "DESKTOP_DEVICE_AUTH_REQUIRED", "desktop device session is unavailable", nil)
 		return
 	}
-	var account struct {
-		AccountID int64  `gorm:"column:account_id"`
-		Email     string `gorm:"column:email"`
-	}
-	if err := s.db.WithContext(ctx).Raw(`
-		SELECT a.account_id, a.email
-		FROM alice_accounts a
-		JOIN alice_account_agents aa ON aa.account_id = a.account_id
-		WHERE aa.agent_id = ? AND aa.status = 'approved'`, device.AgentID).Scan(&account).Error; err != nil {
+	account, err := s.desktopAccountForAgent(ctx, device.AgentID)
+	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			fail(c, http.StatusNotFound, "DESKTOP_ACCOUNT_NOT_FOUND", "the device Agent is not linked to an AliceRealm account", nil)
 			return
