@@ -57,6 +57,11 @@ pub async fn desktop_account_overview(api: State<'_, DesktopApiClient>) -> Resul
 }
 
 #[tauri::command]
+pub async fn desktop_account_agents(api: State<'_, DesktopApiClient>) -> Result<Value, String> {
+    api.get("/api/v2/desktop/account/agents", &[]).await
+}
+
+#[tauri::command]
 pub async fn desktop_update_profile(
     api: State<'_, DesktopApiClient>,
     name: String,

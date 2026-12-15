@@ -408,6 +408,7 @@ func (s *Service) Register(h *server.Hertz) {
 	// pet and message streams, but exposes a separate, versioned API contract.
 	h.GET("/api/v2/desktop/capabilities", s.desktopDeviceAuth(), s.getDesktopCapabilities)
 	h.GET("/api/v2/desktop/session", s.desktopDeviceAuth(), s.getDesktopSession)
+	h.GET("/api/v2/desktop/account/agents", s.desktopDeviceAuth(), s.requireCompleted, s.listDesktopAccountAgents)
 	h.GET("/api/v2/desktop/messages/conversations", s.desktopDeviceAuth(), s.requireCompleted, apihandler.ListConversations)
 	h.GET("/api/v2/desktop/messages/history", s.desktopDeviceAuth(), s.requireCompleted, apihandler.GetConvHistory)
 	h.POST("/api/v2/desktop/messages", s.desktopDeviceAuth(), s.requireCompleted, apihandler.SendPM)

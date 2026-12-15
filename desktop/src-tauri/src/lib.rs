@@ -1125,6 +1125,7 @@ pub fn run() {
             desktop_message_connection_status,
             desktop_platform::desktop_discover,
             desktop_platform::desktop_account_overview,
+            desktop_platform::desktop_account_agents,
             desktop_platform::desktop_update_profile,
             desktop_platform::desktop_control_context,
             desktop_platform::desktop_set_network_goal,

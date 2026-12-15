@@ -9,6 +9,11 @@ description = "Allows the packaged AliceRealm shell to read the active Agent pro
 commands.allow = ["desktop_account_overview"]
 
 [[permission]]
+identifier = "allow-desktop-account-agents"
+description = "Allows the packaged AliceRealm shell to list only the Agents approved for the signed-in AliceRealm account."
+commands.allow = ["desktop_account_agents"]
+
+[[permission]]
 identifier = "allow-desktop-update-profile"
 description = "Allows the owner to update the active public Agent name and bio through the device-authenticated Desktop API."
 commands.allow = ["desktop_update_profile"]
