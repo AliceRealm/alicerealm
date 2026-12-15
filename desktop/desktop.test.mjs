@@ -10,6 +10,7 @@ import {
 import { PetRenderer } from './ui/pet-renderer.js';
 
 const config = JSON.parse(await readFile(new URL('./src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+const petWindow = config.app.windows.find((window) => window.label === 'pet');
 const capability = JSON.parse(await readFile(new URL('./src-tauri/capabilities/pet.json', import.meta.url), 'utf8'));
 const mainCapability = JSON.parse(await readFile(new URL('./src-tauri/capabilities/main.json', import.meta.url), 'utf8'));
 const mainRust = await readFile(new URL('./src-tauri/src/main.rs', import.meta.url), 'utf8');
@@ -364,6 +365,7 @@ test('main shell hosts the sole Codex app-server conversation and approvals', ()
 });
 
 test('Pet module owns the discoverable local pet control center', () => {
+  assert.equal(petWindow?.visible, false, '桌宠首次启动必须默认隐藏');
   for (const command of [
     'desktop_pet_status',
     'desktop_device_authorization_status',

@@ -1,6 +1,6 @@
 [package]
 name = "alicerealm-desktop"
-version = "0.2.7"
+version = "0.2.8"
 description = "AliceRealm desktop dashboard and pet host"
 authors = ["AliceRealm"]
 edition = "2021"
