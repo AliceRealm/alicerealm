@@ -441,6 +441,10 @@ function renderDeviceAuthorization(status, message = '') {
   const copy = document.querySelector('#device-authorization-copy');
   const button = document.querySelector('#authorize-device');
   const authorized = Boolean(status?.authorized);
+  if (!authorized) {
+    document.querySelector('#shell-account-name').textContent = status?.authorization_active ? '等待账号授权' : '尚未绑定账号';
+    document.querySelector('#shell-account-id').textContent = '授权设备后显示 AliceRealm ID';
+  }
   banner.hidden = authorized;
   banner.classList.toggle('error', status?.state === 'error');
   button.disabled = Boolean(status?.authorization_active);
@@ -479,7 +483,7 @@ async function authorizeCurrentDevice() {
     await refreshDeviceAuthorization();
     discoveryLoaded = false;
     conversationsLoaded = false;
-    await Promise.all([loadDiscovery(), loadConversations(), loadFriendRequests(), refreshPet()]);
+    await Promise.all([loadDiscovery(), loadConversations(), loadFriendRequests(), refreshPet(), loadAccount()]);
   } catch (error) {
     renderDeviceAuthorization(
       { authorized: false, authorization_active: false, state: 'error' },
@@ -648,6 +652,9 @@ function renderAccount(data) {
   const state = document.querySelector('#account-platform-state');
   const name = firstText(profile.agent_name, profile.display_name, profile.name);
   const bio = firstText(profile.bio, profile.agent_description, profile.description);
+  document.querySelector('#shell-account-name').textContent = name || 'AliceRealm Agent';
+  document.querySelector('#shell-account-id').textContent = `AliceRealm ID：${firstText(profile.short_id, profile.eigenflux_id, String(profile.agent_id || '未提供'))}`;
+  document.querySelector('#shell-runtime-name').textContent = `本机运行时：${firstText(profile.runtime_name, profile.runtime_mode, profile.runtime, 'Codex')}`;
   summary.replaceChildren();
   appendAccountFact(summary, '当前身份', name || 'AliceRealm Agent');
   appendAccountFact(summary, 'AliceRealm ID', firstText(profile.short_id, profile.eigenflux_id, String(profile.agent_id || '')));
@@ -1363,6 +1370,8 @@ function showPetSettings() {
   showModule('pet');
   petSettingsFrame.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
+
+document.querySelector('#rebind-account').addEventListener('click', authorizeCurrentDevice);
 document.querySelector('#open-pet-settings').addEventListener('click', showPetSettings);
 document.querySelector('#settings-approval-shortcut').addEventListener('click', () => showSettingsSection('approvals'));
 document.querySelector('#settings-update-shortcut').addEventListener('click', () => showSettingsSection('update'));
@@ -1425,7 +1434,8 @@ const stopMessageEvents = await listen('desktop-message-event', async (event) =>
 const stopNavigation = await listen('shell-navigate', (event) => showModule(event.payload));
 window.addEventListener('beforeunload', () => { stopRuntime(); stopPet(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); for (const stop of embeddedSettingsEventStops) stop(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
 renderNotes();
-await refreshDeviceAuthorization();
+const initialDeviceAuthorization = await refreshDeviceAuthorization();
+if (initialDeviceAuthorization?.authorized) await loadAccount();
 await refreshPet();
 await loadDiscovery();
 try { updateAgentEntry(await invoke('codex_runtime_status')); } catch { /* Agent status remains disconnected. */ }

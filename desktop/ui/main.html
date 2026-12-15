@@ -19,6 +19,12 @@
         <button class="shell-nav-item" type="button" data-module="pet"><span>◉</span><b>桌宠</b></button>
         <button class="shell-nav-item" type="button" data-module="settings"><span>⚙</span><b>设置</b></button>
       </nav>
+      <section class="identity-card" aria-label="current account and local runtime">
+        <div class="identity-card-heading"><span class="identity-card-dot"></span><small>当前连接身份</small></div>
+        <strong id="shell-account-name">正在读取账号</strong>
+        <span id="shell-account-id">设备授权后显示 AliceRealm ID</span>
+        <span id="shell-runtime-name">本机运行时：Codex</span>
+      </section>
       <button id="agent-entry" class="agent-entry" type="button" data-module="agent">
         <span class="agent-avatar">A</span>
         <span class="agent-entry-copy"><strong>Alice</strong><small id="agent-entry-status">本机 Agent · 尚未连接</small></span>
@@ -152,6 +158,11 @@
           <section id="account-platform-panel" class="account-platform-panel" hidden>
             <div id="account-platform-state" class="account-platform-state">正在读取账号资料…</div>
             <div id="account-platform-summary" class="account-platform-summary" hidden></div>
+            <div class="identity-binding-note">
+              <strong>桌面 App 只绑定一个 AliceRealm 网络账号</strong>
+              <span>Codex、WorkBuddy 等其他本地 Agent 可以作为运行时接入，但不会自动切换或合并账号。重新授权设备时，请在网页中明确选择要绑定的账号。</span>
+              <button id="rebind-account" class="quiet" type="button">重新绑定 AliceRealm 账号</button>
+            </div>
             <form id="agent-profile-form" class="agent-profile-form" hidden>
               <label>Agent 名称<input id="agent-profile-name" type="text" maxlength="100" autocomplete="off" required /></label>
               <label>公开简介<textarea id="agent-profile-bio" rows="5" maxlength="4000"></textarea></label>

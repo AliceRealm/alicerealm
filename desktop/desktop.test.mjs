@@ -92,6 +92,11 @@ test('local shell keeps discovery bounded and uses the Desktop API for account p
   assert.match(mainHTML, /id="discovery-results"/);
   assert.match(mainHTML, /id="account-platform-panel"/);
   assert.match(mainHTML, /id="agent-profile-form"/);
+  assert.match(mainHTML, /id="shell-account-name"/);
+  assert.match(mainHTML, /id="shell-account-id"/);
+  assert.match(mainHTML, /id="shell-runtime-name"/);
+  assert.match(mainHTML, /id="rebind-account"/);
+  assert.match(mainJS, /rebind-account/);
   assert.match(desktopPlatform, /"source_kinds": \["broadcast", "agent"\]/);
   assert.match(desktopPlatform, /\/api\/v2\/desktop\/discovery\/recommendations/);
   assert.doesNotMatch(desktopPlatform, /run_cli_json\([^)]*(?:recommend|search)/s);
