@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -49,21 +49,94 @@ pub struct ApprovalRequest {
     events: Vec<ApprovalEvent>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct BridgeAccountScope {
+    pub account_id: Option<String>,
+    pub account_email: Option<String>,
+    pub approved_agent_ids: HashSet<String>,
+}
+
 struct BridgeShared {
     token: String,
     base_url: String,
     requests: Mutex<HashMap<String, ApprovalRequest>>,
     agent_statuses: Mutex<HashMap<String, AgentRuntimeStatus>>,
     last_agent_snapshot: Mutex<String>,
+    active_scope: Mutex<BridgeAccountScope>,
 }
 
 pub struct ApprovalRuntime(Arc<BridgeShared>);
+
+pub fn set_active_account_scope(app: &AppHandle, scope: BridgeAccountScope) {
+    if let Some(runtime) = app.try_state::<ApprovalRuntime>() {
+        if let Ok(mut guard) = runtime.0.active_scope.lock() {
+            *guard = scope;
+        }
+    }
+}
+
+pub fn get_active_account_scope(app: &AppHandle) -> BridgeAccountScope {
+    app.try_state::<ApprovalRuntime>()
+        .and_then(|runtime| {
+            runtime
+                .0
+                .active_scope
+                .lock()
+                .ok()
+                .map(|guard| guard.clone())
+        })
+        .unwrap_or_default()
+}
+
+fn check_account_scope(
+    scope: &BridgeAccountScope,
+    incoming_agent_id: Option<&str>,
+    incoming_email: Option<&str>,
+    allow_non_numeric_agent_id: bool,
+) -> Result<(), &'static str> {
+    let Some(_) = scope.account_id.as_deref() else {
+        return Ok(());
+    };
+    if let Some(agent_id) = incoming_agent_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let is_numeric = agent_id.bytes().all(|byte| byte.is_ascii_digit());
+        if is_numeric {
+            if !scope.approved_agent_ids.is_empty() && !scope.approved_agent_ids.contains(agent_id)
+            {
+                return Err("该 Agent 属于另一 AliceRealm 邮箱账号，请先在桌面端切换账号");
+            }
+            return Ok(());
+        }
+        if !allow_non_numeric_agent_id {
+            return Err("该 Agent 标识无效或不属于当前账号");
+        }
+    }
+    if let Some(email) = incoming_email
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if let Some(active_email) = scope
+            .account_email
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
+            if !email.eq_ignore_ascii_case(active_email) {
+                return Err("该 Agent 属于另一 AliceRealm 邮箱账号，请先在桌面端切换账号");
+            }
+        }
+    }
+    Ok(())
+}
 
 #[derive(Deserialize)]
 struct CreateRequest {
     kind: String,
     source_host: Option<String>,
     agent_label: Option<String>,
+    agent_id: Option<String>,
+    account_email: Option<String>,
     operations: Option<Vec<String>>,
 }
 
@@ -378,10 +451,20 @@ fn handle_connection(mut stream: TcpStream, shared: &Arc<BridgeShared>, app: &Ap
     let body = &data[split + 4..];
 
     if method == "GET" && path == "/bridge/v1/status" {
+        let scope = shared
+            .active_scope
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
         return response(
             &mut stream,
             200,
-            json!({"data":{"status":"ready","base_url":shared.base_url}}),
+            json!({"data":{
+                "status":"ready",
+                "base_url":shared.base_url,
+                "active_account_id":scope.account_id,
+                "active_email":scope.account_email
+            }}),
         );
     }
     if method == "POST" && path == "/bridge/v1/pet/status" {
@@ -399,6 +482,18 @@ fn handle_connection(mut stream: TcpStream, shared: &Arc<BridgeShared>, app: &Ap
                 json!({"error":{"message":"agent_id is invalid"}}),
             );
         };
+        let scope = shared
+            .active_scope
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        if let Err(message) = check_account_scope(&scope, Some(&agent_id), None, true) {
+            return response(
+                &mut stream,
+                403,
+                json!({"error":{"code":"BRIDGE_ACCOUNT_MISMATCH","message":message}}),
+            );
+        }
         let Some(runtime_instance_id) = safe_identifier(&input.runtime_instance_id, 128) else {
             return response(
                 &mut stream,
@@ -449,6 +544,23 @@ fn handle_connection(mut stream: TcpStream, shared: &Arc<BridgeShared>, app: &Ap
                 json!({"error":{"message":"unsupported permission kind"}}),
             );
         };
+        let scope = shared
+            .active_scope
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        if let Err(message) = check_account_scope(
+            &scope,
+            input.agent_id.as_deref(),
+            input.account_email.as_deref(),
+            true,
+        ) {
+            return response(
+                &mut stream,
+                403,
+                json!({"error":{"code":"BRIDGE_ACCOUNT_MISMATCH","message":message}}),
+            );
+        }
         let created = now_ms();
         let request = ApprovalRequest {
             id: Uuid::new_v4().to_string(),
@@ -557,6 +669,7 @@ pub fn start(app: AppHandle) -> Result<ApprovalRuntime, String> {
         requests: Mutex::new(HashMap::new()),
         agent_statuses: Mutex::new(HashMap::new()),
         last_agent_snapshot: Mutex::new(String::new()),
+        active_scope: Mutex::new(BridgeAccountScope::default()),
     });
     let path = default_state_path()?;
     if let Some(parent) = path.parent() {
@@ -713,7 +826,28 @@ mod tests {
                     .collect(),
             ),
             last_agent_snapshot: Mutex::new(String::new()),
+            active_scope: Mutex::new(BridgeAccountScope::default()),
         }
+    }
+
+    #[test]
+    fn bridge_scope_blocks_cross_account_requests_and_allows_legacy_runtime_labels() {
+        let mut approved = HashSet::new();
+        approved.insert("3811".into());
+        let scope = BridgeAccountScope {
+            account_id: Some("1001".into()),
+            account_email: Some("owner@qq.com".into()),
+            approved_agent_ids: approved,
+        };
+        assert!(check_account_scope(&scope, Some("3811"), Some("owner@qq.com"), true).is_ok());
+        assert!(check_account_scope(&scope, Some("9999"), Some("owner@qq.com"), true).is_err());
+        assert!(check_account_scope(&scope, None, Some("other@163.com"), true).is_err());
+        // Legacy Codex pet hook sends non-numeric label "codex".
+        assert!(check_account_scope(&scope, Some("codex"), None, true).is_ok());
+        // When no active account is bound yet, requests are not spuriously blocked.
+        assert!(
+            check_account_scope(&BridgeAccountScope::default(), Some("9999"), None, true).is_ok()
+        );
     }
 
     #[test]
