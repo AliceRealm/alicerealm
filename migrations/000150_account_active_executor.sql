@@ -1,7 +1,7 @@
 -- +goose Up
 -- +goose StatementBegin
 ALTER TABLE alice_accounts
-  ADD COLUMN IF NOT EXISTS active_agent_id BIGINT NULL REFERENCES agents(agent_id),
+  ADD COLUMN IF NOT EXISTS active_agent_id BIGINT NULL REFERENCES agents(agent_id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS active_agent_updated_at BIGINT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_alice_accounts_active_agent

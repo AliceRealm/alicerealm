@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/AliceRealm/alicerealm/cli/internal/client"
@@ -12,7 +13,7 @@ import (
 func TestReadRuntimeAccessParsesStandbyExecutorAndDefaultsActive(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.Header.Get("X-Mode") == "standby" {
+		if strings.Contains(r.Header.Get("Authorization"), "efv2a_standby") {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": map[string]any{
 					"context_revision":  7,
@@ -29,7 +30,7 @@ func TestReadRuntimeAccessParsesStandbyExecutorAndDefaultsActive(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := client.New(srv.URL, "efv2a_test")
+	c := client.New(srv.URL, "efv2a_active", "test", client.Meta{})
 	active, err := readRuntimeAccess(c, true)
 	if err != nil {
 		t.Fatal(err)
@@ -38,8 +39,7 @@ func TestReadRuntimeAccessParsesStandbyExecutorAndDefaultsActive(t *testing.T) {
 		t.Fatalf("default executor role = %q, want active", active.ExecutorRole)
 	}
 
-	cStandby := client.New(srv.URL, "efv2a_test")
-	cStandby.SetHeader("X-Mode", "standby")
+	cStandby := client.New(srv.URL, "efv2a_standby", "test", client.Meta{})
 	standby, err := readRuntimeAccess(cStandby, true)
 	if err != nil {
 		t.Fatal(err)

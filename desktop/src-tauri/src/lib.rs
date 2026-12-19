@@ -230,11 +230,15 @@ struct PetAction {
 }
 
 fn show_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
-    if let Some(window) = app.get_webview_window(label) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    let app_handle = app.clone();
+    let target = label.to_string();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = app_handle.get_webview_window(&target) {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    });
 }
 
 fn show_main_module(app: &AppHandle, module: &str) {
@@ -1042,8 +1046,13 @@ async fn start_desktop_device_authorization(
 }
 
 #[tauri::command]
-fn desktop_list_saved_accounts() -> account_sessions::SavedAccountsSnapshot {
-    account_sessions::list_saved_accounts()
+async fn desktop_list_saved_accounts() -> account_sessions::SavedAccountsSnapshot {
+    tauri::async_runtime::spawn_blocking(account_sessions::list_saved_accounts)
+        .await
+        .unwrap_or(account_sessions::SavedAccountsSnapshot {
+            active_account_id: None,
+            accounts: Vec::new(),
+        })
 }
 
 #[tauri::command]
@@ -1095,16 +1104,32 @@ async fn desktop_logout_account(
 }
 
 #[tauri::command]
-fn desktop_local_agent_homes(app: AppHandle) -> local_homes::LocalAgentHomesSnapshot {
-    let scope = approval_bridge::get_active_account_scope(&app);
-    let summary = account_sessions::active_account_summary();
-    let active_account_id = scope
-        .account_id
-        .or_else(|| summary.as_ref().map(|item| item.account_id.clone()));
-    let active_email = scope
-        .account_email
-        .or_else(|| summary.as_ref().map(|item| item.email.clone()));
-    local_homes::scan_local_agent_homes(active_account_id, active_email, &scope.approved_agent_ids)
+async fn desktop_local_agent_homes(app: AppHandle) -> local_homes::LocalAgentHomesSnapshot {
+    tauri::async_runtime::spawn_blocking(move || {
+        let scope = approval_bridge::get_active_account_scope(&app);
+        let summary = account_sessions::active_account_summary();
+        let active_account_id = scope
+            .account_id
+            .or_else(|| summary.as_ref().map(|item| item.account_id.clone()));
+        let active_email = scope
+            .account_email
+            .or_else(|| summary.as_ref().map(|item| item.email.clone()));
+        local_homes::scan_local_agent_homes(
+            active_account_id,
+            active_email,
+            &scope.approved_agent_ids,
+        )
+    })
+    .await
+    .unwrap_or(local_homes::LocalAgentHomesSnapshot {
+        active_account_id: None,
+        active_email: None,
+        homes: Vec::new(),
+        detected_skill_dirs: Vec::new(),
+        matched_count: 0,
+        isolated_count: 0,
+        unclaimed_count: 0,
+    })
 }
 
 fn emit_update_progress(app: &AppHandle, progress: DesktopUpdateProgress) {
