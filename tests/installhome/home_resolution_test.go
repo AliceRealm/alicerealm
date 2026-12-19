@@ -44,7 +44,9 @@ func TestInstallerAgentHomePrecedenceAndHostIsolation(t *testing.T) {
 		{name: "codex ignores coexisting openclaw", host: "codex", want: filepath.Join(home, ".alicerealm-codex", ".alicerealm")},
 		{name: "INVOKING_HOST environment selects codex", invokingEnv: "codex", want: filepath.Join(home, ".alicerealm-codex", ".alicerealm")},
 		{name: "openclaw uses openclaw home", host: "openclaw", want: filepath.Join(home, ".openclaw", ".alicerealm")},
-		{name: "claude uses default home", host: "claude-code", want: filepath.Join(home, ".alicerealm")},
+		{name: "claude uses isolated claude home", host: "claude-code", want: filepath.Join(home, ".alicerealm-claude", ".alicerealm")},
+		{name: "workbuddy uses isolated workbuddy home", host: "workbuddy", want: filepath.Join(home, ".alicerealm-workbuddy", ".alicerealm")},
+		{name: "unknown host uses default home", host: "terminal", want: filepath.Join(home, ".alicerealm")},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
