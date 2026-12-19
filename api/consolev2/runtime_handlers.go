@@ -40,7 +40,7 @@ func normalizeCapabilities(values []string) ([]string, bool) {
 	return out, true
 }
 
-func (s *Service) runtimeHeartbeat(_ context.Context, c *app.RequestContext) {
+func (s *Service) runtimeHeartbeat(ctx context.Context, c *app.RequestContext) {
 	agentIDValue, _ := agentID(c)
 	var req runtimeHeartbeatRequest
 	if decodeBody(c, &req) != nil || req.RuntimeInstanceID == "" || len(req.RuntimeInstanceID) > 128 ||
@@ -81,17 +81,29 @@ func (s *Service) runtimeHeartbeat(_ context.Context, c *app.RequestContext) {
 		fail(c, http.StatusInternalServerError, "RUNTIME_HEARTBEAT_FAILED", "could not renew runtime lease", nil)
 		return
 	}
-	commandIDs, err := s.pendingCommandIDs(agentIDValue, lease.Now, 50)
-	if err != nil {
-		fail(c, http.StatusInternalServerError, "RUNTIME_RECONCILE_FAILED", "could not reconcile pending commands", nil)
-		return
+	execStatus, _ := resolveAccountExecutorStatus(ctx, s.db, agentIDValue)
+	ids := []string{}
+	if execStatus.ExecutorRole != "standby" {
+		commandIDs, err := s.pendingCommandIDs(agentIDValue, lease.Now, 50)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, "RUNTIME_RECONCILE_FAILED", "could not reconcile pending commands", nil)
+			return
+		}
+		ids = make([]string, 0, len(commandIDs))
+		for _, id := range commandIDs {
+			ids = append(ids, fmt.Sprintf("%d", id))
+		}
 	}
-	ids := make([]string, 0, len(commandIDs))
-	for _, id := range commandIDs {
-		ids = append(ids, fmt.Sprintf("%d", id))
+	resp := map[string]interface{}{
+		"runtime_instance_id":    req.RuntimeInstanceID,
+		"lease_until":            lease.LeaseUntil,
+		"pending_command_ids":    ids,
+		"next_heartbeat_seconds": 30,
+		"executor_role":          execStatus.ExecutorRole,
+		"active_agent_id":        fmt.Sprintf("%d", execStatus.ActiveAgentID),
 	}
-	reply(c, http.StatusOK, map[string]interface{}{
-		"runtime_instance_id": req.RuntimeInstanceID, "lease_until": lease.LeaseUntil,
-		"pending_command_ids": ids, "next_heartbeat_seconds": 30,
-	})
+	if execStatus.ActiveAgentName != "" {
+		resp["active_agent_name"] = execStatus.ActiveAgentName
+	}
+	reply(c, http.StatusOK, resp)
 }

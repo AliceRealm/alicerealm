@@ -59,10 +59,153 @@ func HomeDir() string {
 type HomeDirSource string
 
 const (
-	HomeDirFromFlag    HomeDirSource = "flag"
-	HomeDirFromEnv     HomeDirSource = "env"
-	HomeDirFromDefault HomeDirSource = "default"
+	HomeDirFromFlag         HomeDirSource = "flag"
+	HomeDirFromEnv          HomeDirSource = "env"
+	HomeDirFromHostRegistry HomeDirSource = "host_registry"
+	HomeDirFromHostDefault  HomeDirSource = "host_default"
+	HomeDirFromDefault      HomeDirSource = "default"
 )
+
+type hostRegistryRecord struct {
+	Homes []struct {
+		Home     string `json:"home"`
+		Host     string `json:"host"`
+		Instance string `json:"instance,omitempty"`
+	} `json:"homes"`
+}
+
+var installRecordPathOverride string
+
+// DetectInvokingHost returns the normalized invoking Agent host from environment
+// markers, or empty string when invoked from an unidentified terminal.
+func DetectInvokingHost() string {
+	for _, key := range []string{"INVOKING_HOST", "ALICEREALM_HOST"} {
+		if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
+			host := strings.ToLower(strings.SplitN(raw, "/", 2)[0])
+			switch host {
+			case "openclaw", "codex", "workbuddy", "claude-code":
+				return host
+			case "claude":
+				return "claude-code"
+			case "terminal":
+				return ""
+			}
+		}
+	}
+	if os.Getenv("CLAUDECODE") != "" {
+		return "claude-code"
+	}
+	if os.Getenv("CODEX_THREAD_ID") != "" || os.Getenv("CODEX_SANDBOX") != "" {
+		return "codex"
+	}
+	if os.Getenv("WORKBUDDY_HOME") != "" || os.Getenv("WORKBUDDY_APP") != "" || os.Getenv("WORKBUDDY_SESSION_ID") != "" {
+		return "workbuddy"
+	}
+	if os.Getenv("OPENCLAW_HOME") != "" || os.Getenv("OPENCLAW_STATE_DIR") != "" {
+		return "openclaw"
+	}
+	return ""
+}
+
+func sanitizeInstanceSuffix(instance string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(instance))
+	if trimmed == "" || trimmed == "default" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range trimmed {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// DefaultHomeForHost computes the per-host isolated AliceRealm Home directory.
+func DefaultHomeForHost(userHome, host, instance string) string {
+	suffix := sanitizeInstanceSuffix(instance)
+	if suffix != "" {
+		suffix = "-" + suffix
+	}
+	switch strings.ToLower(strings.TrimSpace(host)) {
+	case "openclaw":
+		return filepath.Join(userHome, ".openclaw"+suffix, homeDirName)
+	case "codex":
+		return filepath.Join(userHome, ".alicerealm-codex"+suffix, homeDirName)
+	case "workbuddy":
+		return filepath.Join(userHome, ".alicerealm-workbuddy"+suffix, homeDirName)
+	case "claude-code", "claude":
+		return filepath.Join(userHome, ".alicerealm-claude"+suffix, homeDirName)
+	default:
+		if suffix != "" {
+			return filepath.Join(userHome, ".alicerealm"+suffix, homeDirName)
+		}
+		return filepath.Join(userHome, homeDirName)
+	}
+}
+
+func lookupHostRegistryHome(host string) string {
+	recordPath := installRecordPathOverride
+	if recordPath == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return ""
+		}
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		recordPath = exe + ".install.json"
+	}
+	data, err := os.ReadFile(recordPath)
+	if err != nil {
+		return ""
+	}
+	var record hostRegistryRecord
+	if err := json.Unmarshal(data, &record); err != nil {
+		return ""
+	}
+	var matches []struct {
+		home     string
+		instance string
+	}
+	for _, entry := range record.Homes {
+		if strings.EqualFold(strings.TrimSpace(entry.Host), host) && strings.TrimSpace(entry.Home) != "" {
+			matches = append(matches, struct {
+				home     string
+				instance string
+			}{home: entry.Home, instance: strings.TrimSpace(entry.Instance)})
+		}
+	}
+	if len(matches) == 0 {
+		return ""
+	}
+	if len(matches) == 1 {
+		return matches[0].home
+	}
+	for _, match := range matches {
+		if match.instance == "" || strings.EqualFold(match.instance, "default") {
+			return match.home
+		}
+	}
+	return matches[0].home
+}
+
+func homeHasIdentityFiles(home string) bool {
+	serversDir := filepath.Join(home, "servers")
+	entries, err := os.ReadDir(serversDir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(serversDir, entry.Name(), "profile.json")); err == nil {
+			return true
+		}
+	}
+	return false
+}
 
 // HomeDirInfo returns the resolved home directory and its source.
 func HomeDirInfo() (string, HomeDirSource) {
@@ -77,6 +220,19 @@ func HomeDirInfo() (string, HomeDirSource) {
 		return ensureLegacySuffix(v), HomeDirFromEnv
 	}
 	home, _ := os.UserHomeDir()
+	if host := DetectInvokingHost(); host != "" {
+		if registered := lookupHostRegistryHome(host); registered != "" {
+			return ensureAliceRealmSuffix(registered), HomeDirFromHostRegistry
+		}
+		hostDefault := DefaultHomeForHost(home, host, "")
+		if _, err := os.Stat(hostDefault); err == nil {
+			return hostDefault, HomeDirFromHostDefault
+		}
+		legacyDefault := filepath.Join(home, homeDirName)
+		if !homeHasIdentityFiles(legacyDefault) {
+			return hostDefault, HomeDirFromHostDefault
+		}
+	}
 	return filepath.Join(home, homeDirName), HomeDirFromDefault
 }
 

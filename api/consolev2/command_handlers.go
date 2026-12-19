@@ -237,12 +237,19 @@ func validAttentionCommandProtocol(payload string) bool {
 	return json.Unmarshal([]byte(payload), &envelope) == nil && envelope.ProtocolVersion == attentionProtocolVersion
 }
 
-func (s *Service) claimAgentCommand(_ context.Context, c *app.RequestContext) {
+func (s *Service) claimAgentCommand(ctx context.Context, c *app.RequestContext) {
 	agentIDValue, _ := agentID(c)
 	commandID, err := strconv.ParseInt(c.Param("command_id"), 10, 64)
 	var req claimAgentCommandRequest
 	if err != nil || decodeBody(c, &req) != nil || req.RuntimeInstanceID == "" || len(req.RuntimeInstanceID) > 128 || req.AppliedContextRevision < 0 {
 		fail(c, http.StatusBadRequest, "INVALID_REQUEST", "command_id, runtime_instance_id, and applied_context_revision are required", nil)
+		return
+	}
+	if execStatus, _ := resolveAccountExecutorStatus(ctx, s.db, agentIDValue); execStatus.ExecutorRole == "standby" {
+		fail(c, http.StatusConflict, "EXECUTOR_STANDBY", "this Agent is on standby; switch the active executor before claiming background commands", map[string]interface{}{
+			"active_agent_id":   strconv.FormatInt(execStatus.ActiveAgentID, 10),
+			"active_agent_name": execStatus.ActiveAgentName,
+		})
 		return
 	}
 	var claimToken string

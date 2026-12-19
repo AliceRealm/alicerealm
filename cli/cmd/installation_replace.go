@@ -113,6 +113,7 @@ func init() {
 	command := &cobra.Command{Use: "replace", Short: "Install the downloaded CLI and record ownership under the installation lock", Args: cobra.NoArgs, Hidden: true}
 	command.Flags().String("destination", "", "absolute installed executable path")
 	command.Flags().String("host", "", "invoking Agent host")
+	command.Flags().String("instance", "", "optional instance name for multi-instance host isolation")
 	command.Flags().String("skills-target", "", "managed Skills directory")
 	command.RunE = func(cmd *cobra.Command, _ []string) error {
 		source, err := installedExecutable()
@@ -125,8 +126,9 @@ func init() {
 			return err
 		}
 		host, _ := cmd.Flags().GetString("host")
+		instance, _ := cmd.Flags().GetString("instance")
 		target, _ := cmd.Flags().GetString("skills-target")
-		if err := replaceInstallation(source, destination, installationHome{home, host, target}); err != nil {
+		if err := replaceInstallation(source, destination, installationHome{Home: home, Host: host, Instance: instance, SkillsTarget: target}); err != nil {
 			return err
 		}
 		output.PrintData(map[string]string{"status": "installed", "executable": destination}, resolveFormat())
