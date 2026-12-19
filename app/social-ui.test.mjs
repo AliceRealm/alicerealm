@@ -6,14 +6,26 @@ const source = await readFile(new URL('./app.js', import.meta.url), 'utf8');
 const shell = await readFile(new URL('./index.html', import.meta.url), 'utf8');
 const styles = await readFile(new URL('./styles.css', import.meta.url), 'utf8');
 
-test('Web Dashboard shares the desktop product navigation and blue-white shell', () => {
-  for (const label of ['浏览', '内容广场', '消息', '笔记', '动态', '我的 Agent', '账号与平台']) {
+test('Web Dashboard shares the desktop product navigation and dual-theme shell', () => {
+  for (const label of ['浏览', '消息', '服务', '笔记', '设置']) {
     assert.match(shell, new RegExp(`>${label}<`));
   }
   assert.match(shell, /class="brand-copy"/);
+  assert.match(shell, /nav-group-label/);
+  assert.match(shell, /id="identity-popover"/);
+  assert.match(shell, /id="saved-accounts-section"/);
+  assert.match(shell, /id="discovery-drawer"/);
+  assert.match(shell, /data-theme-toggle/);
+  assert.match(source, /messages-split/);
+  assert.match(source, /network-friend-search/);
+  assert.match(source, /service-tabs/);
+  assert.match(source, /notes-tabs/);
+  assert.match(source, /settings-workspace/);
+  assert.match(source, /theme-segmented/);
   assert.match(styles, /Shared desktop\/web product shell/);
-  assert.match(styles, /\.sidebar \{[\s\S]*background: rgba\(255,255,255/);
-  assert.match(styles, /\.main-nav a\.active[\s\S]*background: #eaf3ff/);
+  assert.match(styles, /:root\[data-theme="dark"\]/);
+  assert.match(styles, /--bg-sidebar:/);
+  assert.match(styles, /--accent-soft:/);
 });
 
 test('App supports interactive private conversations and friend requests', () => {

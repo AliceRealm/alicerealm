@@ -75,6 +75,14 @@ test('local shell exposes six product modules and one fixed owner-Agent entry', 
     'allow-desktop-update-profile',
     'allow-desktop-update-status',
     'allow-codex-start-runtime',
+    'allow-codex-stop-runtime',
+    'allow-universal-agent-status',
+    'allow-universal-agent-start',
+    'allow-universal-agent-stop',
+    'allow-universal-agent-new-session',
+    'allow-universal-agent-send-message',
+    'allow-universal-agent-interrupt',
+    'allow-universal-agent-respond-approval',
     'allow-codex-start-turn',
   ]) assert.ok(mainCapability.permissions.includes(permission));
   assert.ok(mainCapability.permissions.includes('dialog:allow-open'));
@@ -115,6 +123,17 @@ test('local shell keeps discovery bounded and uses the Desktop API for account p
   assert.match(rust, /desktop_platform::desktop_select_account_agent/);
   assert.ok(mainCapability.permissions.includes('allow-desktop-account-agents'));
   assert.ok(mainCapability.permissions.includes('allow-desktop-select-account-agent'));
+  for (const perm of [
+    'allow-desktop-list-saved-accounts',
+    'allow-desktop-switch-account',
+    'allow-desktop-add-account',
+    'allow-desktop-logout-account',
+    'allow-desktop-local-agent-homes',
+  ]) assert.ok(mainCapability.permissions.includes(perm), `missing ${perm}`);
+  assert.match(mainHTML, /id="saved-accounts-list"/);
+  assert.match(mainHTML, /id="local-agent-homes-list"/);
+  assert.match(mainJS, /invoke\('desktop_list_saved_accounts'\)/);
+  assert.match(mainJS, /invoke\('desktop_local_agent_homes'\)/);
   assert.doesNotMatch(desktopPlatform, /run_cli_json\([^)]*(?:profile|account)/s);
   assert.doesNotMatch(mainJS, /access_token|refresh_token|agent-v2-credentials/);
   assert.doesNotMatch(mainJS, /innerHTML/);

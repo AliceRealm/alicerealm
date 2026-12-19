@@ -63,6 +63,79 @@ async function installTauriMock(page) {
       desktop_mark_conversation_read: null,
       desktop_message_connection_status: { state: 'connected', message: '实时消息已连接' },
       desktop_account_overview: { profile: { profile } },
+      desktop_account_agents: ['codex-missing', 'codex-login', 'crash-recovery', 'permissions', 'approval-timeout'].includes(scenario)
+        ? {
+          account_id: '1002',
+          email: 'other@163.com',
+          active_agent_id: '3001',
+          agents: [
+            { agent_id: '3001', agent_name: 'Codex Agent', role: 'owner', status: 'approved', executor_role: 'active', online: true },
+          ],
+        }
+        : {
+          account_id: '1001',
+          email: 'owner@qq.com',
+          active_agent_id: '2002',
+          agents: [
+            { agent_id: '2002', agent_name: 'WorkBuddy Agent', role: 'owner', status: 'approved', executor_role: 'active', online: true },
+            { agent_id: '2003', agent_name: 'Cloud Agent', role: 'executor', status: 'approved', executor_role: 'standby', online: false },
+          ],
+        },
+      codex_stop_runtime: null,
+      universal_agent_status: {
+        protocol: 'acp',
+        host: 'workbuddy',
+        displayName: 'WorkBuddy',
+        status: 'disconnected',
+        statusMessage: '尚未连接',
+        binary: 'D:\\AliceRealm\\alicerealm.exe',
+        threadId: null,
+        turnId: null,
+        threads: [],
+        messages: [],
+        approvals: [],
+        inputRequests: [],
+        elicitations: [],
+      },
+      universal_agent_stop: null,
+      desktop_list_saved_accounts: {
+        activeAccountId: '1001',
+        accounts: [
+          { accountId: '1001', email: 'owner@qq.com', activeAgentId: '2002', activeAgentName: 'WorkBuddy Agent', lastUsedAt: 2 },
+          { accountId: '1002', email: 'other@163.com', activeAgentId: '3001', activeAgentName: 'Codex Agent', lastUsedAt: 1 },
+        ],
+      },
+      desktop_switch_account: {
+        activeAccountId: '1002',
+        accounts: [
+          { accountId: '1002', email: 'other@163.com', activeAgentId: '3001', activeAgentName: 'Codex Agent', lastUsedAt: 3 },
+          { accountId: '1001', email: 'owner@qq.com', activeAgentId: '2002', activeAgentName: 'WorkBuddy Agent', lastUsedAt: 2 },
+        ],
+      },
+      desktop_local_agent_homes: ['codex-missing', 'codex-login', 'crash-recovery', 'permissions', 'approval-timeout'].includes(scenario)
+        ? {
+          activeAccountId: '1002',
+          activeEmail: 'other@163.com',
+          matchedCount: 1,
+          isolatedCount: 0,
+          unclaimedCount: 0,
+          homes: [
+            { home: 'C:\\Users\\demo\\.alicerealm-codex\\.alicerealm', host: 'codex', instance: 'default', agentId: '3001', agentName: 'Codex Agent', accountEmail: 'other@163.com', matchStatus: 'matched', source: 'registry' },
+          ],
+          detectedSkillDirs: [],
+        }
+        : {
+          activeAccountId: '1001',
+          activeEmail: 'owner@qq.com',
+          matchedCount: 1,
+          isolatedCount: 1,
+          unclaimedCount: 0,
+          homes: [
+            { home: 'C:\\Users\\demo\\.alicerealm-workbuddy\\.alicerealm', host: 'workbuddy', instance: 'default', agentId: '2002', agentName: 'WorkBuddy Agent', accountEmail: 'owner@qq.com', matchStatus: 'matched', source: 'registry', chatAdapterAvailable: true, chatProtocol: 'acp', chatAdapterSource: 'builtin' },
+            { home: 'C:\\Users\\demo\\.alicerealm-codex\\.alicerealm', host: 'codex', instance: 'default', agentId: '3001', agentName: 'Codex Agent', accountEmail: 'other@163.com', matchStatus: 'other_account', source: 'discovered' },
+          ],
+          detectedSkillDirs: [{ hostHint: 'shared', path: 'C:\\Users\\demo\\.agents\\skills', shared: true }],
+        },
       desktop_control_context: controlContext,
       desktop_service_overview: {
         services: { available: true, data: { commissions: [{ commission_id: '42', title: '隔离验收服务', capability_description: '不会发布的测试数据', status: 'draft', price_fen: 9900 }] } },
@@ -180,6 +253,43 @@ async function installTauriMock(page) {
         if (command === 'decide_desktop_approval') {
           fixture.approvals[0].status = args.decision === 'approved' ? 'approved' : 'denied';
           return null;
+        }
+        if (command === 'universal_agent_start') {
+          window.__TAURI_E2E_UNIVERSAL__ = {
+            protocol: 'acp',
+            host: args.host,
+            displayName: args.host === 'workbuddy' ? 'WorkBuddy' : args.host,
+            status: 'ready',
+            statusMessage: `${args.host === 'workbuddy' ? 'WorkBuddy' : args.host} 已连接`,
+            binary: 'D:\\AliceRealm\\alicerealm.exe',
+            threadId: 'wb-session-1',
+            turnId: null,
+            threads: [{ id: 'wb-session-1', name: 'WorkBuddy 当前会话', model: 'WorkBuddy' }],
+            messages: [],
+            approvals: [],
+            inputRequests: [],
+            elicitations: [],
+          };
+          return structuredClone(window.__TAURI_E2E_UNIVERSAL__);
+        }
+        if (command === 'universal_agent_send_message') {
+          const state = window.__TAURI_E2E_UNIVERSAL__;
+          state.messages.push({ id: 'u1', role: 'user', text: args.message });
+          state.messages.push({ id: 'a1', role: 'assistant', text: `WorkBuddy 已收到：${args.message}`, status: 'completed' });
+          state.status = 'ready';
+          state.turnId = null;
+          return structuredClone(state);
+        }
+        if (command === 'desktop_account_agents' && scenario === 'remote-only') {
+          return {
+            account_id: '1003',
+            email: 'remote@example.test',
+            active_agent_id: '9001',
+            agents: [{ agent_id: '9001', agent_name: 'Cloud Worker', role: 'owner', status: 'approved', executor_role: 'active', online: true }],
+          };
+        }
+        if (command === 'desktop_local_agent_homes' && scenario === 'remote-only') {
+          return { activeAccountId: '1003', activeEmail: 'remote@example.test', matchedCount: 0, isolatedCount: 0, unclaimedCount: 0, homes: [], detectedSkillDirs: [] };
         }
         return structuredClone(responses[command] ?? null);
       },
@@ -385,13 +495,13 @@ test('bridges embedded settings and handles an explicit permission denial', asyn
 test('shows actionable Codex missing and signed-out failures', async ({ page }) => {
   await page.goto('/main.html?scenario=codex-missing');
   await page.locator('#agent-entry').click();
-  await expect(page.locator('#runtime-label')).toHaveText('Alice 连接异常');
+  await expect(page.locator('#runtime-label')).toHaveText('Codex 连接异常');
   await expect(page.locator('#status-copy')).toContainText('未找到 Codex CLI');
   await expect(page.locator('#message-input')).toBeDisabled();
 
   await page.goto('/main.html?scenario=codex-login');
   await page.locator('#agent-entry').click();
-  await expect(page.locator('#runtime-label')).toHaveText('Alice 连接异常');
+  await expect(page.locator('#runtime-label')).toHaveText('Codex 连接异常');
   await expect(page.locator('#status-copy')).toContainText('codex login');
   await expect(page.locator('#message-input')).toBeDisabled();
 });
@@ -399,7 +509,7 @@ test('shows actionable Codex missing and signed-out failures', async ({ page }) 
 test('restarts a crashed Codex runtime without retaining stale approval UI', async ({ page }) => {
   await page.goto('/main.html?scenario=crash-recovery');
   await page.locator('#agent-entry').click();
-  await expect(page.locator('#runtime-label')).toHaveText('Alice 已连接');
+  await expect(page.locator('#runtime-label')).toHaveText('Codex 已连接');
   await expect(page.locator('#status-copy')).toContainText('已连接');
   await expect(page.locator('#approval-panel')).toBeHidden();
   await expect(page.locator('#message-input')).toBeEnabled();
@@ -438,7 +548,60 @@ test('clears a timed-out approval when runtime reconciliation reports recovery',
   await page.locator('#agent-entry').click();
   await expect(page.locator('#approval-panel')).toBeVisible();
   await expect(page.locator('#approval-list')).toContainText('即将超时的审批');
-  await expect(page.locator('#runtime-label')).toHaveText('Alice 连接异常', { timeout: 6_000 });
+  await expect(page.locator('#runtime-label')).toHaveText('Codex 连接异常', { timeout: 6_000 });
   await expect(page.locator('#status-copy')).toContainText('审批已超时');
   await expect(page.locator('#approval-panel')).toBeHidden();
+});
+
+
+test('shows saved email account slots and isolates other-account local Agent Homes', async ({ page }) => {
+  await page.goto('/main.html');
+  await expect(page.locator('#agent-entry')).not.toContainText('Alice');
+  await expect(page.locator('#shell-account-subtitle')).toContainText('owner@qq.com');
+  await expect(page.locator('#shell-account-subtitle')).toContainText('WorkBuddy');
+  await page.locator('#identity-trigger').click();
+  await expect(page.locator('#shell-account-email')).toContainText('owner@qq.com');
+  await expect(page.locator('#shell-runtime-name')).toContainText('WorkBuddy');
+  await expect(page.locator('#saved-accounts-list')).toContainText('owner@qq.com');
+  await expect(page.locator('#saved-accounts-list')).toContainText('other@163.com');
+  await expect(page.locator('#local-homes-isolation-hint')).toContainText('已隔离');
+
+  await page.locator('#local-homes-isolation-hint').click();
+  await expect(page.locator('#account-platform-panel')).toBeVisible();
+  await expect(page.locator('#settings-saved-accounts-list')).toContainText('owner@qq.com');
+  await expect(page.locator('#local-agent-homes-list')).toContainText('当前账号已接入');
+  await expect(page.locator('#local-agent-homes-list')).toContainText('其他账号已隔离');
+  await expect(page.locator('#account-agent-select')).toContainText('主活');
+  await expect(page.locator('#account-agent-select')).toContainText('待命');
+
+  await page.locator('.settings-account-row').filter({ hasText: 'other@163.com' }).getByRole('button', { name: '切换' }).click();
+  const switched = await page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .find((call) => call.command === 'desktop_switch_account'));
+  expect(switched?.args).toEqual({ accountId: '1002' });
+});
+
+
+test('connects WorkBuddy directly via universal ACP runtime without starting Codex', async ({ page }) => {
+  await page.goto('/main.html');
+  await expect(page.locator('#agent-entry-status')).toContainText('WorkBuddy · 已连接');
+  const calls = await page.evaluate(() => window.__TAURI_E2E_CALLS__);
+  expect(calls.filter((call) => call.command === 'codex_start_runtime')).toHaveLength(0);
+  expect(calls.some((call) => call.command === 'universal_agent_start' && call.args?.host === 'workbuddy')).toBeTruthy();
+
+  await page.locator('#agent-entry').click();
+  await expect(page.locator('#agent-chat-runtime')).toContainText('WorkBuddy · ACP');
+  await expect(page.locator('#runtime-label')).toHaveText('WorkBuddy 已连接');
+  await expect(page.locator('#message-input')).toBeEnabled();
+  await page.locator('#message-input').fill('你好 WorkBuddy');
+  await page.locator('#send-message').click();
+  await expect(page.locator('#message-list')).toContainText('WorkBuddy 已收到：你好 WorkBuddy');
+});
+
+test('shows actionable guidance when active Agent has no local chat adapter', async ({ page }) => {
+  await page.goto('/main.html?scenario=remote-only');
+  await page.locator('#agent-entry').click();
+  await expect(page.locator('#message-list')).toContainText('本机对话适配器');
+  await expect(page.locator('#message-input')).toBeDisabled();
+  await page.locator('#agent-switch-executor-cta').click();
+  await expect(page.locator('#account-platform-panel')).toBeVisible();
 });

@@ -4,6 +4,8 @@ import { open } from '@tauri-apps/plugin-dialog';
 
 const runtimeState = document.querySelector('.runtime-state');
 const runtimeLabel = document.querySelector('#runtime-label');
+const reconnectButton = document.querySelector('#reconnect-runtime');
+const chatRuntimeSubtitle = document.querySelector('#agent-chat-runtime');
 const agentLayout = document.querySelector('#agent-layout');
 const threadPanel = document.querySelector('#thread-panel');
 const approvalPanel = document.querySelector('#approval-panel');
@@ -15,7 +17,9 @@ const agentMoreMenu = document.querySelector('#agent-more-menu');
 const threadList = document.querySelector('#thread-list');
 const refreshThreadsButton = document.querySelector('#refresh-threads');
 const newThreadButton = document.querySelector('#new-thread');
+const headerNewThreadButton = document.querySelector('#header-new-thread');
 const authorizeProjectButton = document.querySelector('#authorize-project');
+const composerAttachProjectButton = document.querySelector('#composer-attach-project');
 const projectAccess = document.querySelector('#project-access');
 const projectAccessCopy = document.querySelector('#project-access-copy');
 const clearProjectAccessButton = document.querySelector('#clear-project-access');
@@ -35,6 +39,22 @@ const turnDiff = document.querySelector('#turn-diff');
 let latest = null;
 let pendingProjectPath = null;
 let lastPendingCount = 0;
+let chatPolicy = window.__ALICEREALM_CHAT_POLICY__ || null;
+let runtimeInitializedKey = '';
+let universalReconnectInFlight = false;
+
+function activeHostName() {
+  if (chatPolicy?.transport === 'universal') {
+    return latest?.displayName || chatPolicy.activeHost || 'Agent';
+  }
+  return 'Codex';
+}
+
+function protocolDisplayLabel(policy) {
+  if (!policy || policy.transport === 'codex') return 'Codex · app-server';
+  const proto = policy.protocol === 'cli-turn' ? 'CLI' : 'ACP';
+  return `${policy.activeHost || 'Agent'} · ${proto}`;
+}
 
 function setPanel(panel, open) {
   const isThreads = panel === 'threads';
@@ -58,7 +78,64 @@ function renderMessages(messages) {
   const nearBottom = messageList.scrollHeight - messageList.scrollTop - messageList.clientHeight < 80;
   messageList.replaceChildren();
   if (!messages.length) {
-    messageList.append(node('p', 'message-empty', '这里会显示你与 Alice 的对话、执行命令和实时进度。'));
+    const hostName = activeHostName();
+    const isError = latest?.status === 'error';
+    const isConnecting = !latest?.threadId && (latest?.status === 'starting' || latest?.status === 'disconnected' || !latest);
+    const welcome = node('section', 'agent-welcome');
+    welcome.append(
+      node('div', 'agent-welcome-badge', 'AG'),
+      node(
+        'h2',
+        '',
+        isError
+          ? `${hostName} 连接未就绪`
+          : isConnecting
+            ? `正在连接 ${hostName}…`
+            : `你好，开始与 ${hostName} 对话`,
+      ),
+      node(
+        'p',
+        '',
+        isError
+          ? (latest?.statusMessage || `请确认本机 ${hostName} 客户端已打开并登录后重试。`)
+          : isConnecting
+            ? `正在与本机 ${hostName} 建立会话，冷启动可能需要 10–30 秒，请稍候…`
+            : `本机 ${hostName} Agent 已连接。你可以直接布置任务、询问进展，或在下方快捷开始。`,
+      ),
+    );
+    if (isError && chatPolicy?.transport === 'universal') {
+      const retry = node('button', 'primary', universalReconnectInFlight ? '正在重连…' : '重试连接');
+      retry.type = 'button';
+      retry.id = 'agent-retry-connect';
+      retry.disabled = universalReconnectInFlight;
+      retry.addEventListener('click', () => {
+        void retryUniversalIfNeeded({ force: true });
+      });
+      welcome.append(retry);
+      messageList.append(welcome);
+      return;
+    }
+    if (isConnecting) {
+      messageList.append(welcome);
+      return;
+    }
+    const starters = node('div', 'agent-starter-list');
+    for (const [label, promptText] of [
+      ['查看今日网络动态', '帮我看看今天 AliceRealm 网络里有什么值得关注的新动态和消息。'],
+      ['检查服务与订单', '帮我读取我当前的服务草稿、订单状态和收益结算情况。'],
+      ['梳理任务笔记', '帮我梳理一下当前需要注意的事项和下一步任务安排。'],
+    ]) {
+      const chip = node('button', 'agent-starter-chip', label);
+      chip.type = 'button';
+      chip.addEventListener('click', () => {
+        if (messageInput.disabled) return;
+        messageInput.value = promptText;
+        messageInput.focus();
+      });
+      starters.append(chip);
+    }
+    welcome.append(starters);
+    messageList.append(welcome);
     return;
   }
   for (const message of messages) {
@@ -99,7 +176,11 @@ function renderThreads(threads, activeId) {
 async function respond(id, decision, button) {
   button.disabled = true;
   try {
-    render(await invoke('codex_respond_approval', { id, decision }));
+    if (chatPolicy?.transport === 'universal') {
+      render(await invoke('universal_agent_respond_approval', { id, decision }));
+    } else {
+      render(await invoke('codex_respond_approval', { id, decision }));
+    }
   } catch (error) {
     statusCopy.textContent = String(error);
     button.disabled = false;
@@ -109,7 +190,7 @@ async function respond(id, decision, button) {
 function renderApprovals(approvals) {
   approvalList.replaceChildren();
   if (!approvals.length) {
-    approvalList.append(node('p', 'approval-empty', '当前没有需要你确认的 Codex 操作。'));
+    approvalList.append(node('p', 'approval-empty', `当前没有需要你确认的 ${activeHostName()} 操作。`));
     return;
   }
   for (const approval of approvals) {
@@ -310,25 +391,44 @@ function renderInputRequests(requests) {
 function render(snapshot) {
   latest = snapshot;
   runtimeState.dataset.status = snapshot.status;
+  if (chatPolicy?.transport === 'universal') {
+    window.dispatchEvent(new CustomEvent('alicerealm:universal-snapshot', { detail: snapshot }));
+  }
+  const hostName = activeHostName();
   const labels = {
-    disconnected: '正在连接 Alice', starting: '正在连接 Alice', ready: 'Alice 已连接', working: 'Alice 正在执行',
-    thinking: 'Alice 正在回复', waiting: 'Alice 等待确认', completed: 'Alice 已连接', error: 'Alice 连接异常',
+    disconnected: `正在连接 ${hostName}`,
+    starting: `正在连接 ${hostName}`,
+    ready: `${hostName} 已连接`,
+    working: `${hostName} 正在执行`,
+    thinking: `${hostName} 正在回复`,
+    waiting: `${hostName} 等待确认`,
+    completed: `${hostName} 已连接`,
+    error: `${hostName} 连接异常`,
   };
   runtimeLabel.textContent = labels[snapshot.status] || snapshot.status;
   statusCopy.textContent = snapshot.statusMessage;
   const connected = Boolean(snapshot.threadId);
+  const isUniversal = chatPolicy?.transport === 'universal';
   const runtimeStarted = Boolean(snapshot.binary) && snapshot.status !== 'disconnected';
   const busy = runtimeBusy(snapshot);
   composer.dataset.busy = String(busy);
   composer.classList.toggle('busy', busy);
   composer.setAttribute('aria-busy', String(busy));
-  messageInput.placeholder = busy ? 'Alice 正在处理；你可以先输入下一条草稿…' : '给 Alice 发送消息…';
+  messageInput.placeholder = busy ? `${hostName} 正在处理；你可以先输入下一条草稿…` : `给 ${hostName} 发送消息…`;
   messageInput.disabled = !connected;
   sendButton.disabled = !connected || busy;
   authorizeProjectButton.disabled = !connected;
+  if (composerAttachProjectButton) composerAttachProjectButton.disabled = !connected;
   interruptButton.hidden = !snapshot.turnId;
-  refreshThreadsButton.disabled = !runtimeStarted;
+  if (reconnectButton) {
+    const canReconnect = Boolean(chatPolicy?.eligible) && (snapshot.status === 'error' || snapshot.status === 'disconnected');
+    reconnectButton.hidden = !canReconnect;
+    reconnectButton.disabled = universalReconnectInFlight;
+    reconnectButton.textContent = universalReconnectInFlight ? '正在重连…' : '重新连接';
+  }
+  refreshThreadsButton.disabled = isUniversal || !runtimeStarted;
   newThreadButton.disabled = !connected || busy;
+  if (headerNewThreadButton) headerNewThreadButton.disabled = !connected || busy;
   renderThreads(snapshot.threads || [], snapshot.threadId);
   renderMessages(snapshot.messages || []);
   renderApprovals(snapshot.approvals || []);
@@ -361,11 +461,22 @@ authorizeProjectButton.addEventListener('click', async () => {
   agentMoreMenu.hidden = true;
   toggleAgentMenuButton.classList.remove('active');
   toggleAgentMenuButton.setAttribute('aria-expanded', 'false');
-  const selected = await open({ directory: true, multiple: false, title: '授权 Alice 使用一个项目文件夹' });
+  const selected = await open({ directory: true, multiple: false, title: '授权本机 Agent 使用一个项目文件夹' });
   if (!selected) return;
   pendingProjectPath = selected;
   renderProjectAccess();
   messageInput.focus();
+});
+
+composerAttachProjectButton?.addEventListener('click', () => authorizeProjectButton.click());
+headerNewThreadButton?.addEventListener('click', () => newThreadButton.click());
+
+document.addEventListener('click', (event) => {
+  if (!agentMoreMenu.hidden && !event.target.closest('.agent-more-wrap')) {
+    agentMoreMenu.hidden = true;
+    toggleAgentMenuButton.classList.remove('active');
+    toggleAgentMenuButton.setAttribute('aria-expanded', 'false');
+  }
 });
 
 toggleThreadsButton.addEventListener('click', () => setPanel('threads', threadPanel.hidden));
@@ -394,7 +505,11 @@ refreshThreadsButton.addEventListener('click', async () => {
 newThreadButton.addEventListener('click', async () => {
   newThreadButton.disabled = true;
   try {
-    render(await invoke('codex_new_thread', { cwd: '' }));
+    if (chatPolicy?.transport === 'universal') {
+      render(await invoke('universal_agent_new_session', { cwd: pendingProjectPath || null }));
+    } else {
+      render(await invoke('codex_new_thread', { cwd: '' }));
+    }
   } catch (error) {
     statusCopy.textContent = String(error);
     newThreadButton.disabled = false;
@@ -403,11 +518,16 @@ newThreadButton.addEventListener('click', async () => {
 
 composer.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (!chatPolicy?.eligible) return;
   const message = messageInput.value.trim();
   if (!message || sendButton.disabled) return;
   sendButton.disabled = true;
   try {
-    render(await invoke('codex_start_turn', { message, cwd: pendingProjectPath }));
+    if (chatPolicy.transport === 'universal') {
+      render(await invoke('universal_agent_send_message', { message, cwd: pendingProjectPath || null }));
+    } else {
+      render(await invoke('codex_start_turn', { message, cwd: pendingProjectPath }));
+    }
     messageInput.value = '';
     pendingProjectPath = null;
     renderProjectAccess();
@@ -427,7 +547,11 @@ messageInput.addEventListener('keydown', (event) => {
 interruptButton.addEventListener('click', async () => {
   interruptButton.disabled = true;
   try {
-    render(await invoke('codex_interrupt_turn'));
+    if (chatPolicy?.transport === 'universal') {
+      render(await invoke('universal_agent_interrupt'));
+    } else {
+      render(await invoke('codex_interrupt_turn'));
+    }
   } catch (error) {
     statusCopy.textContent = String(error);
   } finally {
@@ -435,10 +559,17 @@ interruptButton.addEventListener('click', async () => {
   }
 });
 
-const stopRuntime = await listen('codex-runtime', (event) => render(event.payload));
+const stopRuntime = await listen('codex-runtime', (event) => {
+  if (!chatPolicy?.eligible || chatPolicy?.transport !== 'codex') return;
+  render(event.payload);
+});
+const stopUniversalRuntime = await listen('universal-agent-runtime', (event) => {
+  if (!chatPolicy?.eligible || chatPolicy?.transport !== 'universal') return;
+  render(event.payload);
+});
 let runtimeReconcileInFlight = false;
 async function reconcileRuntime() {
-  if (runtimeReconcileInFlight || !runtimeBusy()) return;
+  if (!chatPolicy?.eligible || chatPolicy?.transport !== 'codex' || runtimeReconcileInFlight || !runtimeBusy()) return;
   runtimeReconcileInFlight = true;
   try {
     render(await invoke('codex_runtime_status'));
@@ -448,20 +579,203 @@ async function reconcileRuntime() {
     runtimeReconcileInFlight = false;
   }
 }
+
+function renderBlockedChatView(policy) {
+  latest = null;
+  setPanel('threads', false);
+  setPanel('controls', false);
+  runtimeState.dataset.status = 'stopped';
+  runtimeLabel.textContent = '未启用内嵌对话';
+  if (chatRuntimeSubtitle) {
+    chatRuntimeSubtitle.textContent = `当前主活：${policy.activeHost || '未知 Agent'}`;
+  }
+  messageInput.disabled = true;
+  sendButton.disabled = true;
+  composerAttachProjectButton.disabled = true;
+  headerNewThreadButton.disabled = true;
+  toggleThreadsButton.disabled = true;
+  toggleControlsButton.disabled = true;
+  interruptButton.hidden = true;
+  controlCount.hidden = true;
+  messageList.replaceChildren();
+
+  const card = node('section', 'agent-welcome');
+  const isOtherCodex = policy.reason === 'codex_other_account';
+  const heading = isOtherCodex
+    ? '本机 Codex 属于其他邮箱账号'
+    : `未检测到 ${policy.activeHost || '当前 Agent'} 的本机对话适配器`;
+  const description = isOtherCodex
+    ? `检测到本机 Codex 绑定了另一邮箱${policy.otherCodexEmail ? `（${policy.otherCodexEmail}）` : ''}，已自动隔离且不会启动。请先切换至对应邮箱，或为当前邮箱接入独立的 Codex Home。`
+    : `当前主活 Agent 为 ${policy.activeHost || '其他客户端'}，尚未在本机 Home 中声明 chat-adapter.json 或 ACP watch 绑定。请在其客户端中对话，或切换为支持本机对话的主活执行器。`;
+  const ctaLabel = isOtherCodex ? '前往切换邮箱账号' : '前往切换主活执行器';
+  const cta = node('button', 'primary', ctaLabel);
+  cta.type = 'button';
+  cta.id = 'agent-switch-executor-cta';
+  cta.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('alicerealm:open-account-settings'));
+  });
+  card.append(
+    node('div', 'agent-welcome-badge', 'AG'),
+    node('h2', '', heading),
+    node('p', '', description),
+    cta,
+  );
+  messageList.append(card);
+  statusCopy.textContent = isOtherCodex
+    ? '本机 Codex 归属其他邮箱账号，已隔离。'
+    : `未检测到 ${policy.activeHost || '当前 Agent'} 的本机对话适配器。`;
+}
+
+async function applyChatPolicy(policy) {
+  if (!policy) return;
+  const previousTransport = chatPolicy?.transport;
+  chatPolicy = policy;
+  if (!policy.eligible) {
+    runtimeInitializedKey = '';
+    try { await invoke('codex_stop_runtime'); } catch { /* Already stopped or unavailable. */ }
+    try { await invoke('universal_agent_stop'); } catch { /* Already stopped or unavailable. */ }
+    renderBlockedChatView(policy);
+    return;
+  }
+
+  const nextKey = `${policy.transport}:${policy.host || ''}:${policy.home || ''}`;
+  if (chatRuntimeSubtitle) chatRuntimeSubtitle.textContent = protocolDisplayLabel(policy);
+  headerNewThreadButton.disabled = false;
+  toggleThreadsButton.disabled = false;
+  toggleControlsButton.disabled = false;
+  composerAttachProjectButton.disabled = false;
+
+  if (runtimeInitializedKey === nextKey) return;
+  if (previousTransport && previousTransport !== policy.transport) {
+    if (previousTransport === 'codex') {
+      try { await invoke('codex_stop_runtime'); } catch { /* Ignore */ }
+    } else if (previousTransport === 'universal') {
+      try { await invoke('universal_agent_stop'); } catch { /* Ignore */ }
+    }
+  }
+  runtimeInitializedKey = nextKey;
+
+  if (policy.transport === 'universal') {
+    try { await invoke('codex_stop_runtime'); } catch { /* Ensure Codex never runs alongside universal transport. */ }
+    try {
+      render(await invoke('universal_agent_start', {
+        host: policy.host,
+        home: policy.home || null,
+        cwd: pendingProjectPath || null,
+      }));
+    } catch (error) {
+      render({
+        displayName: policy.activeHost || 'Agent',
+        status: 'error',
+        statusMessage: String(error),
+        threadId: null,
+        turnId: null,
+        threads: [],
+        messages: [],
+        approvals: [],
+        inputRequests: [],
+        elicitations: [],
+      });
+    }
+    return;
+  }
+
+  try { await invoke('universal_agent_stop'); } catch { /* Ensure universal runtime stops before Codex starts. */ }
+  try {
+    const snapshot = await invoke('codex_runtime_status');
+    render(snapshot);
+    if (snapshot.status === 'disconnected' || snapshot.status === 'error') {
+      render(await invoke('codex_start_runtime', { cwd: '' }));
+    }
+  } catch (error) {
+    runtimeState.dataset.status = 'error';
+    runtimeLabel.textContent = 'Codex 连接异常';
+    statusCopy.textContent = String(error);
+  }
+}
+
+const onChatPolicy = (event) => {
+  void applyChatPolicy(event.detail);
+};
+window.addEventListener('alicerealm:chat-policy', onChatPolicy);
+
+function syncReconnectButtons() {
+  if (reconnectButton) {
+    reconnectButton.disabled = universalReconnectInFlight;
+    reconnectButton.textContent = universalReconnectInFlight ? '正在重连…' : '重新连接';
+  }
+  const retryCardBtn = document.querySelector('#agent-retry-connect');
+  if (retryCardBtn) {
+    retryCardBtn.disabled = universalReconnectInFlight;
+    retryCardBtn.textContent = universalReconnectInFlight ? '正在重连…' : '重试连接';
+  }
+}
+
+async function retryUniversalIfNeeded({ force = false } = {}) {
+  if (!chatPolicy?.eligible || universalReconnectInFlight) return;
+  if (chatPolicy.transport === 'codex') {
+    if (!force) return;
+    universalReconnectInFlight = true;
+    syncReconnectButtons();
+    try {
+      render(await invoke('codex_start_runtime', { cwd: '' }));
+    } catch (error) {
+      runtimeState.dataset.status = 'error';
+      runtimeLabel.textContent = 'Codex 连接异常';
+      statusCopy.textContent = String(error);
+    } finally {
+      universalReconnectInFlight = false;
+      syncReconnectButtons();
+    }
+    return;
+  }
+  if (!force && (latest?.status === 'ready' || latest?.status === 'starting' || latest?.status === 'working' || latest?.status === 'thinking' || latest?.status === 'waiting')) {
+    return;
+  }
+  if (force && (latest?.status === 'working' || latest?.status === 'thinking' || latest?.status === 'waiting')) {
+    return;
+  }
+  universalReconnectInFlight = true;
+  syncReconnectButtons();
+  try {
+    runtimeInitializedKey = '';
+    await applyChatPolicy(chatPolicy);
+  } finally {
+    universalReconnectInFlight = false;
+    syncReconnectButtons();
+  }
+}
+
+reconnectButton?.addEventListener('click', () => {
+  void retryUniversalIfNeeded({ force: true });
+});
+
+const onAgentModuleOpened = () => {
+  if (chatPolicy?.eligible && chatPolicy?.transport === 'universal' && (!latest?.threadId || latest?.status === 'error' || latest?.status === 'disconnected')) {
+    void retryUniversalIfNeeded();
+  }
+};
+window.addEventListener('alicerealm:agent-module-opened', onAgentModuleOpened);
+
 const runtimeReconcileTimer = window.setInterval(reconcileRuntime, 2_500);
+const universalReconnectTimer = window.setInterval(() => {
+  if (chatPolicy?.eligible && chatPolicy?.transport === 'universal' && (latest?.status === 'error' || latest?.status === 'disconnected')) {
+    void retryUniversalIfNeeded();
+  }
+}, 6_000);
 window.addEventListener('beforeunload', () => {
   window.clearInterval(runtimeReconcileTimer);
+  window.clearInterval(universalReconnectTimer);
+  window.removeEventListener('alicerealm:chat-policy', onChatPolicy);
+  window.removeEventListener('alicerealm:agent-module-opened', onAgentModuleOpened);
   stopRuntime();
+  stopUniversalRuntime();
 }, { once: true });
 
-try {
-  const snapshot = await invoke('codex_runtime_status');
-  render(snapshot);
-  if (snapshot.status === 'disconnected' || snapshot.status === 'error') {
-    render(await invoke('codex_start_runtime', { cwd: '' }));
-  }
-} catch (error) {
-  runtimeState.dataset.status = 'error';
-  runtimeLabel.textContent = 'Alice 连接异常';
-  statusCopy.textContent = String(error);
+if (chatPolicy) {
+  await applyChatPolicy(chatPolicy);
+} else {
+  runtimeState.dataset.status = 'starting';
+  runtimeLabel.textContent = '正在核对主活执行器';
+  statusCopy.textContent = '等待核对当前账号的主活执行器…';
 }

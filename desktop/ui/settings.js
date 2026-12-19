@@ -5,7 +5,37 @@ import { PET_CATALOG, normalizePetPreferences } from './pet-catalog.js';
 const settingsParams = new URLSearchParams(window.location.search);
 const embedded = settingsParams.get('embedded') === '1';
 const embeddedSection = settingsParams.get('section') || 'all';
-if (embedded) document.body.classList.add('embedded');
+const THEME_STORAGE_KEY = 'alicerealm.theme';
+const themeMediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)') || null;
+
+function applySettingsTheme(theme) {
+  if (theme === 'light' || theme === 'dark') {
+    document.documentElement.dataset.theme = theme;
+    return;
+  }
+  let stored = 'system';
+  try {
+    stored = window.localStorage.getItem(THEME_STORAGE_KEY) || 'system';
+  } catch {
+    stored = 'system';
+  }
+  const resolved = stored === 'light' || stored === 'dark'
+    ? stored
+    : (themeMediaQuery?.matches ? 'dark' : 'light');
+  document.documentElement.dataset.theme = resolved;
+}
+
+applySettingsTheme();
+themeMediaQuery?.addEventListener?.('change', () => applySettingsTheme());
+
+if (embedded) {
+  document.body.classList.add('embedded');
+  window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin || event.source !== window.parent
+        || event.data?.type !== 'alicerealm-settings-theme') return;
+    applySettingsTheme(event.data.theme);
+  });
+}
 if (embeddedSection === 'pet') {
   document.querySelector('#desktop-settings-approvals').hidden = true;
   document.querySelector('#desktop-settings-update').hidden = true;
@@ -98,6 +128,7 @@ const togglePetButton = document.querySelector('#toggle-pet');
 const togglePetInputButton = document.querySelector('#toggle-pet-input');
 const petLibrary = document.querySelector('#pet-library');
 const petSize = document.querySelector('#pet-size');
+const petSizeButtons = [...document.querySelectorAll('[data-pet-size]')];
 const petMotion = document.querySelector('#pet-motion');
 const petSpeed = document.querySelector('#pet-speed');
 const petSpeedValue = document.querySelector('#pet-speed-value');
@@ -307,10 +338,19 @@ function readPetPreferenceForm() {
   });
 }
 
+function syncPetSizeButtons(sizeValue) {
+  for (const button of petSizeButtons) {
+    const active = button.dataset.petSize === sizeValue;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+}
+
 function populatePetPreferenceForm(value) {
   const preferences = normalizePetPreferences(value);
   selectedPetId = preferences.petId;
   petSize.value = preferences.size;
+  syncPetSizeButtons(preferences.size);
   petMotion.value = preferences.motion;
   petSpeed.value = String(preferences.animationSpeed);
   petSpeedValue.textContent = `${preferences.animationSpeed.toFixed(2)}×`;
@@ -332,7 +372,17 @@ async function refreshPetPreferences() {
 }
 
 for (const control of [petSize, petMotion, agentLinkEnabled, agentController, agentIdleTimeout, agentCompletionAlerts, agentDoNotDisturb]) {
-  control.addEventListener('change', () => { petPreferenceState.textContent = '有未保存修改'; });
+  control.addEventListener('change', () => {
+    if (control === petSize) syncPetSizeButtons(petSize.value);
+    petPreferenceState.textContent = '有未保存修改';
+  });
+}
+for (const button of petSizeButtons) {
+  button.addEventListener('click', () => {
+    petSize.value = button.dataset.petSize;
+    syncPetSizeButtons(petSize.value);
+    petPreferenceState.textContent = '有未保存修改';
+  });
 }
 petSpeed.addEventListener('input', () => {
   petSpeedValue.textContent = `${Number(petSpeed.value).toFixed(2)}×`;

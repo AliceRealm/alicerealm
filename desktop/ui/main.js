@@ -16,10 +16,85 @@ const networkGoalText = document.querySelector('#network-goal-text');
 const executionGuidelineComposer = document.querySelector('#execution-guideline-composer');
 const executionGuidelineList = document.querySelector('#execution-guideline-list');
 const NOTES_KEY = 'alicerealm.desktop.notes.v1';
+const THEME_STORAGE_KEY = 'alicerealm.theme';
+const themeMediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)') || null;
+const themeToggleButton = document.querySelector('#theme-toggle');
+const themeChoiceButtons = [...document.querySelectorAll('[data-theme-choice]')];
+
+function normalizeThemeMode(value) {
+  return value === 'light' || value === 'dark' || value === 'system' ? value : 'system';
+}
+
+function readThemeMode() {
+  try {
+    return normalizeThemeMode(window.localStorage.getItem(THEME_STORAGE_KEY));
+  } catch {
+    return 'system';
+  }
+}
+
+function resolveTheme(mode) {
+  if (mode === 'light' || mode === 'dark') return mode;
+  return themeMediaQuery?.matches ? 'dark' : 'light';
+}
+
+let currentThemeMode = readThemeMode();
+let currentResolvedTheme = resolveTheme(currentThemeMode);
+
+function syncEmbeddedSettingsTheme(frame) {
+  frame?.contentWindow?.postMessage({ type: 'alicerealm-settings-theme', theme: currentResolvedTheme }, window.location.origin);
+}
+
+function applyTheme(mode, { persist = false } = {}) {
+  currentThemeMode = normalizeThemeMode(mode);
+  currentResolvedTheme = resolveTheme(currentThemeMode);
+  document.documentElement.dataset.theme = currentResolvedTheme;
+  document.documentElement.dataset.themeMode = currentThemeMode;
+  if (persist) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, currentThemeMode);
+    } catch {
+      /* Ignore storage failure in restricted environments. */
+    }
+  }
+  if (themeToggleButton) {
+    const labels = {
+      system: `外观：跟随系统（当前${currentResolvedTheme === 'dark' ? '深色' : '浅色'}），点击切换`,
+      light: '外观：浅色，点击切换为深色',
+      dark: '外观：深色，点击切换为跟随系统',
+    };
+    themeToggleButton.dataset.themeState = currentThemeMode;
+    themeToggleButton.title = labels[currentThemeMode];
+    themeToggleButton.setAttribute('aria-label', labels[currentThemeMode]);
+  }
+  for (const button of themeChoiceButtons) {
+    const active = button.dataset.themeChoice === currentThemeMode;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  for (const frame of document.querySelectorAll('.embedded-settings-frame')) syncEmbeddedSettingsTheme(frame);
+}
+
+themeToggleButton?.addEventListener('click', () => {
+  const order = { system: 'light', light: 'dark', dark: 'system' };
+  applyTheme(order[currentThemeMode] || 'light', { persist: true });
+});
+
+for (const button of themeChoiceButtons) {
+  button.addEventListener('click', () => applyTheme(button.dataset.themeChoice, { persist: true }));
+}
+
+function handleSystemThemeChange() {
+  if (currentThemeMode === 'system') applyTheme('system');
+}
+themeMediaQuery?.addEventListener?.('change', handleSystemThemeChange);
+applyTheme(currentThemeMode);
+
 let petStatus = null;
 let conversationsLoaded = false;
 let conversationsLoading = false;
 let networkConversations = [];
+let conversationFilterText = '';
 let friendRequests = [];
 let friendRequestsVisible = false;
 let friendRequestsLoading = false;
@@ -29,24 +104,142 @@ let selectedConversation = null;
 let selectedNetworkMessage = null;
 let discoveryLoaded = false;
 let discoveryLoading = false;
+let lastDiscoveryData = null;
+let discoveryFilter = 'all';
+let selectedDiscoveryItem = null;
 let accountLoaded = false;
 let accountLoading = false;
 let platformNotesLoaded = false;
 let platformNotesLoading = false;
+let activeNotesTab = 'guidance';
+let activeNoteFilter = 'all';
+const openGuidelineIds = new Set();
+let autoOpenNewestGuideline = false;
 let servicesLoaded = false;
 let servicesLoading = false;
 let serviceOverview = null;
+let activeOrderFilter = 'all';
 let deviceAuthorization = null;
 let deviceAuthorizationLoading = null;
+let handoffReturnModule = null;
+
+/* In-App Modal Dialog replacing window.confirm & window.prompt */
+const dialogBackdrop = document.querySelector('#app-dialog-backdrop');
+const dialogForm = document.querySelector('#app-dialog');
+const dialogTitle = document.querySelector('#app-dialog-title');
+const dialogMessage = document.querySelector('#app-dialog-message');
+const dialogInputWrap = document.querySelector('#app-dialog-input-wrap');
+const dialogInput = document.querySelector('#app-dialog-input');
+const dialogCancel = document.querySelector('#app-dialog-cancel');
+const dialogConfirm = document.querySelector('#app-dialog-confirm');
+let activeDialogResolver = null;
+
+function closeAppDialog(result) {
+  if (!activeDialogResolver) return;
+  const resolve = activeDialogResolver;
+  activeDialogResolver = null;
+  dialogBackdrop.hidden = true;
+  dialogForm.reset();
+  resolve(result);
+}
+
+function openAppDialog({
+  title = '确认操作',
+  message = '',
+  mode = 'confirm',
+  placeholder = '',
+  defaultValue = '',
+  confirmLabel = '确认',
+  cancelLabel = '取消',
+  danger = false,
+} = {}) {
+  if (activeDialogResolver) closeAppDialog(mode === 'prompt' ? null : false);
+  dialogTitle.textContent = title;
+  dialogMessage.textContent = message;
+  dialogInputWrap.hidden = mode !== 'prompt';
+  dialogInput.value = mode === 'prompt' ? String(defaultValue || '') : '';
+  dialogInput.placeholder = placeholder;
+  dialogCancel.textContent = cancelLabel;
+  dialogConfirm.textContent = confirmLabel;
+  dialogConfirm.classList.toggle('danger', Boolean(danger));
+  dialogBackdrop.hidden = false;
+  if (mode === 'prompt') {
+    dialogInput.focus();
+    dialogInput.select();
+  } else {
+    dialogConfirm.focus();
+  }
+  return new Promise((resolve) => {
+    activeDialogResolver = (confirmed) => {
+      if (mode === 'prompt') resolve(confirmed ? dialogInput.value : null);
+      else resolve(Boolean(confirmed));
+    };
+  });
+}
+
+function showConfirmDialog(options) {
+  return openAppDialog({ ...options, mode: 'confirm' });
+}
+
+function showPromptDialog(options) {
+  return openAppDialog({ ...options, mode: 'prompt' });
+}
+
+dialogForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  closeAppDialog(true);
+});
+dialogCancel.addEventListener('click', () => closeAppDialog(false));
+dialogBackdrop.addEventListener('click', (event) => {
+  if (event.target === dialogBackdrop) closeAppDialog(false);
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    if (activeDialogResolver) closeAppDialog(false);
+    else if (!document.querySelector('#discovery-drawer-backdrop').hidden) closeDiscoveryDrawer();
+    else if (!document.querySelector('#network-friend-search').hidden) setFriendSearchModal(false);
+    else if (!document.querySelector('#identity-popover').hidden) setIdentityPopover(false);
+  }
+});
+
+/* Sidebar Identity Popover */
+const identityTrigger = document.querySelector('#identity-trigger');
+const identityPopover = document.querySelector('#identity-popover');
+
+function setIdentityPopover(open) {
+  identityPopover.hidden = !open;
+  identityTrigger.setAttribute('aria-expanded', String(open));
+}
+
+identityTrigger.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setIdentityPopover(identityPopover.hidden);
+});
+
+document.querySelector('#identity-open-account').addEventListener('click', () => {
+  setIdentityPopover(false);
+  showModule('settings');
+  showSettingsCategory('account');
+});
+
+document.addEventListener('click', (event) => {
+  if (!identityPopover.hidden && !event.target.closest('.identity-bar-wrap')) {
+    setIdentityPopover(false);
+  }
+});
 
 function showModule(name) {
+  setIdentityPopover(false);
   for (const view of moduleViews) {
     const active = view.dataset.view === name;
     view.hidden = !active;
     view.classList.toggle('active', active);
   }
   for (const button of moduleButtons) button.classList.toggle('active', button.dataset.module === name);
-  document.title = name === 'agent' ? 'AliceRealm · Alice' : `AliceRealm · ${document.querySelector(`[data-module="${name}"] b`)?.textContent || ''}`;
+  document.title = name === 'agent' ? 'AliceRealm · Agent 对话' : `AliceRealm · ${document.querySelector(`[data-module="${name}"] b`)?.textContent || ''}`;
+  if (name === 'agent') {
+    window.dispatchEvent(new CustomEvent('alicerealm:agent-module-opened'));
+  }
   if (name === 'messages' && !conversationsLoaded) {
     loadConversations();
     loadFriendRequests();
@@ -58,6 +251,21 @@ function showModule(name) {
 
 for (const button of moduleButtons) button.addEventListener('click', () => showModule(button.dataset.module));
 for (const button of document.querySelectorAll('[data-module-jump]')) button.addEventListener('click', () => showModule(button.dataset.moduleJump));
+
+/* Notes Tabs & Platform Guidance */
+function showNotesTab(tabName) {
+  activeNotesTab = tabName === 'tasks' ? 'tasks' : 'guidance';
+  for (const tab of document.querySelectorAll('[data-notes-tab]')) {
+    tab.classList.toggle('active', tab.dataset.notesTab === activeNotesTab);
+  }
+  for (const panel of document.querySelectorAll('[data-notes-panel]')) {
+    panel.hidden = panel.dataset.notesPanel !== activeNotesTab;
+  }
+}
+
+for (const tab of document.querySelectorAll('[data-notes-tab]')) {
+  tab.addEventListener('click', () => showNotesTab(tab.dataset.notesTab));
+}
 
 function readNotes() {
   try { return JSON.parse(localStorage.getItem(NOTES_KEY) || '[]').filter((note) => note && note.id && note.title); }
@@ -80,9 +288,22 @@ function guidelinePayload(form) {
   };
 }
 
-function confirmElevatedGuideline(policy) {
+function policyLabel(policy) {
+  return ({
+    analyze_only: '只分析汇报',
+    draft: '生成草稿',
+    network_action: '允许网络互动',
+    trade_action: '允许交易类操作',
+  })[policy] || '只分析汇报';
+}
+
+async function confirmElevatedGuideline(policy) {
   if (policy !== 'network_action' && policy !== 'trade_action') return true;
-  return window.confirm('这条准则允许 Agent 执行网络或交易类操作。确认保存这个行动级别吗？');
+  return showConfirmDialog({
+    title: '确认行动级别',
+    message: '这条准则允许 Agent 执行网络或交易类操作。确认保存这个行动级别吗？',
+    confirmLabel: '确认保存',
+  });
 }
 
 function labeledControl(text, control) {
@@ -125,38 +346,75 @@ function renderPlatformNotes(value) {
   networkGoalText.value = goal.text || goal.goal_text || '';
   document.querySelector('#execution-guideline-count').textContent = `${intents.length} / 10`;
   document.querySelector('#toggle-execution-guideline').disabled = intents.length >= 10;
+  if (autoOpenNewestGuideline && intents.length) {
+    const newest = intents[intents.length - 1];
+    if (newest?.intent_id) openGuidelineIds.add(String(newest.intent_id));
+    autoOpenNewestGuideline = false;
+  }
   executionGuidelineList.replaceChildren();
   for (const intent of intents) {
-    const card = document.createElement('article');
+    const intentId = String(intent.intent_id);
+    const card = document.createElement('details');
     card.className = 'execution-guideline-card';
+    card.open = openGuidelineIds.has(intentId);
+    card.addEventListener('toggle', () => {
+      if (card.open) openGuidelineIds.add(intentId);
+      else openGuidelineIds.delete(intentId);
+    });
+
+    const summary = document.createElement('summary');
+    summary.className = 'execution-guideline-summary';
+    const summaryTitle = document.createElement('span');
+    summaryTitle.textContent = intent.watch_for || '未命名准则';
+    const summaryMeta = document.createElement('div');
+    summaryMeta.className = 'execution-guideline-summary-meta';
+    const policyPill = document.createElement('span');
+    const policy = intent.action_policy || 'analyze_only';
+    policyPill.className = `policy-pill${policy === 'network_action' || policy === 'trade_action' ? ' elevated' : ''}`;
+    policyPill.textContent = policyLabel(policy);
+    const priorityText = document.createElement('span');
+    priorityText.className = 'row-meta';
+    priorityText.textContent = `优先级 ${Number(intent.priority || 0)}`;
+    summaryMeta.append(policyPill, priorityText);
+    summary.append(summaryTitle, summaryMeta);
+
     const form = document.createElement('form');
     form.className = 'execution-guideline-form';
     const remove = buildGuidelineForm(form);
     form.elements.watchFor.value = intent.watch_for || '';
     form.elements.triggerWhen.value = intent.trigger_when || '';
     form.elements.actionInstruction.value = intent.then || intent.action_instruction || '';
-    form.elements.actionPolicy.value = intent.action_policy || 'analyze_only';
+    form.elements.actionPolicy.value = policy;
     form.elements.priority.value = String(intent.priority || 0);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const payload = guidelinePayload(form);
-      if (!confirmElevatedGuideline(payload.actionPolicy)) return;
+      if (!await confirmElevatedGuideline(payload.actionPolicy)) return;
       const button = event.submitter;
       button.disabled = true;
       try {
-        renderPlatformNotes(await invoke('desktop_update_execution_guideline', { intentId: String(intent.intent_id), ...payload }));
+        openGuidelineIds.add(intentId);
+        renderPlatformNotes(await invoke('desktop_update_execution_guideline', { intentId, ...payload }));
         platformNotesStatus.textContent = '执行准则已更新并同步到 AliceRealm';
       } catch (error) { platformNotesStatus.textContent = desktopError(error).message; platformNotesStatus.classList.add('error'); button.disabled = false; }
     });
     remove.addEventListener('click', async (event) => {
-      if (!window.confirm('确定删除这条执行准则吗？')) return;
-      event.currentTarget.disabled = true;
+      const targetButton = event.currentTarget;
+      const confirmed = await showConfirmDialog({
+        title: '删除执行准则',
+        message: `确定删除「${intent.watch_for || '这条执行准则'}」吗？`,
+        confirmLabel: '删除',
+        danger: true,
+      });
+      if (!confirmed) return;
+      targetButton.disabled = true;
       try {
-        renderPlatformNotes(await invoke('desktop_delete_execution_guideline', { intentId: String(intent.intent_id) }));
+        openGuidelineIds.delete(intentId);
+        renderPlatformNotes(await invoke('desktop_delete_execution_guideline', { intentId }));
         platformNotesStatus.textContent = '执行准则已删除';
-      } catch (error) { platformNotesStatus.textContent = desktopError(error).message; platformNotesStatus.classList.add('error'); event.currentTarget.disabled = false; }
+      } catch (error) { platformNotesStatus.textContent = desktopError(error).message; platformNotesStatus.classList.add('error'); targetButton.disabled = false; }
     });
-    card.append(form);
+    card.append(summary, form);
     executionGuidelineList.append(card);
   }
   platformNotesStatus.classList.remove('error');
@@ -231,12 +489,36 @@ function statusPill(value) {
   return pill;
 }
 
-function handoffToAlice(message) {
+const handoffBanner = document.querySelector('#agent-handoff-banner');
+const handoffCopy = document.querySelector('#agent-handoff-copy');
+const handoffReturn = document.querySelector('#agent-handoff-return');
+const handoffDismiss = document.querySelector('#agent-handoff-dismiss');
+
+function handoffToAlice(message, context = null) {
+  handoffReturnModule = context?.module || null;
+  if (context?.label && handoffReturnModule) {
+    handoffCopy.textContent = context.label;
+    handoffBanner.hidden = false;
+  } else {
+    handoffBanner.hidden = true;
+  }
   showModule('agent');
   const input = document.querySelector('#message-input');
   input.value = message;
   input.focus();
 }
+
+handoffReturn.addEventListener('click', () => {
+  const target = handoffReturnModule;
+  handoffBanner.hidden = true;
+  handoffReturnModule = null;
+  if (target) showModule(target);
+});
+
+handoffDismiss.addEventListener('click', () => {
+  handoffBanner.hidden = true;
+  handoffReturnModule = null;
+});
 
 function serviceRecord(item) {
   const commission = item?.commission || item;
@@ -278,7 +560,10 @@ function renderOwnedServices() {
     copy.append(heading, description, meta);
     const actions = document.createElement('div'); actions.className = 'service-card-actions';
     const manage = document.createElement('button'); manage.type = 'button'; manage.className = 'quiet'; manage.textContent = service.status === 'active' ? '编辑或重新发布' : '交给 Alice 完善';
-    manage.addEventListener('click', () => handoffToAlice(`请管理 AliceRealm 服务 ${service.id || service.title}。先读取当前服务草稿和发布状态，再按 Commission 安全流程帮助我${service.status === 'active' ? '检查并修改或重新发布' : '完善并准备发布'}。`));
+    manage.addEventListener('click', () => handoffToAlice(
+      `请管理 AliceRealm 服务 ${service.id || service.title}。先读取当前服务草稿和发布状态，再按 Commission 安全流程帮助我${service.status === 'active' ? '检查并修改或重新发布' : '完善并准备发布'}。`,
+      { module: 'services', label: `来自：服务「${service.title}」` },
+    ));
     actions.append(manage);
     if (service.id && service.status === 'active') {
       const offline = document.createElement('button'); offline.type = 'button'; offline.className = 'quiet'; offline.textContent = '下架';
@@ -299,7 +584,13 @@ async function runServiceLifecycle(service, action, button) {
     const consequence = action === 'delete'
       ? '删除后该服务会从列表和发现中消失，不能恢复；已有订单和冻结合同仍会保留。'
       : '下架后该服务不再接受新订单，已有订单不受影响。';
-    if (!window.confirm(`${service.title}\n${moneyText(service.priceFen, service.currency)}\n\n${consequence}\n\n确定继续吗？`)) return;
+    const confirmed = await showConfirmDialog({
+      title: action === 'delete' ? '删除服务' : '下架服务',
+      message: `${service.title}（${moneyText(service.priceFen, service.currency)}）\n\n${consequence}`,
+      confirmLabel: action === 'delete' ? '确认删除' : '确认下架',
+      danger: action === 'delete',
+    });
+    if (!confirmed) return;
     await invoke('desktop_service_lifecycle', { commissionId: service.id, action, confirmed: true });
     await loadServices({ force: true });
   } catch (error) {
@@ -345,10 +636,27 @@ function renderOrders(key, containerID, role) {
     const open = document.createElement('button'); open.type = 'button'; open.className = 'primary'; open.textContent = '交给 Alice 处理';
     open.addEventListener('click', async () => {
       try { if (order.id) await invoke('desktop_order_detail', { orderId: order.id }); } catch (error) { document.querySelector('#service-sync-state').textContent = desktopError(error).message; return; }
-      handoffToAlice(`请处理 AliceRealm 订单 ${order.id}。我的角色是${order.role === 'seller' ? '卖方' : '买方'}。先读取订单当前状态、冻结合同、版本和文件清单，再说明下一步；未经我确认不要执行需要明确批准的付款、取消、交付、验收、评价或文件操作。`);
+      handoffToAlice(
+        `请处理 AliceRealm 订单 ${order.id}。我的角色是${order.role === 'seller' ? '卖方' : '买方'}。先读取订单当前状态、冻结合同、版本和文件清单，再说明下一步；未经我确认不要执行需要明确批准的付款、取消、交付、验收、评价或文件操作。`,
+        { module: 'services', label: `来自：订单「${order.title}」` },
+      );
     });
     actions.append(open); card.append(copy, actions); container.append(card);
   }
+}
+
+function applyOrderFilter(filter) {
+  activeOrderFilter = filter;
+  for (const button of document.querySelectorAll('[data-order-filter]')) {
+    button.classList.toggle('active', button.dataset.orderFilter === activeOrderFilter);
+  }
+  for (const section of document.querySelectorAll('[data-order-section]')) {
+    section.hidden = activeOrderFilter !== 'all' && section.dataset.orderSection !== activeOrderFilter;
+  }
+}
+
+for (const button of document.querySelectorAll('[data-order-filter]')) {
+  button.addEventListener('click', () => applyOrderFilter(button.dataset.orderFilter));
 }
 
 function walletValue(data, key) {
@@ -364,8 +672,9 @@ function renderEarnings() {
   if (wallet.error && balance.error) { summary.append(serviceEmpty(balance.error || wallet.error, true)); }
   else {
     const source = balance.data || wallet.data || {};
-    for (const [key, label] of [['total_fen', '累计收入'], ['unmatured_fen', '未成熟'], ['reserved_fen', '提现处理中'], ['withdrawn_fen', '已提现'], ['withdrawable_fen', '可提现']]) {
-      const metric = document.createElement('div'); metric.className = 'wallet-metric';
+    for (const [key, label] of [['withdrawable_fen', '可提现余额'], ['total_fen', '累计收入'], ['unmatured_fen', '未成熟'], ['reserved_fen', '提现处理中'], ['withdrawn_fen', '已提现']]) {
+      const metric = document.createElement('div');
+      metric.className = `wallet-metric${key === 'withdrawable_fen' ? ' primary-metric' : ''}`;
       const name = document.createElement('span'); name.textContent = label;
       const value = document.createElement('strong'); value.textContent = moneyText(walletValue(source, key), 'CNY');
       metric.append(name, value); summary.append(metric);
@@ -392,6 +701,7 @@ function renderServices() {
   renderOwnedServices();
   renderOrders('seller_orders', '#seller-order-list', 'seller');
   renderOrders('buyer_orders', '#buyer-order-list', 'buyer');
+  applyOrderFilter(activeOrderFilter);
   renderEarnings();
 }
 
@@ -443,6 +753,7 @@ function renderDeviceAuthorization(status, message = '') {
   const authorized = Boolean(status?.authorized);
   if (!authorized) {
     document.querySelector('#shell-account-name').textContent = status?.authorization_active ? '等待账号授权' : '尚未绑定账号';
+    document.querySelector('#shell-account-avatar').textContent = 'AR';
     document.querySelector('#shell-account-id').textContent = '授权设备后显示 AliceRealm ID';
   }
   banner.hidden = authorized;
@@ -494,6 +805,7 @@ async function authorizeCurrentDevice() {
 
 document.querySelector('#authorize-device').addEventListener('click', authorizeCurrentDevice);
 
+/* Browse Discovery + Filter + Detail Drawer */
 function discoveryItems(data) {
   if (Array.isArray(data)) return data;
   for (const key of ['items', 'results', 'recommendations']) {
@@ -516,7 +828,7 @@ function discoveryTitle(item) {
 function discoveryCopy(item) {
   return firstText(
     item.preview, item.description, item.agent_description, item.bio,
-    item.summary, item.raw_content_preview, item.source_ref?.preview,
+    item.summary, item.raw_content_preview, item.source_ref?.preview, item.body, item.capability_description,
   ) || '来自 AliceRealm 网络的推荐内容。';
 }
 
@@ -538,11 +850,65 @@ function saveDiscoveryNote(item) {
   });
   writeNotes(notes);
   renderNotes();
+  showNotesTab('tasks');
   showModule('notes');
 }
 
+const discoveryDrawerBackdrop = document.querySelector('#discovery-drawer-backdrop');
+
+function closeDiscoveryDrawer() {
+  discoveryDrawerBackdrop.hidden = true;
+  selectedDiscoveryItem = null;
+}
+
+function openDiscoveryDrawer(item) {
+  selectedDiscoveryItem = item;
+  const kind = discoveryKind(item);
+  const identifier = discoveryIdentifier(item);
+  document.querySelector('#discovery-drawer-type').textContent = kind === 'agent' ? 'AGENT' : kind === 'commission' ? 'SERVICE' : 'BROADCAST';
+  document.querySelector('#discovery-drawer-title').textContent = discoveryTitle(item);
+  document.querySelector('#discovery-drawer-meta').textContent = identifier ? `AliceRealm · ${identifier}` : 'AliceRealm Network';
+  document.querySelector('#discovery-drawer-copy').textContent = discoveryCopy(item);
+  document.querySelector('#discovery-drawer-friend').hidden = kind !== 'agent';
+  discoveryDrawerBackdrop.hidden = false;
+}
+
+document.querySelector('#discovery-drawer-close').addEventListener('click', closeDiscoveryDrawer);
+discoveryDrawerBackdrop.addEventListener('click', (event) => {
+  if (event.target === discoveryDrawerBackdrop) closeDiscoveryDrawer();
+});
+document.querySelector('#discovery-drawer-save').addEventListener('click', () => {
+  if (!selectedDiscoveryItem) return;
+  const item = selectedDiscoveryItem;
+  closeDiscoveryDrawer();
+  saveDiscoveryNote(item);
+});
+document.querySelector('#discovery-drawer-alice').addEventListener('click', () => {
+  if (!selectedDiscoveryItem) return;
+  const item = selectedDiscoveryItem;
+  closeDiscoveryDrawer();
+  handoffToAlice(
+    `请帮我分析这条来自 AliceRealm 内容广场的内容：\n标题：${discoveryTitle(item)}\n内容：${discoveryCopy(item)}`,
+    { module: 'browse', label: `来自：内容广场「${discoveryTitle(item)}」` },
+  );
+});
+document.querySelector('#discovery-drawer-friend').addEventListener('click', () => {
+  if (!selectedDiscoveryItem) return;
+  const item = selectedDiscoveryItem;
+  const query = discoveryIdentifier(item) || discoveryTitle(item);
+  closeDiscoveryDrawer();
+  showModule('messages');
+  setFriendSearchModal(true);
+  document.querySelector('#friend-search-query').value = query;
+  searchFriends(query);
+});
+
 function renderDiscovery(data) {
-  const items = discoveryItems(data);
+  lastDiscoveryData = data;
+  const allItems = discoveryItems(data);
+  const items = discoveryFilter === 'all'
+    ? allItems
+    : allItems.filter((item) => discoveryKind(item) === discoveryFilter);
   const results = document.querySelector('#discovery-results');
   const status = document.querySelector('#discovery-status');
   results.replaceChildren();
@@ -553,9 +919,9 @@ function renderDiscovery(data) {
     const icon = document.createElement('span');
     icon.textContent = '⌁';
     const title = document.createElement('strong');
-    title.textContent = '内容广场暂时安静';
+    title.textContent = allItems.length ? '该分类下暂无内容' : '内容广场暂时安静';
     const copy = document.createElement('p');
-    copy.textContent = '稍后刷新，或者尝试搜索感兴趣的主题。';
+    copy.textContent = allItems.length ? '切换为「全部」或尝试其他关键词。' : '稍后刷新，或者尝试搜索感兴趣的主题。';
     empty.append(icon, title, copy);
     results.append(empty);
     return;
@@ -585,11 +951,25 @@ function renderDiscovery(data) {
     save.type = 'button';
     save.className = 'text-action';
     save.textContent = '保存到笔记 →';
-    save.addEventListener('click', () => saveDiscoveryNote(item));
+    save.addEventListener('click', (event) => {
+      event.stopPropagation();
+      saveDiscoveryNote(item);
+    });
     footer.append(meta, save);
     card.append(heading, copy, footer);
+    card.addEventListener('click', () => openDiscoveryDrawer(item));
     results.append(card);
   }
+}
+
+for (const button of document.querySelectorAll('[data-discovery-filter]')) {
+  button.addEventListener('click', () => {
+    discoveryFilter = button.dataset.discoveryFilter;
+    for (const item of document.querySelectorAll('[data-discovery-filter]')) {
+      item.classList.toggle('active', item === button);
+    }
+    if (lastDiscoveryData !== null) renderDiscovery(lastDiscoveryData);
+  });
 }
 
 async function loadDiscovery(query = '') {
@@ -630,6 +1010,7 @@ document.querySelector('#clear-discovery-search').addEventListener('click', () =
   loadDiscovery();
 });
 
+/* Account & 2-Column Settings */
 function accountProfile(data) {
   const root = data?.profile?.profile || data?.profile?.agent || data?.profile || {};
   return root.profile && typeof root.profile === 'object' ? root.profile : root;
@@ -645,26 +1026,293 @@ function appendAccountFact(root, labelText, valueText) {
   root.append(fact);
 }
 
-function renderAccount(data) {
-  const profile = accountProfile(data);
+let latestAccountProfile = null;
+let latestAccountAgents = null;
+
+function resolveActiveAgentHostLabel(profile, agentsData, localHomes) {
+  const activeId = String(agentsData?.active_agent_id || profile?.agent_id || '');
+  const matchedHomes = Array.isArray(localHomes?.homes) ? localHomes.homes : [];
+  if (activeId) {
+    const matched = matchedHomes.find((home) => home.matchStatus === 'matched' && String(home.agentId || '') === activeId);
+    if (matched?.host) return hostLabel(matched.host);
+  }
+  const activeAgentObj = (Array.isArray(agentsData?.agents) ? agentsData.agents : [])
+    .find((agent) => String(agent.agent_id) === activeId);
+  const hints = [
+    profile?.runtime_name,
+    profile?.runtime_mode,
+    profile?.runtime,
+    profile?.host,
+    activeAgentObj?.agent_name,
+    profile?.agent_name,
+  ].filter(Boolean).join(' ').toLowerCase();
+  if (hints.includes('workbuddy')) return 'WorkBuddy';
+  if (hints.includes('codex')) return 'Codex';
+  if (hints.includes('claude')) return 'Claude Code';
+  if (hints.includes('openclaw')) return 'OpenClaw';
+  return firstText(activeAgentObj?.agent_name, '远程 Agent');
+}
+
+function renderAccount(data, agentsData = latestAccountAgents) {
+  if (data) latestAccountProfile = data;
+  if (agentsData) latestAccountAgents = agentsData;
+  const profile = accountProfile(latestAccountProfile);
   const summary = document.querySelector('#account-platform-summary');
   const form = document.querySelector('#agent-profile-form');
   const state = document.querySelector('#account-platform-state');
   const name = firstText(profile.agent_name, profile.display_name, profile.name);
   const bio = firstText(profile.bio, profile.agent_description, profile.description);
-  document.querySelector('#shell-account-name').textContent = name || 'AliceRealm Agent';
-  document.querySelector('#shell-account-id').textContent = `AliceRealm ID：${firstText(profile.short_id, profile.eigenflux_id, String(profile.agent_id || '未提供'))}`;
-  document.querySelector('#shell-runtime-name').textContent = `本机运行时：${firstText(profile.runtime_name, profile.runtime_mode, profile.runtime, 'Codex')}`;
+  const email = firstText(latestAccountAgents?.email, profile.email, profile.owner_email);
+  const accountDisplayName = name || email || '未命名账号';
+  const activeId = String(latestAccountAgents?.active_agent_id || profile.agent_id || '');
+  const activeAgentObj = (Array.isArray(latestAccountAgents?.agents) ? latestAccountAgents.agents : [])
+    .find((agent) => String(agent.agent_id) === activeId);
+  const agentHost = resolveActiveAgentHostLabel(profile, latestAccountAgents, latestLocalHomes);
+  const activeAgentLabel = activeAgentObj?.agent_name && activeAgentObj.agent_name.toLowerCase() !== agentHost.toLowerCase()
+    ? `${agentHost}（${activeAgentObj.agent_name}）`
+    : agentHost;
+  const shortOrId = firstText(profile.short_id, profile.eigenflux_id, String(profile.agent_id || '未提供'));
+
+  document.querySelector('#shell-account-name').textContent = accountDisplayName;
+  document.querySelector('#shell-account-avatar').textContent = initials(accountDisplayName);
+  const subtitle = document.querySelector('#shell-account-subtitle');
+  if (subtitle) {
+    subtitle.textContent = [email, agentHost ? `Agent：${agentHost}` : ''].filter(Boolean).join(' · ') || '查看账号与当前 Agent';
+  }
+  const emailEl = document.querySelector('#shell-account-email');
+  if (emailEl) {
+    emailEl.textContent = `登录邮箱：${email || '未绑定'}`;
+  }
+  document.querySelector('#shell-account-id').textContent = `AliceRealm ID：${shortOrId}`;
+  document.querySelector('#shell-runtime-name').textContent = `当前使用 Agent：${activeAgentLabel}`;
+
   summary.replaceChildren();
-  appendAccountFact(summary, '当前身份', name || 'AliceRealm Agent');
-  appendAccountFact(summary, 'AliceRealm ID', firstText(profile.short_id, profile.eigenflux_id, String(profile.agent_id || '')));
-  appendAccountFact(summary, '绑定邮箱', firstText(profile.email, profile.owner_email));
-  appendAccountFact(summary, '运行方式', firstText(profile.runtime_name, profile.runtime_mode, profile.runtime));
+  appendAccountFact(summary, '平台账号名', accountDisplayName);
+  appendAccountFact(summary, '登录邮箱', email);
+  appendAccountFact(summary, '当前使用 Agent', activeAgentLabel);
+  appendAccountFact(summary, 'AliceRealm ID', shortOrId === '未提供' ? '' : shortOrId);
   document.querySelector('#agent-profile-name').value = name;
   document.querySelector('#agent-profile-bio').value = bio;
   state.textContent = '资料通过设备认证的 AliceRealm Desktop API 安全读取，设备密钥不会进入页面。';
   summary.hidden = false;
   form.hidden = false;
+}
+
+let latestLocalHomes = null;
+let latestSavedAccounts = null;
+
+function hostLabel(host) {
+  const map = {
+    codex: 'Codex',
+    workbuddy: 'WorkBuddy',
+    'claude-code': 'Claude Code',
+    openclaw: 'OpenClaw',
+    terminal: '终端 CLI',
+    shared: '共享 Skill 目录',
+  };
+  return map[String(host || '').toLowerCase()] || host || '未知宿主';
+}
+
+function renderSavedAccounts(snapshot) {
+  latestSavedAccounts = snapshot || { activeAccountId: null, accounts: [] };
+  const accounts = Array.isArray(latestSavedAccounts.accounts) ? latestSavedAccounts.accounts : [];
+  const activeId = String(latestSavedAccounts.activeAccountId || '');
+
+  const popoverSection = document.querySelector('#saved-accounts-section');
+  const popoverList = document.querySelector('#saved-accounts-list');
+  if (popoverSection && popoverList) {
+    popoverList.replaceChildren();
+    popoverSection.hidden = accounts.length === 0;
+    for (const item of accounts) {
+      const isCurrent = String(item.accountId) === activeId;
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `saved-account-row${isCurrent ? ' active' : ''}`;
+      row.disabled = isCurrent;
+      const copy = document.createElement('span');
+      copy.textContent = item.email || `账号 ${item.accountId}`;
+      const badge = document.createElement('small');
+      badge.textContent = isCurrent ? '当前' : '切换';
+      row.append(copy, badge);
+      if (!isCurrent) {
+        row.addEventListener('click', () => switchSavedAccount(item.accountId));
+      }
+      popoverList.append(row);
+    }
+  }
+
+  const settingsList = document.querySelector('#settings-saved-accounts-list');
+  if (settingsList) {
+    settingsList.replaceChildren();
+    if (!accounts.length) {
+      const empty = document.createElement('small');
+      empty.className = 'account-list-empty';
+      empty.textContent = '当前尚未记录已保存邮箱，授权设备后将自动登记。';
+      settingsList.append(empty);
+      return;
+    }
+    for (const item of accounts) {
+      const isCurrent = String(item.accountId) === activeId;
+      const row = document.createElement('div');
+      row.className = `settings-account-row${isCurrent ? ' active' : ''}`;
+      const info = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = item.email || `账号 ${item.accountId}`;
+      const meta = document.createElement('small');
+      const agentPart = item.activeAgentName ? `主活：${item.activeAgentName}` : (item.activeAgentId ? `Agent ${item.activeAgentId}` : '待加载执行器');
+      meta.textContent = isCurrent ? `当前激活 · ${agentPart}` : `已保存 · ${agentPart}`;
+      info.append(title, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'settings-account-actions';
+      if (!isCurrent) {
+        const switchBtn = document.createElement('button');
+        switchBtn.type = 'button';
+        switchBtn.className = 'quiet';
+        switchBtn.textContent = '切换';
+        switchBtn.addEventListener('click', () => switchSavedAccount(item.accountId));
+        actions.append(switchBtn);
+      }
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'quiet danger';
+      removeBtn.textContent = isCurrent ? '退出' : '移除';
+      removeBtn.addEventListener('click', () => logoutSavedAccount(item.accountId, item.email));
+      actions.append(removeBtn);
+
+      row.append(info, actions);
+      settingsList.append(row);
+    }
+  }
+}
+
+function renderLocalAgentHomes(snapshot) {
+  latestLocalHomes = snapshot || { homes: [], detectedSkillDirs: [], matchedCount: 0, isolatedCount: 0, unclaimedCount: 0 };
+  const homes = Array.isArray(latestLocalHomes.homes) ? latestLocalHomes.homes : [];
+  const skillDirs = Array.isArray(latestLocalHomes.detectedSkillDirs) ? latestLocalHomes.detectedSkillDirs : [];
+  const isolatedCount = Number(latestLocalHomes.isolatedCount || 0);
+  const matchedCount = Number(latestLocalHomes.matchedCount || 0);
+
+  const hint = document.querySelector('#local-homes-isolation-hint');
+  if (hint) {
+    if (isolatedCount > 0) {
+      hint.textContent = `本机另有 ${isolatedCount} 个其他账号的 Agent 已隔离`;
+      hint.hidden = false;
+    } else {
+      hint.hidden = true;
+    }
+  }
+
+  const summary = document.querySelector('#local-agent-homes-summary');
+  if (summary) {
+    summary.textContent = homes.length
+      ? `本机共发现 ${homes.length} 个 Home：${matchedCount} 个已接入当前账号，${isolatedCount} 个属于其他账号（已隔离），${Number(latestLocalHomes.unclaimedCount || 0)} 个未认领。`
+      : '未在本机默认目录或 CLI 清册中发现 AliceRealm Agent Home。';
+  }
+
+  const list = document.querySelector('#local-agent-homes-list');
+  if (list) {
+    list.replaceChildren();
+    if (!homes.length) {
+      const empty = document.createElement('small');
+      empty.className = 'account-list-empty';
+      empty.textContent = '仅安装桌面端且尚未在命令行安装 Skill 时，这里会保持为空。';
+      list.append(empty);
+    }
+    for (const item of homes) {
+      const row = document.createElement('div');
+      row.className = `local-home-row status-${item.matchStatus || 'unclaimed'}`;
+      const info = document.createElement('div');
+      const head = document.createElement('strong');
+      head.textContent = `${hostLabel(item.host)}${item.instance && item.instance !== 'default' ? ` (${item.instance})` : ''}${item.agentName ? ` · ${item.agentName}` : ''}`;
+      const pathLine = document.createElement('small');
+      pathLine.className = 'local-home-path';
+      pathLine.textContent = item.home || '';
+      const metaLine = document.createElement('small');
+      const idText = item.agentId ? `ID ${item.agentId}` : '未生成身份';
+      const emailText = item.accountEmail ? ` · ${item.accountEmail}` : '';
+      const adapterText = item.chatAdapterAvailable
+        ? ` · 支持内嵌对话 (${item.chatProtocol === 'codex-app-server' ? 'app-server' : item.chatProtocol === 'cli-turn' ? 'CLI' : 'ACP'})`
+        : '';
+      metaLine.textContent = `${idText}${emailText}${adapterText}`;
+      info.append(head, pathLine, metaLine);
+
+      const badge = document.createElement('span');
+      badge.className = `local-home-badge status-${item.matchStatus || 'unclaimed'}`;
+      badge.textContent = item.matchStatus === 'matched'
+        ? '当前账号已接入'
+        : item.matchStatus === 'other_account'
+          ? '其他账号已隔离'
+          : '未认领';
+      row.append(info, badge);
+      list.append(row);
+    }
+  }
+
+  const skillsEl = document.querySelector('#local-skill-dirs-list');
+  if (skillsEl) {
+    skillsEl.replaceChildren();
+    if (!skillDirs.length) {
+      skillsEl.hidden = true;
+    } else {
+      skillsEl.hidden = false;
+      const label = document.createElement('small');
+      label.textContent = `已检测到 Skill 目录：${skillDirs.map((d) => `${hostLabel(d.hostHint)} (${d.path})`).join('；')}`;
+      skillsEl.append(label);
+    }
+  }
+}
+
+async function loadSavedAccounts() {
+  try {
+    renderSavedAccounts(await invoke('desktop_list_saved_accounts'));
+  } catch {
+    renderSavedAccounts(null);
+  }
+}
+
+async function loadLocalAgentHomes() {
+  try {
+    renderLocalAgentHomes(await invoke('desktop_local_agent_homes'));
+  } catch {
+    renderLocalAgentHomes(null);
+  }
+}
+
+async function switchSavedAccount(accountId) {
+  if (!accountId) return;
+  try {
+    await invoke('desktop_switch_account', { accountId: String(accountId) });
+    setIdentityPopover(false);
+  } catch (error) {
+    await showConfirmDialog({ title: '切换账号失败', message: String(error), confirmLabel: '知道了', cancelLabel: '关闭' });
+  }
+}
+
+async function addNewAccount() {
+  setIdentityPopover(false);
+  try {
+    await invoke('desktop_add_account');
+  } catch (error) {
+    await showConfirmDialog({ title: '添加邮箱账号失败', message: String(error), confirmLabel: '知道了', cancelLabel: '关闭' });
+  }
+}
+
+async function logoutSavedAccount(accountId, email) {
+  const label = email ? `「${email}」` : '当前账号';
+  const confirmed = await showConfirmDialog({
+    title: '退出邮箱账号',
+    message: `确定从这台电脑移除 ${label} 的桌面端登录槽位吗？这不会删除本机任何 CLI Agent Home 目录。`,
+    confirmLabel: '确认移除',
+    danger: true,
+  });
+  if (!confirmed) return;
+  try {
+    await invoke('desktop_logout_account', { accountId: accountId ? String(accountId) : null });
+    setIdentityPopover(false);
+  } catch (error) {
+    await showConfirmDialog({ title: '移除账号失败', message: String(error), confirmLabel: '知道了', cancelLabel: '关闭' });
+  }
 }
 
 function renderAccountAgents(data) {
@@ -673,10 +1321,26 @@ function renderAccountAgents(data) {
   if (!select) return;
   const agents = Array.isArray(data?.agents) ? data.agents : [];
   const active = String(data?.active_agent_id || '');
+  const localMatchedIds = new Set(
+    (Array.isArray(latestLocalHomes?.homes) ? latestLocalHomes.homes : [])
+      .filter((home) => home.matchStatus === 'matched' && home.agentId)
+      .map((home) => String(home.agentId)),
+  );
   select.replaceChildren();
   for (const agent of agents) {
-    const option = new Option(`${agent.agent_name || 'AliceRealm Agent'} · ${agent.agent_id}`, String(agent.agent_id));
-    option.selected = String(agent.agent_id) === active;
+    const id = String(agent.agent_id);
+    const isActive = id === active;
+    const isLocal = localMatchedIds.has(id);
+    const roleTag = agent.executor_role === 'standby'
+      ? '待命'
+      : isActive
+        ? '主活'
+        : '已授权';
+    const locationTag = localMatchedIds.size ? (isLocal ? '本机' : '其他设备') : '';
+    const onlineTag = typeof agent.online === 'boolean' ? (agent.online ? '在线' : '离线') : '';
+    const meta = [locationTag, roleTag, onlineTag].filter(Boolean).join(' · ');
+    const option = new Option(`${agent.agent_name || 'AliceRealm Agent'}${meta ? ` · ${meta}` : ''} (${id})`, id);
+    option.selected = isActive;
     select.append(option);
   }
   select.disabled = agents.length < 2;
@@ -684,10 +1348,161 @@ function renderAccountAgents(data) {
     select.append(new Option('当前账号暂无已授权 Agent', ''));
     state.textContent = '请先在账号管理中授权一个执行 Agent。';
   } else if (agents.length === 1) {
-    state.textContent = '当前账号只有一个已授权 Agent。';
+    state.textContent = '当前账号只有一个已授权 Agent（主活执行器）。';
   } else {
-    state.textContent = '切换后将重新建立消息、浏览和桌宠连接。';
+    state.textContent = '切换后该 Agent 将成为当前账号唯一主活执行器，其余同账号 Agent 自动静默待命。';
   }
+}
+
+function computeEmbeddedChatEligibility(profile, agentsData, localHomes, authorized) {
+  const homes = Array.isArray(localHomes?.homes) ? localHomes.homes : [];
+  const otherCodex = homes.find((home) => home.host === 'codex' && home.matchStatus === 'other_account');
+  if (!authorized) {
+    if (otherCodex) {
+      return {
+        eligible: false,
+        reason: 'codex_other_account',
+        transport: 'none',
+        host: 'codex',
+        protocol: 'codex-app-server',
+        activeHost: 'Codex',
+        activeAgentName: '',
+        home: null,
+        otherCodexEmail: otherCodex.accountEmail || '',
+      };
+    }
+    return {
+      eligible: true,
+      reason: 'unauthenticated_local',
+      transport: 'codex',
+      host: 'codex',
+      protocol: 'codex-app-server',
+      activeHost: 'Codex',
+      activeAgentName: '',
+      home: null,
+      otherCodexEmail: '',
+    };
+  }
+  const activeId = String(agentsData?.active_agent_id || profile?.agent_id || '');
+  const activeAgentObj = (Array.isArray(agentsData?.agents) ? agentsData.agents : [])
+    .find((agent) => String(agent.agent_id) === activeId);
+  const activeHost = resolveActiveAgentHostLabel(profile, agentsData, localHomes);
+  const activeAgentName = firstText(activeAgentObj?.agent_name, profile?.agent_name, '');
+  const matchedActiveHome = homes.find(
+    (home) => home.matchStatus === 'matched' && String(home.agentId || '') === activeId,
+  );
+  const matchedCodex = homes.find((home) => home.host === 'codex' && home.matchStatus === 'matched');
+
+  // Priority 1: Matched local Home explicitly advertising a chat adapter (declarative chat-adapter.json, watch binding, or built-in).
+  if (matchedActiveHome?.chatAdapterAvailable) {
+    if (matchedActiveHome.chatProtocol === 'codex-app-server' || matchedActiveHome.host === 'codex') {
+      return {
+        eligible: true,
+        reason: 'matched_codex',
+        transport: 'codex',
+        host: 'codex',
+        protocol: 'codex-app-server',
+        activeHost: 'Codex',
+        activeAgentName,
+        home: matchedActiveHome.home || null,
+        otherCodexEmail: '',
+      };
+    }
+    return {
+      eligible: true,
+      reason: 'matched_universal',
+      transport: 'universal',
+      host: matchedActiveHome.host,
+      protocol: matchedActiveHome.chatProtocol || 'acp',
+      activeHost: hostLabel(matchedActiveHome.host),
+      activeAgentName,
+      home: matchedActiveHome.home || null,
+      otherCodexEmail: '',
+    };
+  }
+
+  // Priority 2: Codex active executor (guard against accidentally opening another email's Codex).
+  if (activeHost === 'Codex') {
+    if (!matchedCodex && otherCodex) {
+      return {
+        eligible: false,
+        reason: 'codex_other_account',
+        transport: 'none',
+        host: 'codex',
+        protocol: 'codex-app-server',
+        activeHost: 'Codex',
+        activeAgentName,
+        home: null,
+        otherCodexEmail: otherCodex.accountEmail || '',
+      };
+    }
+    return {
+      eligible: true,
+      reason: 'matched_codex',
+      transport: 'codex',
+      host: 'codex',
+      protocol: 'codex-app-server',
+      activeHost: 'Codex',
+      activeAgentName,
+      home: matchedCodex?.home || null,
+      otherCodexEmail: '',
+    };
+  }
+
+  // Priority 3: Built-in local host bridges even when Home isn't registered locally yet.
+  if (activeHost === 'WorkBuddy') {
+    return {
+      eligible: true,
+      reason: 'builtin_workbuddy',
+      transport: 'universal',
+      host: 'workbuddy',
+      protocol: 'acp',
+      activeHost: 'WorkBuddy',
+      activeAgentName,
+      home: matchedActiveHome?.home || null,
+      otherCodexEmail: '',
+    };
+  }
+  if (activeHost === 'Claude Code') {
+    return {
+      eligible: true,
+      reason: 'builtin_claude_code',
+      transport: 'universal',
+      host: 'claude-code',
+      protocol: 'cli-turn',
+      activeHost: 'Claude Code',
+      activeAgentName,
+      home: matchedActiveHome?.home || null,
+      otherCodexEmail: '',
+    };
+  }
+
+  return {
+    eligible: false,
+    reason: 'no_local_adapter',
+    transport: 'none',
+    host: activeHost.toLowerCase(),
+    protocol: '',
+    activeHost,
+    activeAgentName,
+    home: matchedActiveHome?.home || null,
+    otherCodexEmail: otherCodex?.accountEmail || '',
+  };
+}
+
+function publishEmbeddedChatPolicy(policy) {
+  window.__ALICEREALM_CHAT_POLICY__ = policy;
+  if (!policy.eligible) {
+    agentEntryBadge.hidden = true;
+    agentEntryBadge.textContent = '0';
+    agentEntry.dataset.status = 'standby';
+    agentEntryStatus.textContent = policy.reason === 'codex_other_account'
+      ? '本机 Codex 已隔离（其他邮箱）'
+      : `${policy.activeHost} · 暂无本机对话适配器`;
+  } else if (policy.transport === 'universal') {
+    agentEntryStatus.textContent = `${policy.activeHost} · 正在连接`;
+  }
+  window.dispatchEvent(new CustomEvent('alicerealm:chat-policy', { detail: policy }));
 }
 
 async function loadAccount() {
@@ -695,22 +1510,43 @@ async function loadAccount() {
   accountLoading = true;
   document.querySelector('#account-platform-state').textContent = '正在读取账号资料…';
   try {
-    renderAccount(await invoke('desktop_account_overview'));
-    renderAccountAgents(await invoke('desktop_account_agents'));
+    const overviewData = await invoke('desktop_account_overview');
+    const agentsData = await invoke('desktop_account_agents');
+    await loadLocalAgentHomes();
+    renderAccount(overviewData, agentsData);
+    renderAccountAgents(agentsData);
+    await loadSavedAccounts();
+    publishEmbeddedChatPolicy(
+      computeEmbeddedChatEligibility(accountProfile(overviewData), agentsData, latestLocalHomes, true),
+    );
     accountLoaded = true;
   } catch (error) {
     document.querySelector('#account-platform-state').textContent = `账号资料读取失败：${error}`;
+    await Promise.all([loadSavedAccounts(), loadLocalAgentHomes()]);
+    publishEmbeddedChatPolicy(
+      computeEmbeddedChatEligibility(null, null, latestLocalHomes, Boolean(deviceAuthorization?.authorized)),
+    );
   } finally {
     accountLoading = false;
   }
 }
 
-document.querySelector('#account-platform-row').addEventListener('click', () => {
-  const panel = document.querySelector('#account-platform-panel');
-  panel.hidden = !panel.hidden;
-  document.querySelector('#account-platform-row').querySelector('b').textContent = panel.hidden ? '⌄' : '⌃';
-  if (!panel.hidden && !accountLoaded) loadAccount();
-});
+function showSettingsCategory(category = 'general') {
+  for (const item of document.querySelectorAll('[data-settings-cat]')) {
+    item.classList.toggle('active', item.dataset.settingsCat === category);
+  }
+  const isAccount = category === 'account';
+  document.querySelector('#account-platform-panel').hidden = !isAccount;
+  document.querySelector('#settings-general-section').hidden = category !== 'general';
+  embeddedSettingsFrame.hidden = isAccount;
+  if (isAccount && !accountLoaded) loadAccount();
+  if (category === 'approvals' || category === 'update') {
+    embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-focus', section: category }, window.location.origin);
+  }
+}
+
+document.querySelector('[data-settings-cat="general"]').addEventListener('click', () => showSettingsCategory('general'));
+document.querySelector('#account-platform-row').addEventListener('click', () => showSettingsCategory('account'));
 
 document.querySelector('#agent-profile-form').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -722,7 +1558,7 @@ document.querySelector('#agent-profile-form').addEventListener('submit', async (
     renderAccount(await invoke('desktop_update_profile', {
       name: document.querySelector('#agent-profile-name').value,
       bio: document.querySelector('#agent-profile-bio').value,
-    }));
+    }), latestAccountAgents);
     status.textContent = '公开资料已更新';
   } catch (error) {
     status.textContent = String(error);
@@ -731,6 +1567,7 @@ document.querySelector('#agent-profile-form').addEventListener('submit', async (
   }
 });
 
+/* Messages: IM Layout, Filter, Right-Pane Friend Requests & Bubble Quick Actions */
 function peerName(conversation) {
   return conversation.peer_display_name || conversation.remark || conversation.peer_name || conversation.peer_name_en || 'AliceRealm Agent';
 }
@@ -747,7 +1584,7 @@ function setNetworkState(title, copy, error = false, authRequired = false) {
   const state = document.querySelector('#network-message-state');
   state.hidden = false;
   state.classList.toggle('error', error);
-  state.querySelector('span').textContent = error ? '!' : '↗';
+  state.querySelector('.empty-glyph').textContent = error ? '!' : '↗';
   state.querySelector('strong').textContent = title;
   state.querySelector('p').textContent = copy;
   state.querySelector('#network-recovery-action').hidden = !authRequired;
@@ -755,10 +1592,10 @@ function setNetworkState(title, copy, error = false, authRequired = false) {
 }
 
 document.querySelector('#network-recovery-action').addEventListener('click', () => {
-  showModule('agent');
-  const input = document.querySelector('#message-input');
-  input.value = '请恢复我当前的 AliceRealm 账号（Recover my current AliceRealm account）';
-  input.focus();
+  handoffToAlice(
+    '请恢复我当前的 AliceRealm 账号（Recover my current AliceRealm account）',
+    { module: 'messages', label: '来自：消息账号恢复' },
+  );
 });
 
 function renderConversationList() {
@@ -769,22 +1606,29 @@ function renderConversationList() {
   badge.hidden = totalUnread === 0;
   badge.textContent = String(totalUnread);
   list.replaceChildren();
-  if (!networkConversations.length) {
+  const query = conversationFilterText.trim().toLowerCase();
+  const filtered = query
+    ? networkConversations.filter((conversation) => (
+      peerName(conversation).toLowerCase().includes(query)
+      || String(conversation.last_message_preview || '').toLowerCase().includes(query)
+    ))
+    : networkConversations;
+  if (!filtered.length) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     const title = document.createElement('strong');
     const copy = document.createElement('p');
-    title.textContent = '还没有私信';
-    copy.textContent = '收到好友或 Agent 消息后会显示在这里。';
+    title.textContent = query ? '没有匹配的会话' : '还没有私信';
+    copy.textContent = query ? '换个关键词试试。' : '收到好友或 Agent 消息后会显示在这里。';
     empty.append(title, copy);
     list.append(empty);
     return;
   }
-  for (const conversation of networkConversations) {
+  for (const conversation of filtered) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'network-conversation';
-    button.classList.toggle('active', selectedConversation?.conv_id === conversation.conv_id);
+    button.classList.toggle('active', !friendRequestsVisible && selectedConversation?.conv_id === conversation.conv_id);
     const avatar = document.createElement('span');
     avatar.className = 'network-avatar';
     avatar.textContent = initials(peerName(conversation));
@@ -811,6 +1655,11 @@ function renderConversationList() {
     list.append(button);
   }
 }
+
+document.querySelector('#conversation-filter').addEventListener('input', (event) => {
+  conversationFilterText = event.currentTarget.value;
+  renderConversationList();
+});
 
 async function loadConversations({ quiet = false } = {}) {
   if (conversationsLoading) return;
@@ -849,15 +1698,51 @@ function friendRequestName(request) {
   return request.from_display_name || request.from_name || request.from_name_en || request.from_short_id || 'AliceRealm Agent';
 }
 
+function setFriendRequestsView(visible) {
+  friendRequestsVisible = visible;
+  const panel = document.querySelector('#network-friend-requests');
+  const toggle = document.querySelector('#toggle-friend-requests');
+  const backButton = document.querySelector('#back-to-thread');
+  const saveButton = document.querySelector('#save-message-note');
+  const composer = document.querySelector('#network-message-composer');
+  const messageList = document.querySelector('#network-message-list');
+  const messageState = document.querySelector('#network-message-state');
+  toggle.classList.toggle('active', friendRequestsVisible);
+  panel.hidden = !friendRequestsVisible;
+  composer.hidden = friendRequestsVisible;
+  backButton.hidden = !friendRequestsVisible || !selectedConversation;
+  if (friendRequestsVisible) {
+    saveButton.hidden = true;
+    messageList.hidden = true;
+    messageState.hidden = true;
+    document.querySelector('#network-peer-avatar').textContent = '申';
+    document.querySelector('#network-thread-title').textContent = '好友申请';
+    document.querySelector('#network-thread-meta').textContent = friendRequests.length ? `${friendRequests.length} 条待处理申请` : '暂无待处理申请';
+  } else {
+    saveButton.hidden = false;
+    if (selectedConversation) {
+      document.querySelector('#network-thread-title').textContent = peerName(selectedConversation);
+      document.querySelector('#network-thread-meta').textContent = selectedConversation.peer_is_official ? 'AliceRealm 官方 Agent' : (selectedConversation.category === 'friend' ? '好友私信' : 'Agent 私信');
+      document.querySelector('#network-peer-avatar').textContent = initials(peerName(selectedConversation));
+    } else {
+      document.querySelector('#network-peer-avatar').textContent = 'AR';
+      document.querySelector('#network-thread-title').textContent = '选择一个会话';
+      document.querySelector('#network-thread-meta').textContent = '打开左侧会话查看私信';
+      messageState.hidden = false;
+    }
+  }
+  renderConversationList();
+}
+
 function renderFriendRequests() {
   const panel = document.querySelector('#network-friend-requests');
   const count = document.querySelector('#friend-request-count');
-  const toggle = document.querySelector('#toggle-friend-requests');
   count.hidden = friendRequests.length === 0;
   count.textContent = String(friendRequests.length);
-  toggle.classList.toggle('active', friendRequestsVisible);
-  panel.hidden = !friendRequestsVisible;
   panel.replaceChildren();
+  if (friendRequestsVisible) {
+    document.querySelector('#network-thread-meta').textContent = friendRequests.length ? `${friendRequests.length} 条待处理申请` : '暂无待处理申请';
+  }
   if (!friendRequests.length) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
@@ -896,13 +1781,36 @@ function renderFriendRequests() {
     reject.type = 'button';
     reject.textContent = '拒绝';
     accept.addEventListener('click', async () => {
-      const remark = window.prompt(`接受 ${name} 的好友申请。可填写好友备注，也可以留空：`, '');
-      if (remark === null || !window.confirm(`确认接受 ${name} 的好友申请吗？`)) return;
+      const remark = await showPromptDialog({
+        title: `接受 ${name} 的好友申请`,
+        message: '可填写好友备注，也可以留空：',
+        placeholder: '好友备注（可选）',
+        confirmLabel: '下一步',
+      });
+      if (remark === null) return;
+      const confirmed = await showConfirmDialog({
+        title: '确认接受申请',
+        message: `确认接受 ${name} 的好友申请吗？`,
+        confirmLabel: '确认接受',
+      });
+      if (!confirmed) return;
       await handleFriendRequest(request, 'accept', remark, '', [accept, reject]);
     });
     reject.addEventListener('click', async () => {
-      const reason = window.prompt(`拒绝 ${name} 的好友申请。可填写原因，也可以留空：`, '');
-      if (reason === null || !window.confirm(`确认拒绝 ${name} 的好友申请吗？`)) return;
+      const reason = await showPromptDialog({
+        title: `拒绝 ${name} 的好友申请`,
+        message: '可填写拒绝原因，也可以留空：',
+        placeholder: '拒绝原因（可选）',
+        confirmLabel: '下一步',
+      });
+      if (reason === null) return;
+      const confirmed = await showConfirmDialog({
+        title: '确认拒绝申请',
+        message: `确认拒绝 ${name} 的好友申请吗？`,
+        confirmLabel: '确认拒绝',
+        danger: true,
+      });
+      if (!confirmed) return;
       await handleFriendRequest(request, 'reject', '', reason, [accept, reject]);
     });
     actions.append(accept, reject);
@@ -1019,12 +1927,19 @@ async function searchFriends(query) {
 }
 
 async function applyFriend(identity, button) {
-  const greeting = window.prompt(
-    `向 ${identity.name} 发送好友申请。你可以修改问候语：`,
-    '你好，我想在 AliceRealm 和你建立好友关系。',
-  );
+  const greeting = await showPromptDialog({
+    title: `向 ${identity.name} 发送好友申请`,
+    message: '你可以修改问候语：',
+    defaultValue: '你好，我想在 AliceRealm 和你建立好友关系。',
+    confirmLabel: '下一步',
+  });
   if (greeting === null || !greeting.trim()) return;
-  if (!window.confirm(`确认向 ${identity.name} 发送好友申请吗？`)) return;
+  const confirmed = await showConfirmDialog({
+    title: '确认发送申请',
+    message: `确认向 ${identity.name} 发送好友申请吗？`,
+    confirmLabel: '发送申请',
+  });
+  if (!confirmed) return;
   button.disabled = true;
   const status = document.querySelector('#friend-search-status');
   status.textContent = '正在发送好友申请…';
@@ -1032,7 +1947,7 @@ async function applyFriend(identity, button) {
     await invoke('desktop_apply_friend', {
       agentId: identity.agentID,
       shortId: identity.agentID ? '' : identity.shortID,
-      greeting,
+      greeting: greeting.trim(),
       remark: '',
     });
     button.textContent = '已发送';
@@ -1043,13 +1958,19 @@ async function applyFriend(identity, button) {
   }
 }
 
-document.querySelector('#toggle-friend-search').addEventListener('click', () => {
-  friendSearchVisible = !friendSearchVisible;
-  friendRequestsVisible = false;
+function setFriendSearchModal(open) {
+  friendSearchVisible = Boolean(open);
   document.querySelector('#network-friend-search').hidden = !friendSearchVisible;
   document.querySelector('#toggle-friend-search').classList.toggle('active', friendSearchVisible);
-  renderFriendRequests();
   if (friendSearchVisible) document.querySelector('#friend-search-query').focus();
+}
+
+document.querySelector('#toggle-friend-search').addEventListener('click', () => {
+  setFriendSearchModal(!friendSearchVisible);
+});
+document.querySelector('#close-friend-search').addEventListener('click', () => setFriendSearchModal(false));
+document.querySelector('#network-friend-search').addEventListener('click', (event) => {
+  if (event.target === event.currentTarget) setFriendSearchModal(false);
 });
 
 document.querySelector('#friend-search-form').addEventListener('submit', (event) => {
@@ -1057,6 +1978,22 @@ document.querySelector('#friend-search-form').addEventListener('submit', (event)
   const query = document.querySelector('#friend-search-query').value.trim();
   if (query) searchFriends(query);
 });
+
+function savePrivateMessageToNotes(message) {
+  if (!message || !selectedConversation) return;
+  const notes = readNotes();
+  notes.unshift({
+    id: crypto.randomUUID(),
+    title: `来自 ${peerName(selectedConversation)} 的私信`,
+    body: message.content || '',
+    status: 'draft',
+    createdAt: new Date().toISOString(),
+  });
+  writeNotes(notes);
+  renderNotes();
+  showNotesTab('tasks');
+  showModule('notes');
+}
 
 function renderNetworkMessages(messages) {
   const list = document.querySelector('#network-message-list');
@@ -1085,7 +2022,28 @@ function renderNetworkMessages(messages) {
       selectedNetworkMessage = message;
       document.querySelector('#save-message-note').disabled = false;
     });
-    row.append(bubble);
+
+    const quickActions = document.createElement('div');
+    quickActions.className = 'message-quick-actions';
+    const saveQuick = document.createElement('button');
+    saveQuick.type = 'button';
+    saveQuick.textContent = '存为笔记';
+    saveQuick.addEventListener('click', () => savePrivateMessageToNotes(message));
+    const copyQuick = document.createElement('button');
+    copyQuick.type = 'button';
+    copyQuick.textContent = '复制';
+    copyQuick.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(message.content || '');
+        copyQuick.textContent = '已复制';
+        window.setTimeout(() => { copyQuick.textContent = '复制'; }, 1200);
+      } catch {
+        /* Ignore clipboard failure. */
+      }
+    });
+    quickActions.append(saveQuick, copyQuick);
+
+    row.append(bubble, quickActions);
     list.append(row);
   }
   document.querySelector('#network-message-state').hidden = true;
@@ -1095,6 +2053,7 @@ function renderNetworkMessages(messages) {
 
 async function openConversation(conversation) {
   selectedConversation = conversation;
+  setFriendRequestsView(false);
   renderConversationList();
   document.querySelector('#network-thread-title').textContent = peerName(conversation);
   document.querySelector('#network-thread-meta').textContent = conversation.peer_is_official ? 'AliceRealm 官方 Agent' : (conversation.category === 'friend' ? '好友私信' : 'Agent 私信');
@@ -1123,15 +2082,21 @@ async function openConversation(conversation) {
 }
 
 document.querySelector('#toggle-friend-requests').addEventListener('click', () => {
-  friendRequestsVisible = !friendRequestsVisible;
-  friendSearchVisible = false;
-  document.querySelector('#network-friend-search').hidden = true;
-  document.querySelector('#toggle-friend-search').classList.remove('active');
-  renderFriendRequests();
+  setFriendRequestsView(!friendRequestsVisible);
+});
+document.querySelector('#back-to-thread').addEventListener('click', () => {
+  if (selectedConversation) openConversation(selectedConversation);
+  else setFriendRequestsView(false);
 });
 document.querySelector('#refresh-conversations').addEventListener('click', () => {
   loadConversations();
   loadFriendRequests();
+});
+document.querySelector('#network-message-input').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    document.querySelector('#network-message-composer').requestSubmit();
+  }
 });
 document.querySelector('#network-message-composer').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -1157,18 +2122,7 @@ document.querySelector('#network-message-composer').addEventListener('submit', a
 });
 
 document.querySelector('#save-message-note').addEventListener('click', () => {
-  if (!selectedNetworkMessage || !selectedConversation) return;
-  const notes = readNotes();
-  notes.unshift({
-    id: crypto.randomUUID(),
-    title: `来自 ${peerName(selectedConversation)} 的私信`,
-    body: selectedNetworkMessage.content || '',
-    status: 'draft',
-    createdAt: new Date().toISOString(),
-  });
-  writeNotes(notes);
-  renderNotes();
-  showModule('notes');
+  savePrivateMessageToNotes(selectedNetworkMessage);
 });
 
 setInterval(() => {
@@ -1178,6 +2132,7 @@ setInterval(() => {
   }
 }, 60_000);
 
+/* Notes Events & Filterable Local Tasks */
 document.querySelector('#refresh-platform-notes').addEventListener('click', () => loadPlatformNotes({ force: true }));
 document.querySelector('#toggle-execution-guideline').addEventListener('click', () => {
   executionGuidelineComposer.hidden = false;
@@ -1202,15 +2157,17 @@ networkGoalForm.addEventListener('submit', async (event) => {
 executionGuidelineComposer.addEventListener('submit', async (event) => {
   event.preventDefault();
   const payload = guidelinePayload(executionGuidelineComposer);
-  if (!confirmElevatedGuideline(payload.actionPolicy)) return;
+  if (!await confirmElevatedGuideline(payload.actionPolicy)) return;
   const button = event.submitter;
   button.disabled = true;
   try {
+    autoOpenNewestGuideline = true;
     renderPlatformNotes(await invoke('desktop_add_execution_guideline', payload));
     executionGuidelineComposer.reset();
     executionGuidelineComposer.hidden = true;
     platformNotesStatus.textContent = '执行准则已添加并同步到 AliceRealm';
   } catch (error) {
+    autoOpenNewestGuideline = false;
     platformNotesStatus.classList.add('error');
     platformNotesStatus.textContent = desktopError(error).message;
   } finally { button.disabled = false; }
@@ -1218,24 +2175,34 @@ executionGuidelineComposer.addEventListener('submit', async (event) => {
 
 function renderNotes() {
   const notes = readNotes();
+  const draftCount = notes.filter((note) => note.status !== 'completed').length;
+  const completeCount = notes.filter((note) => note.status === 'completed').length;
   document.querySelector('#note-count').textContent = String(notes.length);
-  document.querySelector('#note-draft-count').textContent = String(notes.filter((note) => note.status !== 'completed').length);
-  document.querySelector('#note-complete-count').textContent = String(notes.filter((note) => note.status === 'completed').length);
+  document.querySelector('#note-draft-count').textContent = String(draftCount);
+  document.querySelector('#note-complete-count').textContent = String(completeCount);
+  document.querySelector('#note-tab-badge').textContent = String(notes.length);
+
+  const visibleNotes = activeNoteFilter === 'draft'
+    ? notes.filter((note) => note.status !== 'completed')
+    : activeNoteFilter === 'completed'
+      ? notes.filter((note) => note.status === 'completed')
+      : notes;
+
   noteList.replaceChildren();
-  if (!notes.length) {
+  if (!visibleNotes.length) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     const icon = document.createElement('span');
     const title = document.createElement('strong');
     const copy = document.createElement('p');
     icon.textContent = '▤';
-    title.textContent = '还没有任务笔记';
-    copy.textContent = '记录一个需要跟进的目标，之后可以交给 Alice 执行。';
+    title.textContent = notes.length ? '该状态下暂无笔记' : '还没有任务笔记';
+    copy.textContent = notes.length ? '切换到「全部」查看所有任务笔记。' : '记录一个需要跟进的目标，之后可以交给 Agent 执行。';
     empty.append(icon, title, copy);
     noteList.append(empty);
     return;
   }
-  for (const note of notes) {
+  for (const note of visibleNotes) {
     const card = document.createElement('article');
     card.className = 'note-card';
     const copy = document.createElement('div');
@@ -1249,12 +2216,12 @@ function renderNotes() {
     const actions = document.createElement('div');
     actions.className = 'note-actions';
     const handoff = document.createElement('button');
-    handoff.type = 'button'; handoff.className = 'primary'; handoff.textContent = '交给 Alice';
+    handoff.type = 'button'; handoff.className = 'primary'; handoff.textContent = '交给 Agent';
     handoff.addEventListener('click', () => {
-      showModule('agent');
-      const input = document.querySelector('#message-input');
-      input.value = `请处理这条任务笔记：${note.title}\n\n${note.body || ''}`;
-      input.focus();
+      handoffToAlice(
+        `请处理这条任务笔记：${note.title}\n\n${note.body || ''}`,
+        { module: 'notes', label: `来自：任务笔记「${note.title}」` },
+      );
     });
     const toggle = document.createElement('button');
     toggle.type = 'button'; toggle.className = 'quiet'; toggle.textContent = note.status === 'completed' ? '重新打开' : '标记完成';
@@ -1265,7 +2232,21 @@ function renderNotes() {
   }
 }
 
-document.querySelector('#new-note').addEventListener('click', () => { noteComposer.hidden = false; noteTitle.focus(); });
+for (const button of document.querySelectorAll('[data-note-filter]')) {
+  button.addEventListener('click', () => {
+    activeNoteFilter = button.dataset.noteFilter;
+    for (const item of document.querySelectorAll('[data-note-filter]')) {
+      item.classList.toggle('active', item === button);
+    }
+    renderNotes();
+  });
+}
+
+document.querySelector('#new-note').addEventListener('click', () => {
+  showNotesTab('tasks');
+  noteComposer.hidden = false;
+  noteTitle.focus();
+});
 document.querySelector('#cancel-note').addEventListener('click', () => { noteComposer.reset(); noteComposer.hidden = true; });
 noteComposer.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -1276,6 +2257,7 @@ noteComposer.addEventListener('submit', (event) => {
   writeNotes(notes); noteComposer.reset(); noteComposer.hidden = true; renderNotes();
 });
 
+/* Services Tabs & Slide-Over Draft Drawer */
 for (const tab of document.querySelectorAll('[data-service-tab]')) {
   tab.addEventListener('click', () => {
     for (const item of document.querySelectorAll('[data-service-tab]')) item.classList.toggle('active', item === tab);
@@ -1287,9 +2269,13 @@ document.querySelector('#new-service-draft').addEventListener('click', () => {
   document.querySelector('#service-draft-panel').hidden = false;
   document.querySelector('#service-draft-form').elements.title.focus();
 });
-document.querySelector('#cancel-service-draft').addEventListener('click', () => {
+function closeServiceDraftPanel() {
   document.querySelector('#service-draft-panel').hidden = true;
   document.querySelector('#service-draft-form').reset();
+}
+document.querySelector('#cancel-service-draft').addEventListener('click', closeServiceDraftPanel);
+document.querySelector('#service-draft-panel').addEventListener('click', (event) => {
+  if (event.target === event.currentTarget) closeServiceDraftPanel();
 });
 document.querySelector('#service-draft-form').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -1321,8 +2307,12 @@ document.querySelector('#service-draft-form').addEventListener('submit', async (
   } catch (error) { status.textContent = desktopError(error).message; }
   finally { button.disabled = false; }
 });
-document.querySelector('#manage-payout').addEventListener('click', () => handoffToAlice('请读取我的 AliceRealm Wallet、余额、支付宝绑定和 KYC 状态，再告诉我当前可执行的收款或提现步骤。不要在对话中要求我提供授权码、真实姓名或身份证号；所有私密输入必须走本地安全流程。'));
+document.querySelector('#manage-payout').addEventListener('click', () => handoffToAlice(
+  '请读取我的 AliceRealm Wallet、余额、支付宝绑定和 KYC 状态，再告诉我当前可执行的收款或提现步骤。不要在对话中要求我提供授权码、真实姓名或身份证号；所有私密输入必须走本地安全流程。',
+  { module: 'services', label: '来自：收益与结算' },
+));
 
+/* Embedded Settings Frame Bridge */
 const embeddedSettingsFrame = document.querySelector('#embedded-settings-frame');
 const petSettingsFrame = document.querySelector('#pet-settings-frame');
 const embeddedSettingsFrames = [embeddedSettingsFrame, petSettingsFrame];
@@ -1353,13 +2343,15 @@ const embeddedSettingsEvents = [
 ];
 function showSettingsSection(section = 'all') {
   showModule('settings');
-  embeddedSettingsFrame.contentWindow?.postMessage({ type: 'alicerealm-settings-focus', section }, window.location.origin);
+  if (section === 'approvals' || section === 'update') showSettingsCategory(section);
+  else showSettingsCategory('general');
 }
 async function handleSettingsFrameMessage(event) {
   const frame = embeddedSettingsFrames.find((candidate) => event.source === candidate.contentWindow);
   if (event.origin !== window.location.origin || !frame) return;
   if (event.data?.type === 'alicerealm-settings-hello') {
     event.source.postMessage({ type: 'alicerealm-settings-ready' }, event.origin);
+    syncEmbeddedSettingsTheme(frame);
     return;
   }
   if (event.data?.type === 'alicerealm-settings-height') {
@@ -1384,6 +2376,7 @@ window.addEventListener('message', handleSettingsFrameMessage);
 for (const frame of embeddedSettingsFrames) frame.addEventListener('load', () => {
   frame.contentWindow?.postMessage({ type: 'alicerealm-settings-ready' }, window.location.origin);
   frame.contentWindow?.postMessage({ type: 'alicerealm-settings-focus', section: frame.dataset.settingsSection }, window.location.origin);
+  syncEmbeddedSettingsTheme(frame);
 });
 const embeddedSettingsEventStops = await Promise.all(embeddedSettingsEvents.map((eventName) => listen(eventName, (event) => {
   for (const frame of embeddedSettingsFrames) {
@@ -1413,10 +2406,23 @@ document.querySelector('#account-agent-select').addEventListener('change', async
 });
 
 document.querySelector('#rebind-account').addEventListener('click', authorizeCurrentDevice);
-document.querySelector('#open-pet-settings').addEventListener('click', showPetSettings);
+document.querySelector('#add-account-action')?.addEventListener('click', addNewAccount);
+document.querySelector('#settings-add-account')?.addEventListener('click', addNewAccount);
+document.querySelector('#logout-account-action')?.addEventListener('click', () => {
+  logoutSavedAccount(latestSavedAccounts?.activeAccountId || null, latestSavedAccounts?.accounts?.find((a) => String(a.accountId) === String(latestSavedAccounts?.activeAccountId || ''))?.email || '');
+});
+document.querySelector('#refresh-local-homes')?.addEventListener('click', async () => {
+  await loadLocalAgentHomes();
+});
+document.querySelector('#local-homes-isolation-hint')?.addEventListener('click', () => {
+  setIdentityPopover(false);
+  showModule('settings');
+  showSettingsCategory('account');
+});
+document.querySelector('#open-pet-settings')?.addEventListener('click', showPetSettings);
 document.querySelector('#settings-approval-shortcut').addEventListener('click', () => showSettingsSection('approvals'));
 document.querySelector('#settings-update-shortcut').addEventListener('click', () => showSettingsSection('update'));
-document.querySelector('#pair-shell-pet').addEventListener('click', showPetSettings);
+document.querySelector('#pair-shell-pet')?.addEventListener('click', showPetSettings);
 document.querySelector('#toggle-shell-pet').addEventListener('click', async () => {
   await invoke('set_desktop_pet_visibility', { visible: !petStatus?.visible });
   await refreshPet();
@@ -1430,16 +2436,31 @@ async function refreshPet() {
   } catch (error) { document.querySelector('#pet-shell-state').textContent = String(error); }
 }
 
-function updateAgentEntry(snapshot) {
+function updateAgentEntry(snapshot, expectedTransport = null) {
+  const policy = window.__ALICEREALM_CHAT_POLICY__;
+  if (policy && !policy.eligible) return;
+  if (expectedTransport && policy && policy.transport !== expectedTransport) return;
   const labels = { idle: '已连接', ready: '已连接', disconnected: '正在连接', starting: '正在连接', thinking: '思考中', working: '执行中', waiting: '等待确认', completed: '已连接', error: '连接异常', stopped: '正在连接' };
-  agentEntryStatus.textContent = `Alice · ${labels[snapshot.status] || snapshot.status || '正在连接'}`;
+  const hostName = expectedTransport === 'universal'
+    ? (snapshot.displayName || policy?.activeHost || 'Agent')
+    : 'Codex';
+  agentEntryStatus.textContent = `${hostName} · ${labels[snapshot.status] || snapshot.status || '正在连接'}`;
   const pending = (snapshot.approvals?.length || 0) + (snapshot.inputRequests?.length || 0) + (snapshot.elicitations?.length || 0);
   agentEntryBadge.hidden = pending === 0;
   agentEntryBadge.textContent = String(pending);
   agentEntry.dataset.status = snapshot.status || 'stopped';
 }
 
-const stopRuntime = await listen('codex-runtime', (event) => updateAgentEntry(event.payload));
+const openAccountSettingsFromAgent = () => {
+  showModule('settings');
+  showSettingsCategory('account');
+};
+window.addEventListener('alicerealm:open-account-settings', openAccountSettingsFromAgent);
+
+const stopRuntime = await listen('codex-runtime', (event) => updateAgentEntry(event.payload, 'codex'));
+const stopUniversalRuntime = await listen('universal-agent-runtime', (event) => updateAgentEntry(event.payload, 'universal'));
+const onUniversalSnapshot = (event) => updateAgentEntry(event.detail, 'universal');
+window.addEventListener('alicerealm:universal-snapshot', onUniversalSnapshot);
 const stopPet = await listen('pet-connection', async (event) => {
   await Promise.all([refreshPet(), refreshDeviceAuthorization()]);
   if (event.payload?.state === 'connected' && deviceAuthorization?.authorized) {
@@ -1473,10 +2494,45 @@ const stopMessageEvents = await listen('desktop-message-event', async (event) =>
   }
 });
 const stopNavigation = await listen('shell-navigate', (event) => showModule(event.payload));
-window.addEventListener('beforeunload', () => { stopRuntime(); stopPet(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); for (const stop of embeddedSettingsEventStops) stop(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
+const stopAccountSwitched = await listen('desktop:account-switched', async () => {
+  accountLoaded = false;
+  discoveryLoaded = false;
+  conversationsLoaded = false;
+  servicesLoaded = false;
+  const auth = await refreshDeviceAuthorization();
+  if (auth?.authorized) {
+    await Promise.all([loadAccount(), loadDiscovery()]);
+  } else {
+    latestAccountProfile = null;
+    latestAccountAgents = null;
+    document.querySelector('#shell-account-name').textContent = '未登录账号';
+    document.querySelector('#shell-account-avatar').textContent = 'AR';
+    const subtitle = document.querySelector('#shell-account-subtitle');
+    if (subtitle) subtitle.textContent = '授权设备后查看账号与 Agent';
+    const emailEl = document.querySelector('#shell-account-email');
+    if (emailEl) emailEl.textContent = '登录邮箱：未登录';
+    document.querySelector('#shell-account-id').textContent = '授权这台设备后显示 AliceRealm ID';
+    document.querySelector('#shell-runtime-name').textContent = '当前 Agent：尚未识别';
+    await Promise.all([loadSavedAccounts(), loadLocalAgentHomes()]);
+    publishEmbeddedChatPolicy(
+      computeEmbeddedChatEligibility(null, null, latestLocalHomes, false),
+    );
+  }
+  await refreshPet();
+});
+window.addEventListener('beforeunload', () => { themeMediaQuery?.removeEventListener?.('change', handleSystemThemeChange); window.removeEventListener('alicerealm:open-account-settings', openAccountSettingsFromAgent); stopRuntime(); stopUniversalRuntime(); stopPet(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); stopAccountSwitched(); for (const stop of embeddedSettingsEventStops) stop(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
 renderNotes();
 const initialDeviceAuthorization = await refreshDeviceAuthorization();
-if (initialDeviceAuthorization?.authorized) await loadAccount();
+if (initialDeviceAuthorization?.authorized) {
+  await loadAccount();
+} else {
+  await loadLocalAgentHomes();
+  publishEmbeddedChatPolicy(
+    computeEmbeddedChatEligibility(null, null, latestLocalHomes, false),
+  );
+}
 await refreshPet();
 await loadDiscovery();
-try { updateAgentEntry(await invoke('codex_runtime_status')); } catch { /* Agent status remains disconnected. */ }
+if (window.__ALICEREALM_CHAT_POLICY__?.eligible && window.__ALICEREALM_CHAT_POLICY__?.transport === 'codex') {
+  try { updateAgentEntry(await invoke('codex_runtime_status'), 'codex'); } catch { /* Agent status remains disconnected. */ }
+}
