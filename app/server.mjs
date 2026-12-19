@@ -29,13 +29,55 @@ function securityHeaders(response) {
   response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 }
 
+function isLoopbackHost(hostHeader) {
+  const value = String(hostHeader || '').trim().toLowerCase();
+  return value.startsWith('127.0.0.1') || value.startsWith('localhost') || value.startsWith('[::1]');
+}
+
+function rewriteLoopbackOrigin(value, targetOrigin) {
+  if (!value) return value;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'http:' && isLoopbackHost(parsed.host)) {
+      return targetOrigin;
+    }
+  } catch (_) {
+    /* Leave unparseable headers untouched. */
+  }
+  return value;
+}
+
+function rewriteLoopbackHeaderURL(value, targetOrigin) {
+  if (!value) return value;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'http:' && isLoopbackHost(parsed.host)) {
+      return `${targetOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+  } catch (_) {
+    /* Leave unparseable headers untouched. */
+  }
+  return value;
+}
+
+function rewriteCookieForLoopback(cookie) {
+  return String(cookie)
+    .replace(/;\s*Secure(?=$|;)/gi, '')
+    .replace(/;\s*Domain=[^;]*/gi, '');
+}
+
 function proxyAPI(request, response, url) {
   const headers = { ...request.headers };
   delete headers.connection;
   delete headers['proxy-connection'];
+  const loopbackHttpsPreview = apiOrigin.protocol === 'https:' && isLoopbackHost(request.headers.host);
   if (appMode === 'desktop') {
     headers.host = apiOrigin.host;
     if (headers.origin) headers.origin = 'https://app.alicerealm.com';
+  } else if (loopbackHttpsPreview) {
+    headers.host = apiOrigin.host;
+    if (headers.origin) headers.origin = rewriteLoopbackOrigin(headers.origin, apiOrigin.origin);
+    if (headers.referer) headers.referer = rewriteLoopbackHeaderURL(headers.referer, apiOrigin.origin);
   }
   const client = apiOrigin.protocol === 'https:' ? https : http;
   const upstream = client.request({
@@ -48,7 +90,13 @@ function proxyAPI(request, response, url) {
     timeout: 12_000,
   }, (upstreamResponse) => {
     for (const [name, value] of Object.entries(upstreamResponse.headers)) {
-      if (value !== undefined && !['connection', 'keep-alive', 'transfer-encoding'].includes(name)) response.setHeader(name, value);
+      if (value === undefined || ['connection', 'keep-alive', 'transfer-encoding'].includes(name)) continue;
+      if (loopbackHttpsPreview && name === 'set-cookie') {
+        const rewritten = Array.isArray(value) ? value.map(rewriteCookieForLoopback) : rewriteCookieForLoopback(value);
+        response.setHeader(name, rewritten);
+      } else {
+        response.setHeader(name, value);
+      }
     }
     response.setHeader('Cache-Control', 'private, no-store');
     response.writeHead(upstreamResponse.statusCode || 502);

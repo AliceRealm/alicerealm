@@ -146,6 +146,7 @@ test('web App paginates conversations, searches messages, and handles friend req
   await expect(page.locator('#message-search-results')).toContainText('命中的测试消息');
   await expect(page.locator('#message-search-results a')).toHaveAttribute('href', /anchor_message_id=msg-2/);
 
+  await page.locator('#toggle-web-friend-requests').click();
   await page.locator('[data-request-id="request-1"]').getByRole('button', { name: '接受' }).click();
   await expect(page.locator('[data-request-id="request-1"]')).toHaveCount(0);
   const requestCall = fixture.calls.find((call) => call.path.endsWith('/relations/handle'));

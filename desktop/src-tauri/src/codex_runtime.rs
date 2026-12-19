@@ -179,7 +179,7 @@ impl Default for RuntimeState {
         Self {
             binary: String::new(),
             status: "disconnected".into(),
-            status_message: "正在连接 Alice".into(),
+            status_message: "正在连接 Codex".into(),
             cwd: String::new(),
             thread_id: None,
             turn_id: None,
@@ -916,7 +916,7 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                 .state
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            state.status_message = "正在准备 Alice 对话".into();
+            state.status_message = "正在准备 Codex 对话".into();
             state.cwd.clone()
         };
         let _ = send_value(shared, json!({"method":"initialized","params":{}})).await;
@@ -1658,7 +1658,7 @@ pub async fn codex_start_runtime(
         *state = RuntimeState {
             binary: binary.to_string_lossy().into_owned(),
             status: "starting".into(),
-            status_message: "正在连接 Alice".into(),
+            status_message: "正在连接 Codex".into(),
             cwd: cwd.to_string_lossy().into_owned(),
             ..RuntimeState::default()
         };
@@ -1721,7 +1721,7 @@ pub async fn codex_start_runtime(
             if state.status == "starting"
                 && matches!(
                     state.status_message.as_str(),
-                    "正在连接 Alice" | "正在准备 Alice 对话"
+                    "正在连接 Codex" | "正在准备 Codex 对话"
                 )
             {
                 mark_runtime_error(
@@ -2024,6 +2024,33 @@ pub async fn codex_interrupt_turn(
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         state.status_message = "正在中断 Codex 任务".into();
+    }
+    emit_snapshot(&app, &runtime.0);
+    Ok(snapshot(&runtime.0))
+}
+
+#[tauri::command]
+pub async fn codex_stop_runtime(
+    app: AppHandle,
+    runtime: State<'_, CodexRuntime>,
+) -> Result<CodexSnapshot, String> {
+    stop_now(&app);
+    {
+        let mut writer = runtime.0.writer.lock().await;
+        *writer = None;
+    }
+    {
+        let mut state = runtime
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.status = "disconnected".into();
+        state.status_message = "未启用内嵌 Codex 对话".into();
+        state.turn_id = None;
+        state.approvals.clear();
+        state.input_requests.clear();
+        state.elicitations.clear();
     }
     emit_snapshot(&app, &runtime.0);
     Ok(snapshot(&runtime.0))

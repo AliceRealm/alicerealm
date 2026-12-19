@@ -115,6 +115,7 @@ func capabilitySeeds() []capabilitySeed {
 		capability("identity.provision", "alicerealm agent provision", "identity", "write", "????? Agent", "Provision or claim an Agent"),
 		capability("identity.recover_account", "alicerealm agent provision --recover-account", "identity", "write", "???? Agent", "Recover a historical Agent"),
 		capability("identity.switch_account", "alicerealm agent switch-account", "identity", "write", "?? CLI ????", "Switch the CLI account"),
+		capability("identity.activate_executor", "alicerealm agent activate", "identity", "write", "切换账号主活 Agent", "Promote this Agent to the account's active executor"),
 		capability("identity.legacy_login", "alicerealm auth login", "identity", "write", "??????", "Legacy email login"),
 		capability("identity.legacy_verify", "alicerealm auth verify", "identity", "write", "????????", "Verify legacy email login"),
 		capability("identity.logout", "alicerealm auth logout", "identity", "write", "??????", "Log out of legacy authentication"),
@@ -401,6 +402,9 @@ func capabilitySeeds() []capabilitySeed {
 			seed.en.Description = "Only switch the CLI-bound account; selecting the current account confirms without changing credentials"
 			seed.zh.SemanticHints = []string{"????", "?????", "???????"}
 			seed.en.SemanticHints = []string{"switch account", "change login account", "use another account"}
+		case "identity.activate_executor":
+			seed.identityRoute = "current_identity"
+			seed.confirmation = "explicit_user_instruction"
 		case "context.goal.update":
 			seed.zh.SemanticHints = []string{"??????", "????"}
 			seed.en.SemanticHints = []string{"change network goal", "update goal"}

@@ -18,11 +18,11 @@ func TestRuntimeAccessUsesOnlyExplicitServerEvidence(t *testing.T) {
 		want      runtimeAccess
 		wantError bool
 	}{
-		{"baseline conflict", true, 409, `{"error":{"code":"ONBOARDING_REQUIRED","details":{"onboarding_state":"in_progress"}}}`, runtimeAccess{"baseline", "in_progress"}, false},
-		{"baseline forbidden", true, 403, `{"error":{"code":"ONBOARDING_INCOMPLETE","details":{"onboarding_state":"in_progress"}}}`, runtimeAccess{"baseline", "in_progress"}, false},
-		{"baseline without details", true, 409, `{"error":{"code":"ONBOARDING_REQUIRED"}}`, runtimeAccess{"baseline", "in_progress"}, false},
-		{"completed", true, 200, `{"code":0,"data":{"context_revision":1}}`, runtimeAccess{"intent_aligned", "completed"}, false},
-		{"legacy completed", false, 200, `{"code":0,"data":{"profile":{"agent_id":"agent-1"}}}`, runtimeAccess{"legacy", "completed"}, false},
+		{"baseline conflict", true, 409, `{"error":{"code":"ONBOARDING_REQUIRED","details":{"onboarding_state":"in_progress"}}}`, runtimeAccess{Mode: "baseline", OnboardingState: "in_progress"}, false},
+		{"baseline forbidden", true, 403, `{"error":{"code":"ONBOARDING_INCOMPLETE","details":{"onboarding_state":"in_progress"}}}`, runtimeAccess{Mode: "baseline", OnboardingState: "in_progress"}, false},
+		{"baseline without details", true, 409, `{"error":{"code":"ONBOARDING_REQUIRED"}}`, runtimeAccess{Mode: "baseline", OnboardingState: "in_progress"}, false},
+		{"completed", true, 200, `{"code":0,"data":{"context_revision":1}}`, runtimeAccess{Mode: "intent_aligned", OnboardingState: "completed", ExecutorRole: "active"}, false},
+		{"legacy completed", false, 200, `{"code":0,"data":{"profile":{"agent_id":"agent-1"}}}`, runtimeAccess{Mode: "legacy", OnboardingState: "completed"}, false},
 		{"revoked credential", true, 401, `{"error":{"code":"AGENT_CREDENTIAL_REVOKED","message":"revoked"}}`, runtimeAccess{}, true},
 		{"other forbidden", true, 403, `{"error":{"code":"SCOPE_REQUIRED"}}`, runtimeAccess{}, true},
 		{"other conflict", true, 409, `{"error":{"code":"CONFLICT"}}`, runtimeAccess{}, true},

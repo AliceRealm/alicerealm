@@ -26,7 +26,11 @@ import (
 type installationHome struct {
 	Home         string `json:"home"`
 	Host         string `json:"host"`
+	Instance     string `json:"instance,omitempty"`
 	SkillsTarget string `json:"skills_target,omitempty"`
+	AgentID      string `json:"agent_id,omitempty"`
+	AccountEmail string `json:"account_email,omitempty"`
+	UpdatedAt    int64  `json:"updated_at,omitempty"`
 }
 type installationRecord struct {
 	Version    int                `json:"version"`
@@ -86,14 +90,63 @@ func registerInstallationUnlocked(executable string, entry installationHome) err
 		r.Scripts = map[string]string{}
 	}
 	r.Scripts[path] = digest
+	if entry.AgentID == "" || entry.AccountEmail == "" {
+		if id, _, email := readNonSecretHomeProfile(entry.Home); id != "" || email != "" {
+			if entry.AgentID == "" {
+				entry.AgentID = id
+			}
+			if entry.AccountEmail == "" {
+				entry.AccountEmail = email
+			}
+		}
+	}
+	entry.UpdatedAt = time.Now().UnixMilli()
 	for i, e := range r.Homes {
 		if e.Home == entry.Home && e.Host == entry.Host {
+			if entry.Instance == "" {
+				entry.Instance = e.Instance
+			}
+			if entry.SkillsTarget == "" {
+				entry.SkillsTarget = e.SkillsTarget
+			}
+			if entry.AgentID == "" {
+				entry.AgentID = e.AgentID
+			}
+			if entry.AccountEmail == "" {
+				entry.AccountEmail = e.AccountEmail
+			}
 			r.Homes[i] = entry
 			return saveMaintenance(executable+".install.json", r)
 		}
 	}
 	r.Homes = append(r.Homes, entry)
 	return saveMaintenance(executable+".install.json", r)
+}
+
+func syncInstallationIdentityMetadata(home, host, agentID, accountEmail string) {
+	bin, err := stableInstalledExecutable()
+	if err != nil {
+		return
+	}
+	if _, err := os.Stat(bin + ".install.json"); err != nil {
+		return
+	}
+	canon, err := watchstate.CanonicalHome(home)
+	if err != nil {
+		return
+	}
+	if host == "" {
+		host = config.DetectInvokingHost()
+		if host == "" {
+			host = inferHostFromHomePath(canon)
+		}
+	}
+	_ = registerInstallation(bin, installationHome{
+		Home:         canon,
+		Host:         host,
+		AgentID:      agentID,
+		AccountEmail: accountEmail,
+	})
 }
 
 var installationCmd = &cobra.Command{Use: "installation", Short: "Inspect or register this explicit CLI installation"}
@@ -107,6 +160,7 @@ var installationRecordCmd = &cobra.Command{Use: "record", Args: cobra.NoArgs, Ru
 		return err
 	}
 	host, _ := cmd.Flags().GetString("host")
+	instance, _ := cmd.Flags().GetString("instance")
 	target, _ := cmd.Flags().GetString("skills-target")
 	if !cmd.Flags().Changed("skills-target") {
 		target, err = skills.ResolveSkillsDir("", host)
@@ -123,7 +177,7 @@ var installationRecordCmd = &cobra.Command{Use: "record", Args: cobra.NoArgs, Ru
 			target = canonical
 		}
 	}
-	if err = registerInstallation(bin, installationHome{home, host, target}); err != nil {
+	if err = registerInstallation(bin, installationHome{Home: home, Host: host, Instance: instance, SkillsTarget: target}); err != nil {
 		return err
 	}
 	output.PrintData(map[string]string{"status": "registered", "executable": bin, "home": home}, resolveFormat())
@@ -607,6 +661,7 @@ func uninstallCleanupFiles(bin string) ([]string, error) {
 
 func init() {
 	installationRecordCmd.Flags().String("host", "", "invoking host owning this installation registration")
+	installationRecordCmd.Flags().String("instance", "", "optional instance name for multi-instance host isolation")
 	installationRecordCmd.Flags().String("skills-target", "", "actual Skills target used by this installer; explicit empty records no target")
 	installationCmd.AddCommand(installationRecordCmd)
 	rootCmd.AddCommand(installationCmd, uninstallCmd)

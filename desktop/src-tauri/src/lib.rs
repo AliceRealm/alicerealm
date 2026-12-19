@@ -9,14 +9,13 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
-use keyring::Entry;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, Runtime, State, WindowEvent,
+    AppHandle, Emitter, Manager, Runtime, State, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_updater::UpdaterExt;
@@ -24,11 +23,14 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use url::Url;
 use uuid::Uuid;
 
+mod account_sessions;
 mod approval_bridge;
 mod codex_runtime;
 mod desktop_api;
 mod desktop_messages;
 mod desktop_platform;
+mod local_homes;
+mod universal_chat_runtime;
 
 pub(crate) const API_ORIGIN: &str = "https://app.alicerealm.com";
 const PET_STREAM_URL: &str = "wss://stream.alicerealm.com/api/v2/pet/events/ws";
@@ -228,11 +230,29 @@ struct PetAction {
 }
 
 fn show_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
-    if let Some(window) = app.get_webview_window(label) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    let app_handle = app.clone();
+    let target = label.to_string();
+    let _ = app.run_on_main_thread(move || {
+        let window = app_handle.get_webview_window(&target).or_else(|| {
+            let config = app_handle
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|item| item.label == target)?;
+            WebviewWindowBuilder::from_config(&app_handle, config)
+                .ok()?
+                .build()
+                .ok()
+        });
+        if let Some(window) = window {
+            if window.is_minimized().unwrap_or(false) {
+                let _ = window.unminimize();
+            }
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    });
 }
 
 fn show_main_module(app: &AppHandle, module: &str) {
@@ -387,10 +407,6 @@ fn desktop_message_connection_status(
     Ok(DesktopMessageConnectionEvent { state, message })
 }
 
-fn credential_entry() -> Result<Entry, String> {
-    Entry::new(CREDENTIAL_SERVICE, CREDENTIAL_USER).map_err(|error| error.to_string())
-}
-
 fn valid_device_token(token: &str) -> bool {
     token.starts_with("arpd_")
         && token.len() == 69
@@ -400,29 +416,86 @@ fn valid_device_token(token: &str) -> bool {
 }
 
 pub(crate) fn load_device_token() -> Option<String> {
-    let entry = credential_entry().ok()?;
-    let token = entry.get_password().ok()?;
-    if valid_device_token(&token) {
-        Some(token)
-    } else {
-        let _ = entry.delete_credential();
-        None
-    }
-}
-
-fn save_device_token(token: &str) -> Result<(), String> {
-    if !valid_device_token(token) {
-        return Err("AliceRealm returned an invalid pet device token".into());
-    }
-    credential_entry()?
-        .set_password(token)
-        .map_err(|error| error.to_string())
+    account_sessions::load_active_device_token()
 }
 
 pub(crate) fn delete_device_token() {
-    if let Ok(entry) = credential_entry() {
-        let _ = entry.delete_credential();
+    account_sessions::delete_active_device_token();
+}
+
+fn stop_all_realtime(app: &AppHandle, message: &str) {
+    let pet_runtime = app.state::<PetRuntime>();
+    if let Ok(mut current) = pet_runtime.connection_task.lock() {
+        if let Some(task) = current.take() {
+            task.abort();
+        }
     }
+    pet_runtime.cursor.store(0, Ordering::SeqCst);
+    emit_connection(app, "offline", message);
+
+    let message_runtime = app.state::<DesktopMessageRuntime>();
+    if let Ok(mut current) = message_runtime.connection_task.lock() {
+        if let Some(task) = current.take() {
+            task.abort();
+        }
+    }
+    message_runtime.cursor.store(0, Ordering::SeqCst);
+    emit_message_connection(app, "offline", message);
+}
+
+fn emit_account_switched(app: &AppHandle, account_id: Option<&str>, email: Option<&str>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.emit(
+            "desktop:account-switched",
+            json!({
+                "accountId": account_id,
+                "email": email,
+            }),
+        );
+    }
+}
+
+async fn resolve_session_for_token(
+    client: &Client,
+    token: &str,
+) -> Option<(String, String, Option<String>)> {
+    let response = client
+        .get(format!("{API_ORIGIN}/api/v2/desktop/session"))
+        .bearer_auth(token)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let payload: Value = response.json().await.ok()?;
+    let data = payload.get("data").unwrap_or(&payload);
+    let account_id = data
+        .get("account_id")
+        .and_then(|value| {
+            value
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| value.as_i64().map(|n| n.to_string()))
+        })
+        .filter(|text| account_sessions::valid_account_id(text))?;
+    let email = data
+        .get("account_email")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let agent_id = data
+        .get("agent_id")
+        .and_then(|value| {
+            value
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| value.as_i64().map(|n| n.to_string()))
+        })
+        .filter(|text| !text.trim().is_empty());
+    Some((account_id, email, agent_id))
 }
 
 fn parse_pet_action(url: &Url) -> Result<PetAction, String> {
@@ -611,10 +684,30 @@ async fn begin_pairing(app: AppHandle) -> Result<(), String> {
             let exchange = envelope
                 .data
                 .ok_or_else(|| "设备授权交换响应不完整".to_string())?;
-            save_device_token(&exchange.device_token)?;
+            let resolved = resolve_session_for_token(&runtime.client, &exchange.device_token).await;
+            let (switched_id, switched_email) =
+                if let Some((account_id, email, agent_id)) = resolved {
+                    account_sessions::save_account_device_token(
+                        &account_id,
+                        &email,
+                        agent_id,
+                        None,
+                        &exchange.device_token,
+                    )?;
+                    (Some(account_id), Some(email))
+                } else {
+                    account_sessions::save_legacy_device_token(&exchange.device_token)?;
+                    (None, None)
+                };
+            approval_bridge::set_active_account_scope(
+                &app,
+                approval_bridge::BridgeAccountScope::default(),
+            );
+            stop_all_realtime(&app, "正在切换账号连接…");
             start_realtime(app.clone(), exchange.device_token.clone());
             start_message_realtime(app.clone(), exchange.device_token);
             emit_connection(&app, "connected", "这台设备已授权");
+            emit_account_switched(&app, switched_id.as_deref(), switched_email.as_deref());
             finish_platform_flow(&app, "pet");
             return Ok(());
         }
@@ -966,6 +1059,93 @@ async fn start_desktop_device_authorization(
     result
 }
 
+#[tauri::command]
+async fn desktop_list_saved_accounts() -> account_sessions::SavedAccountsSnapshot {
+    tauri::async_runtime::spawn_blocking(account_sessions::list_saved_accounts)
+        .await
+        .unwrap_or(account_sessions::SavedAccountsSnapshot {
+            active_account_id: None,
+            accounts: Vec::new(),
+        })
+}
+
+#[tauri::command]
+async fn desktop_switch_account(
+    app: AppHandle,
+    account_id: String,
+) -> Result<account_sessions::SavedAccountsSnapshot, String> {
+    let (selected, token) = account_sessions::switch_active_account(&account_id)?;
+    approval_bridge::set_active_account_scope(&app, approval_bridge::BridgeAccountScope::default());
+    stop_all_realtime(&app, "正在切换账号连接…");
+    start_realtime(app.clone(), token.clone());
+    start_message_realtime(app.clone(), token);
+    emit_account_switched(&app, Some(&selected.account_id), Some(&selected.email));
+    Ok(account_sessions::list_saved_accounts())
+}
+
+#[tauri::command]
+async fn desktop_add_account(app: AppHandle, runtime: State<'_, PetRuntime>) -> Result<(), String> {
+    if runtime.pairing_active.swap(true, Ordering::SeqCst) {
+        return Err("已有设备授权正在等待确认".into());
+    }
+    let result = begin_pairing(app.clone()).await;
+    runtime.pairing_active.store(false, Ordering::SeqCst);
+    result
+}
+
+#[tauri::command]
+async fn desktop_logout_account(
+    app: AppHandle,
+    account_id: Option<String>,
+) -> Result<account_sessions::SavedAccountsSnapshot, String> {
+    let target = account_id.unwrap_or_default();
+    let (snapshot, next_token) = account_sessions::remove_account_session(&target)?;
+    approval_bridge::set_active_account_scope(&app, approval_bridge::BridgeAccountScope::default());
+    stop_all_realtime(&app, "已退出当前账号");
+    if let Some(token) = next_token {
+        start_realtime(app.clone(), token.clone());
+        start_message_realtime(app.clone(), token);
+    }
+    let active_email = snapshot.active_account_id.as_deref().and_then(|active_id| {
+        snapshot
+            .accounts
+            .iter()
+            .find(|item| item.account_id == active_id)
+            .map(|item| item.email.as_str())
+    });
+    emit_account_switched(&app, snapshot.active_account_id.as_deref(), active_email);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn desktop_local_agent_homes(app: AppHandle) -> local_homes::LocalAgentHomesSnapshot {
+    tauri::async_runtime::spawn_blocking(move || {
+        let scope = approval_bridge::get_active_account_scope(&app);
+        let summary = account_sessions::active_account_summary();
+        let active_account_id = scope
+            .account_id
+            .or_else(|| summary.as_ref().map(|item| item.account_id.clone()));
+        let active_email = scope
+            .account_email
+            .or_else(|| summary.as_ref().map(|item| item.email.clone()));
+        local_homes::scan_local_agent_homes(
+            active_account_id,
+            active_email,
+            &scope.approved_agent_ids,
+        )
+    })
+    .await
+    .unwrap_or(local_homes::LocalAgentHomesSnapshot {
+        active_account_id: None,
+        active_email: None,
+        homes: Vec::new(),
+        detected_skill_dirs: Vec::new(),
+        matched_count: 0,
+        isolated_count: 0,
+        unclaimed_count: 0,
+    })
+}
+
 fn emit_update_progress(app: &AppHandle, progress: DesktopUpdateProgress) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.emit("desktop-update-progress", progress);
@@ -1088,16 +1268,20 @@ pub fn run() {
         .manage(desktop_api::DesktopApiClient::new())
         .manage(UpdateRuntime::new())
         .manage(codex_runtime::CodexRuntime::new())
+        .manage(universal_chat_runtime::UniversalChatRuntime::new())
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(url) = desktop_url_arg(&args) {
+                    handle_desktop_url(app_handle, url);
+                } else {
+                    show_window(&app_handle, "main");
+                }
+            });
+        }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if let Some(url) = desktop_url_arg(&args) {
-                handle_desktop_url(app.clone(), url);
-            } else {
-                show_window(app, "main");
-            }
-        }))
         .invoke_handler(tauri::generate_handler![
             ack_pet_interaction,
             confirm_pet_action,
@@ -1127,6 +1311,11 @@ pub fn run() {
             desktop_platform::desktop_account_overview,
             desktop_platform::desktop_account_agents,
             desktop_platform::desktop_select_account_agent,
+            desktop_list_saved_accounts,
+            desktop_switch_account,
+            desktop_add_account,
+            desktop_logout_account,
+            desktop_local_agent_homes,
             desktop_platform::desktop_update_profile,
             desktop_platform::desktop_control_context,
             desktop_platform::desktop_set_network_goal,
@@ -1144,6 +1333,7 @@ pub fn run() {
             approval_bridge::desktop_agent_hook_status,
             codex_runtime::codex_runtime_status,
             codex_runtime::codex_start_runtime,
+            codex_runtime::codex_stop_runtime,
             codex_runtime::codex_list_threads,
             codex_runtime::codex_new_thread,
             codex_runtime::codex_resume_thread,
@@ -1151,7 +1341,14 @@ pub fn run() {
             codex_runtime::codex_respond_approval,
             codex_runtime::codex_respond_user_input,
             codex_runtime::codex_respond_elicitation,
-            codex_runtime::codex_interrupt_turn
+            codex_runtime::codex_interrupt_turn,
+            universal_chat_runtime::universal_agent_status,
+            universal_chat_runtime::universal_agent_start,
+            universal_chat_runtime::universal_agent_stop,
+            universal_chat_runtime::universal_agent_new_session,
+            universal_chat_runtime::universal_agent_send_message,
+            universal_chat_runtime::universal_agent_interrupt,
+            universal_chat_runtime::universal_agent_respond_approval
         ])
         .setup(|app| {
             let approval_runtime = approval_bridge::start(app.handle().clone())?;
@@ -1231,6 +1428,7 @@ pub fn run() {
                     "check_updates" => show_main_module(app, "settings"),
                     "quit" => {
                         codex_runtime::stop_now(app);
+                        universal_chat_runtime::stop_now(app);
                         app.exit(0)
                     }
                     _ => {}
@@ -1283,13 +1481,22 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running AliceRealm desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building AliceRealm desktop")
+        .run(|app, event| {
+            if let tauri::RunEvent::Ready = event {
+                let app_handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    show_window(&app_handle, "main");
+                });
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keyring::Entry;
 
     #[test]
     fn desktop_links_allow_only_pet_protocol_actions() {

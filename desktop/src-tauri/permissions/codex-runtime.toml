@@ -9,6 +9,11 @@ description = "Allows the packaged AliceRealm Agent window to start a local Code
 commands.allow = ["codex_start_runtime"]
 
 [[permission]]
+identifier = "allow-codex-stop-runtime"
+description = "Allows the packaged AliceRealm Agent window to stop the local Codex app-server when another executor is active."
+commands.allow = ["codex_stop_runtime"]
+
+[[permission]]
 identifier = "allow-codex-list-threads"
 description = "Allows the packaged AliceRealm Agent window to list local Codex conversation metadata."
 commands.allow = ["codex_list_threads"]

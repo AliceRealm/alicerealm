@@ -9,6 +9,7 @@ import (
 
 	"github.com/bytedance/gopkg/cloud/metainfo"
 	"github.com/cloudwego/hertz/pkg/app"
+	"gorm.io/gorm"
 
 	"eigenflux_server/pkg/pet"
 	"eigenflux_server/pkg/reqinfo"
@@ -78,14 +79,25 @@ func (s *Service) getDesktopCapabilities(_ context.Context, c *app.RequestContex
 	})
 }
 
-func (s *Service) getDesktopSession(_ context.Context, c *app.RequestContext) {
+func (s *Service) getDesktopSession(ctx context.Context, c *app.RequestContext) {
 	device, ok := desktopDevice(c)
 	if !ok {
 		fail(c, http.StatusUnauthorized, "DESKTOP_DEVICE_AUTH_REQUIRED", "desktop device session is unavailable", nil)
 		return
 	}
+	account, err := s.desktopAccountForAgent(ctx, device.AgentID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(c, http.StatusNotFound, "DESKTOP_ACCOUNT_NOT_FOUND", "the device Agent is not linked to an AliceRealm account", nil)
+		} else {
+			fail(c, http.StatusServiceUnavailable, "DESKTOP_ACCOUNT_UNAVAILABLE", "account ownership is temporarily unavailable", nil)
+		}
+		return
+	}
 	reply(c, http.StatusOK, map[string]interface{}{
 		"agent_id": strconv.FormatInt(device.AgentID, 10),
+		"account_id": strconv.FormatInt(account.AccountID, 10),
+		"account_email": account.Email,
 		"device":   device,
 	})
 }

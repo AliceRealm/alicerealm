@@ -43,8 +43,36 @@ public static class AliceRealmWindowProbe
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr handle);
 
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr handle);
+
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool PostMessage(IntPtr handle, uint message, IntPtr wParam, IntPtr lParam);
+
+    public static string DescribeWindows(int processId)
+    {
+        StringBuilder summary = new StringBuilder();
+        EnumWindows(delegate(IntPtr handle, IntPtr parameter)
+        {
+            uint owner;
+            GetWindowThreadProcessId(handle, out owner);
+            if (owner != (uint)processId)
+            {
+                return true;
+            }
+            StringBuilder text = new StringBuilder(512);
+            GetWindowText(handle, text, text.Capacity);
+            summary.AppendFormat(
+                "HWND={0} Vis={1} Iconic={2} Title=[{3}]; ",
+                handle.ToInt64(),
+                IsWindowVisible(handle),
+                IsIconic(handle),
+                text.ToString()
+            );
+            return true;
+        }, IntPtr.Zero);
+        return summary.ToString();
+    }
 
     public static IntPtr FindVisibleWindow(int processId, string title)
     {
@@ -270,17 +298,29 @@ function Assert-TrayRecoveryAndProcessRestart {
         throw "Closing the main window did not preserve exactly one tray process; found $($running.Count)."
     }
 
+    $restoreStopwatch = [Diagnostics.Stopwatch]::StartNew()
     $restore = Start-Process -FilePath $ExecutablePath -PassThru
     if (-not $restore.WaitForExit($TimeoutSeconds * 1000)) {
         Stop-Process -Id $restore.Id -Force -ErrorAction SilentlyContinue
         throw 'The tray restore invocation did not hand off to the existing process.'
     }
+    $restoreElapsedMs = $restoreStopwatch.ElapsedMilliseconds
     if ($restore.ExitCode -ne 0) {
         throw "The tray restore invocation exited with code $($restore.ExitCode)."
     }
-    Wait-Until -FailureMessage 'A second invocation did not restore the hidden AliceRealm main window.' -Condition {
-        Get-VisibleMainWindow -ExecutablePath $ExecutablePath
-    } | Out-Null
+    try {
+        Wait-Until -FailureMessage 'A second invocation did not restore the hidden AliceRealm main window.' -Condition {
+            Get-VisibleMainWindow -ExecutablePath $ExecutablePath
+        } | Out-Null
+    }
+    catch {
+        Write-Warning "Tray restore handoff elapsed ${restoreElapsedMs}ms (exit code $($restore.ExitCode))."
+        foreach ($process in Get-ApplicationProcesses -ExecutablePath $ExecutablePath) {
+            $desc = [AliceRealmWindowProbe]::DescribeWindows($process.Id)
+            Write-Warning "PID=$($process.Id) windows: $desc"
+        }
+        throw
+    }
     $running = @(Get-ApplicationProcesses -ExecutablePath $ExecutablePath)
     if ($running.Count -ne 1) {
         throw "Tray restoration left $($running.Count) AliceRealm processes."

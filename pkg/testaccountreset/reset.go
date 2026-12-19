@@ -99,6 +99,8 @@ var Steps = []Step{
 	{Table: "agent_cli_account_switch_audit", Where: "source_agent_id = $1 OR target_agent_id = $1"},
 	{Table: "agent_cli_account_switches", Where: "source_agent_id = $1 OR target_agent_id = $1 OR principal_id IN " + ownPrincipals +
 		" OR source_console_session_id IN " + ownSessions + " OR target_console_session_id IN " + ownSessions},
+	{Table: "alice_account_agents", Where: "agent_id = $1"},
+	{Table: "alice_accounts", Where: "normalized_email = $1 AND NOT EXISTS (SELECT 1 FROM alice_account_agents aa WHERE aa.account_id = alice_accounts.account_id)", ByEmail: true},
 
 	{Table: "processed_items", Where: "item_id IN " + ownItems},
 	{Table: "raw_items", Where: "author_agent_id = $1"},

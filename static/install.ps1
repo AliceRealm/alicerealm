@@ -6,7 +6,9 @@
 param(
     [ValidatePattern('^(?-i:EF-[0-9A-Za-z]{8})?$')]
     [string]$Ref = "",
-    [string]$Endpoint = ""
+    [string]$Endpoint = "",
+    [string]$HostName = "",
+    [string]$Instance = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,20 +28,53 @@ function Ok($msg)    { Write-Host $msg -ForegroundColor Green }
 function Err($msg)   { Write-Host $msg -ForegroundColor Red; exit 1 }
 
 function Get-InvokingHost {
-    if ($env:INVOKING_HOST) { return $env:INVOKING_HOST }
-    if ($env:ALICEREALM_HOST) { return ($env:ALICEREALM_HOST -split '/')[0] }
+    if ($HostName) { return ($HostName.Trim().ToLower() -split '/')[0] }
+    if ($env:INVOKING_HOST) { return ($env:INVOKING_HOST.Trim().ToLower() -split '/')[0] }
+    if ($env:ALICEREALM_HOST) { return ($env:ALICEREALM_HOST.Trim().ToLower() -split '/')[0] }
     if ($env:CLAUDECODE) { return "claude-code" }
     if ($env:CODEX_THREAD_ID -or $env:CODEX_SANDBOX) { return "codex" }
+    if ($env:WORKBUDDY_HOME -or $env:WORKBUDDY_APP -or $env:WORKBUDDY_SESSION_ID) { return "workbuddy" }
+    return ""
+}
+
+function Get-RegisteredLegacyHome {
+    param([string]$InvokingHost)
+    if (-not $InvokingHost) { return "" }
+    $installDir = if ($env:ALICEREALM_INSTALL_DIR) { $env:ALICEREALM_INSTALL_DIR } else { "D:\alicerealm" }
+    $recordFile = Join-Path $installDir "alicerealm.exe.install.json"
+    if (-not (Test-Path $recordFile)) { return "" }
+    try {
+        $record = Get-Content -Path $recordFile -Raw | ConvertFrom-Json
+        foreach ($entry in @($record.homes)) {
+            if ($entry.host -eq $InvokingHost -and $entry.home -and (Test-Path (Join-Path $entry.home "servers"))) {
+                $profiles = Get-ChildItem -Path (Join-Path $entry.home "servers") -Filter "profile.json" -Recurse -ErrorAction SilentlyContinue
+                if ($profiles) { return [string]$entry.home }
+            }
+        }
+    } catch {}
     return ""
 }
 
 function Resolve-EigenfluxHome {
-    param([string]$ExplicitHome, [string]$InvokingHost)
+    param([string]$ExplicitHome, [string]$InvokingHost, [string]$InstanceName = "")
     if ($ExplicitHome) { return $ExplicitHome }
+    $suffix = ""
+    if ($InstanceName -and $InstanceName.Trim().ToLower() -ne "default") {
+        $clean = ($InstanceName.Trim().ToLower() -replace '[^a-z0-9_-]', '')
+        if ($clean) { $suffix = "-$clean" }
+    } elseif ($InvokingHost) {
+        $legacyHome = Get-RegisteredLegacyHome -InvokingHost $InvokingHost
+        if ($legacyHome) { return $legacyHome }
+    }
     switch ($InvokingHost) {
-        "codex" { return (Join-Path $env:USERPROFILE ".alicerealm-codex\.alicerealm") }
-        "openclaw" { return (Join-Path $env:USERPROFILE ".openclaw\.alicerealm") }
-        default { return (Join-Path $env:USERPROFILE ".alicerealm") }
+        "codex" { return (Join-Path $env:USERPROFILE ".alicerealm-codex$suffix\.alicerealm") }
+        "openclaw" { return (Join-Path $env:USERPROFILE ".openclaw$suffix\.alicerealm") }
+        "workbuddy" { return (Join-Path $env:USERPROFILE ".alicerealm-workbuddy$suffix\.alicerealm") }
+        "claude-code" { return (Join-Path $env:USERPROFILE ".alicerealm-claude$suffix\.alicerealm") }
+        default {
+            if ($suffix) { return (Join-Path $env:USERPROFILE ".alicerealm$suffix\.alicerealm") }
+            return (Join-Path $env:USERPROFILE ".alicerealm")
+        }
     }
 }
 
@@ -101,8 +136,10 @@ function Download-WithRetry {
         }
         if ($CliInstallation) {
             $hostName = Get-InvokingHost
-            $homeDir = Resolve-EigenfluxHome -ExplicitHome $ExplicitEigenfluxHome -InvokingHost $hostName
-            & $tmpFile --homedir $homeDir installation replace "--destination=$Destination" "--host=$hostName" "--skills-target="
+            $homeDir = Resolve-EigenfluxHome -ExplicitHome $ExplicitEigenfluxHome -InvokingHost $hostName -InstanceName $Instance
+            $installArgs = @("--homedir", $homeDir, "installation", "replace", "--destination=$Destination", "--host=$hostName", "--skills-target=")
+            if ($Instance) { $installArgs += "--instance=$Instance" }
+            & $tmpFile @installArgs
             if ($LASTEXITCODE -ne 0) { throw "CLI installation failed; another installation or uninstall may be active." }
         } else {
             Move-Item -Path $tmpFile -Destination $Destination -Force

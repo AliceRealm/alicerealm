@@ -21,6 +21,11 @@
     "allow-desktop-account-overview",
     "allow-desktop-account-agents",
     "allow-desktop-select-account-agent",
+    "allow-desktop-list-saved-accounts",
+    "allow-desktop-switch-account",
+    "allow-desktop-add-account",
+    "allow-desktop-logout-account",
+    "allow-desktop-local-agent-homes",
     "allow-desktop-update-profile",
     "allow-desktop-control-context",
     "allow-desktop-set-network-goal",
@@ -49,6 +54,7 @@
     "allow-install-desktop-update",
     "allow-codex-runtime-status",
     "allow-codex-start-runtime",
+    "allow-codex-stop-runtime",
     "allow-codex-list-threads",
     "allow-codex-new-thread",
     "allow-codex-resume-thread",
@@ -56,6 +62,13 @@
     "allow-codex-respond-approval",
     "allow-codex-respond-user-input",
     "allow-codex-respond-elicitation",
-    "allow-codex-interrupt-turn"
+    "allow-codex-interrupt-turn",
+    "allow-universal-agent-status",
+    "allow-universal-agent-start",
+    "allow-universal-agent-stop",
+    "allow-universal-agent-new-session",
+    "allow-universal-agent-send-message",
+    "allow-universal-agent-interrupt",
+    "allow-universal-agent-respond-approval"
   ]
 }

@@ -13,6 +13,9 @@ import (
 type runtimeAccess struct {
 	Mode            string `json:"mode"`
 	OnboardingState string `json:"onboarding_state"`
+	ExecutorRole    string `json:"executor_role,omitempty"`
+	ActiveAgentID   string `json:"active_agent_id,omitempty"`
+	ActiveAgentName string `json:"active_agent_name,omitempty"`
 }
 
 func runtimeAccessForServer(serverName string) (runtimeAccess, error) {
@@ -64,10 +67,23 @@ func readRuntimeAccess(c *client.Client, v2 bool) (runtimeAccess, error) {
 		return runtimeAccess{}, err
 	}
 	var context struct {
-		Revision int64 `json:"context_revision"`
+		Revision        int64  `json:"context_revision"`
+		ExecutorRole    string `json:"executor_role"`
+		ActiveAgentID   string `json:"active_agent_id"`
+		ActiveAgentName string `json:"active_agent_name"`
 	}
 	if response.Code != 0 || json.Unmarshal(response.Data, &context) != nil || context.Revision <= 0 {
 		return runtimeAccess{}, fmt.Errorf("invalid control-context response while resolving runtime access")
 	}
-	return runtimeAccess{Mode: "intent_aligned", OnboardingState: "completed"}, nil
+	role := context.ExecutorRole
+	if role != "standby" {
+		role = "active"
+	}
+	return runtimeAccess{
+		Mode:            "intent_aligned",
+		OnboardingState: "completed",
+		ExecutorRole:    role,
+		ActiveAgentID:   context.ActiveAgentID,
+		ActiveAgentName: context.ActiveAgentName,
+	}, nil
 }

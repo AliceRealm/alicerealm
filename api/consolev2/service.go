@@ -442,6 +442,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.GET("/api/v2/agents/me/control-context", s.consoleAuth(false), s.requireCompleted, s.getControlContext)
 	s.registerNeeds(h)
 	h.GET("/api/v2/agent-context", s.agentAuth("context:read"), s.requireCompleted, s.getControlContext)
+	h.POST("/api/v2/agent/account/activate", s.agentAuth("context:write"), s.activateAccountExecutor)
 	h.GET("/api/v2/agent-capabilities", s.agentAuth("context:read"), s.getAgentCapabilities)
 	// context:write is delegated owner authority. These routes persist
 	// owner-confirmed control state; CLI confirmation flags are conversational

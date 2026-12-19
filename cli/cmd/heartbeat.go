@@ -314,6 +314,10 @@ var heartbeatPlanCmd = &cobra.Command{
 				plan.WakeOnEmpty = true
 			}
 		}
+		if applyStandbyPlanPolicy(&plan, access, maintenanceOnly) {
+			attachCycleObservation(&plan, skillsScope)
+			return deliverHeartbeatPlan(cmd.OutOrStdout(), cmd.ErrOrStderr(), resolveFormat(), plan, skillsScope)
+		}
 		if !controlOnly {
 			plan.MainSessionBinding, err = inspectMainSessionBinding(planMode == "full")
 			if err != nil {
@@ -420,6 +424,29 @@ func heartbeatSkillsFailureCode(err error) string {
 		}
 	}
 	return "skills_plan_failed"
+}
+
+func applyStandbyPlanPolicy(plan *heartbeatPlan, access runtimeAccess, maintenanceOnly bool) bool {
+	if access.ExecutorRole != "standby" || maintenanceOnly {
+		return false
+	}
+	plan.PlanMode = "standby_skip"
+	plan.ExecutionOrder = []string{}
+	plan.FeedCompletionCheck = false
+	plan.WakeOnEmpty = false
+	owner := access.ActiveAgentName
+	if owner == "" {
+		owner = access.ActiveAgentID
+	}
+	if owner == "" {
+		owner = "another approved Agent"
+	}
+	plan.AgentPrompt = fmt.Sprintf(
+		"Standby mode: account background execution is currently owned by %s (%s). Skipping feed, messages, commands, and commission stages for this scheduled cycle. Run `alicerealm agent activate` only when the owner explicitly wants this Agent to take over.",
+		owner,
+		access.ActiveAgentID,
+	)
+	return true
 }
 
 func heartbeatWakeOnEmpty(access runtimeAccess, maintenance pluginMaintenance) bool {

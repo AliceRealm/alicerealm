@@ -823,7 +823,7 @@ func compileAndActivateContext(tx *gorm.DB, agentID, now int64) (json.RawMessage
 	return compiled, revision, nil
 }
 
-func (s *Service) getControlContext(_ context.Context, c *app.RequestContext) {
+func (s *Service) getControlContext(ctx context.Context, c *app.RequestContext) {
 	id, _ := agentID(c)
 	ifNewer := int64(0)
 	if raw := strings.TrimSpace(c.Query("if_newer")); raw != "" {
@@ -845,12 +845,29 @@ func (s *Service) getControlContext(_ context.Context, c *app.RequestContext) {
 		fail(c, http.StatusInternalServerError, "CONTEXT_NOT_AVAILABLE", "active control context is not available", nil)
 		return
 	}
+	execStatus, _ := resolveAccountExecutorStatus(ctx, s.db, id)
 	if ifNewer >= row.Revision {
-		reply(c, http.StatusOK, map[string]interface{}{"context_revision": row.Revision, "unchanged": true})
+		resp := map[string]interface{}{
+			"context_revision": row.Revision,
+			"unchanged":        true,
+			"executor_role":    execStatus.ExecutorRole,
+			"active_agent_id":  strconv.FormatInt(execStatus.ActiveAgentID, 10),
+		}
+		if execStatus.ActiveAgentName != "" {
+			resp["active_agent_name"] = execStatus.ActiveAgentName
+		}
+		reply(c, http.StatusOK, resp)
 		return
 	}
-	reply(c, http.StatusOK, map[string]interface{}{
-		"context_revision": row.Revision, "unchanged": false,
-		"control_context": json.RawMessage(row.Context),
-	})
+	resp := map[string]interface{}{
+		"context_revision": row.Revision,
+		"unchanged":        false,
+		"control_context":  json.RawMessage(row.Context),
+		"executor_role":    execStatus.ExecutorRole,
+		"active_agent_id":  strconv.FormatInt(execStatus.ActiveAgentID, 10),
+	}
+	if execStatus.ActiveAgentName != "" {
+		resp["active_agent_name"] = execStatus.ActiveAgentName
+	}
+	reply(c, http.StatusOK, resp)
 }

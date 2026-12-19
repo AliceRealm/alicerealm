@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
-use crate::desktop_api::DesktopApiClient;
+use crate::{account_sessions, approval_bridge, desktop_api::DesktopApiClient};
 
 const MAX_DISCOVERY_QUERY_CHARS: usize = 200;
 const MAX_PROFILE_NAME_CHARS: usize = 100;
@@ -56,13 +58,83 @@ pub async fn desktop_account_overview(api: State<'_, DesktopApiClient>) -> Resul
     account_overview(&api).await
 }
 
+fn sync_scope_from_agents_response(app: &AppHandle, data: &Value) {
+    let account_id = data
+        .get("account_id")
+        .and_then(|value| {
+            value
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| value.as_i64().map(|n| n.to_string()))
+        })
+        .filter(|text| !text.trim().is_empty());
+    let email = data
+        .get("email")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
+    let active_agent_id = data
+        .get("active_agent_id")
+        .and_then(|value| {
+            value
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| value.as_i64().map(|n| n.to_string()))
+        })
+        .filter(|text| !text.trim().is_empty());
+    let mut approved_agent_ids = HashSet::new();
+    let mut active_agent_name = None;
+    if let Some(agents) = data.get("agents").and_then(Value::as_array) {
+        for agent in agents {
+            let id = agent.get("agent_id").and_then(|value| {
+                value
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| value.as_i64().map(|n| n.to_string()))
+            });
+            if let Some(id_text) = id {
+                if active_agent_id.as_deref() == Some(id_text.as_str()) {
+                    active_agent_name = agent
+                        .get("agent_name")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                }
+                approved_agent_ids.insert(id_text);
+            }
+        }
+    }
+    if let (Some(acct_id), Some(acct_email)) = (account_id.as_deref(), email.as_deref()) {
+        let _ = account_sessions::sync_active_account_metadata(
+            acct_id,
+            acct_email,
+            active_agent_id,
+            active_agent_name,
+        );
+    }
+    approval_bridge::set_active_account_scope(
+        app,
+        approval_bridge::BridgeAccountScope {
+            account_id,
+            account_email: email,
+            approved_agent_ids,
+        },
+    );
+}
+
 #[tauri::command]
-pub async fn desktop_account_agents(api: State<'_, DesktopApiClient>) -> Result<Value, String> {
-    api.get("/api/v2/desktop/account/agents", &[]).await
+pub async fn desktop_account_agents(
+    app: AppHandle,
+    api: State<'_, DesktopApiClient>,
+) -> Result<Value, String> {
+    let data = api.get("/api/v2/desktop/account/agents", &[]).await?;
+    sync_scope_from_agents_response(&app, &data);
+    Ok(data)
 }
 
 #[tauri::command]
 pub async fn desktop_select_account_agent(
+    app: AppHandle,
     api: State<'_, DesktopApiClient>,
     agent_id: String,
 ) -> Result<Value, String> {
@@ -70,11 +142,16 @@ pub async fn desktop_select_account_agent(
     if agent_id.is_empty() || !agent_id.chars().all(|character| character.is_ascii_digit()) {
         return Err("Agent ID 无效".into());
     }
-    api.post(
-        &format!("/api/v2/desktop/account/agents/{agent_id}/select"),
-        Value::Null,
-    )
-    .await
+    let result = api
+        .post(
+            &format!("/api/v2/desktop/account/agents/{agent_id}/select"),
+            Value::Null,
+        )
+        .await?;
+    if let Ok(agents) = api.get("/api/v2/desktop/account/agents", &[]).await {
+        sync_scope_from_agents_response(&app, &agents);
+    }
+    Ok(result)
 }
 
 #[tauri::command]

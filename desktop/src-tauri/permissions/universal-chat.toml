@@ -1,0 +1,34 @@
+[[permission]]
+identifier = "allow-universal-agent-status"
+description = "Allows the packaged AliceRealm shell to read the active universal local Agent chat snapshot."
+commands.allow = ["universal_agent_status"]
+
+[[permission]]
+identifier = "allow-universal-agent-start"
+description = "Allows the packaged AliceRealm shell to start the active local Agent chat adapter (ACP or CLI-turn)."
+commands.allow = ["universal_agent_start"]
+
+[[permission]]
+identifier = "allow-universal-agent-stop"
+description = "Allows the packaged AliceRealm shell to stop the active local Agent chat adapter."
+commands.allow = ["universal_agent_stop"]
+
+[[permission]]
+identifier = "allow-universal-agent-new-session"
+description = "Allows the packaged AliceRealm shell to start a fresh session with the active local Agent adapter."
+commands.allow = ["universal_agent_new_session"]
+
+[[permission]]
+identifier = "allow-universal-agent-send-message"
+description = "Allows the packaged AliceRealm shell to send owner-authored messages to the active local Agent adapter."
+commands.allow = ["universal_agent_send_message"]
+
+[[permission]]
+identifier = "allow-universal-agent-interrupt"
+description = "Allows the packaged AliceRealm shell to interrupt the active turn of the universal local Agent adapter."
+commands.allow = ["universal_agent_interrupt"]
+
+[[permission]]
+identifier = "allow-universal-agent-respond-approval"
+description = "Allows the packaged AliceRealm shell to respond to an ACP permission request from the active local Agent."
+commands.allow = ["universal_agent_respond_approval"]

@@ -130,6 +130,10 @@ detect_invoking_host() {
     printf 'codex'
     return 0
   fi
+  if [ -n "${WORKBUDDY_HOME:-}" ] || [ -n "${WORKBUDDY_APP:-}" ] || [ -n "${WORKBUDDY_SESSION_ID:-}" ]; then
+    printf 'workbuddy'
+    return 0
+  fi
   printf ''
 }
 
@@ -142,10 +146,10 @@ INVOKING_HOST=$(detect_invoking_host)
 # up. Passing an unrecognized name straight through would match no host, quietly
 # setting up NOTHING — a silent no-op is the worst possible failure here.
 case "$INVOKING_HOST" in
-  openclaw|claude-code|codex) : ;;
+  openclaw|claude-code|codex|workbuddy) : ;;
   ''|terminal) INVOKING_HOST="" ;;
   *)
-    info "Unrecognized host \"$INVOKING_HOST\" (want openclaw|claude-code|codex);"
+    info "Unrecognized host \"$INVOKING_HOST\" (want openclaw|claude-code|codex|workbuddy);"
     info "setting up every host found on this machine instead."
     INVOKING_HOST=""
     ;;
@@ -168,7 +172,9 @@ resolve_alicerealm_home() {
   case "$invoking_host" in
     codex) printf '%s' "$HOME/.alicerealm-codex/.alicerealm" ;;
     openclaw) printf '%s' "$HOME/.openclaw/.alicerealm" ;;
-    claude-code|*) printf '%s' "$HOME/.alicerealm" ;;
+    workbuddy) printf '%s' "$HOME/.alicerealm-workbuddy/.alicerealm" ;;
+    claude-code) printf '%s' "$HOME/.alicerealm-claude/.alicerealm" ;;
+    *) printf '%s' "$HOME/.alicerealm" ;;
   esac
 }
 
