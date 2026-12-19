@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, Runtime, State, WindowEvent,
+    AppHandle, Emitter, Manager, Runtime, State, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_updater::UpdaterExt;
@@ -233,8 +233,22 @@ fn show_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
     let app_handle = app.clone();
     let target = label.to_string();
     let _ = app.run_on_main_thread(move || {
-        if let Some(window) = app_handle.get_webview_window(&target) {
-            let _ = window.unminimize();
+        let window = app_handle.get_webview_window(&target).or_else(|| {
+            let config = app_handle
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|item| item.label == target)?;
+            WebviewWindowBuilder::from_config(&app_handle, config)
+                .ok()?
+                .build()
+                .ok()
+        });
+        if let Some(window) = window {
+            if window.is_minimized().unwrap_or(false) {
+                let _ = window.unminimize();
+            }
             let _ = window.show();
             let _ = window.set_focus();
         }
@@ -1255,16 +1269,19 @@ pub fn run() {
         .manage(UpdateRuntime::new())
         .manage(codex_runtime::CodexRuntime::new())
         .manage(universal_chat_runtime::UniversalChatRuntime::new())
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(url) = desktop_url_arg(&args) {
+                    handle_desktop_url(app_handle, url);
+                } else {
+                    show_window(&app_handle, "main");
+                }
+            });
+        }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if let Some(url) = desktop_url_arg(&args) {
-                handle_desktop_url(app.clone(), url);
-            } else {
-                show_window(app, "main");
-            }
-        }))
         .invoke_handler(tauri::generate_handler![
             ack_pet_interaction,
             confirm_pet_action,
@@ -1464,8 +1481,16 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running AliceRealm desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building AliceRealm desktop")
+        .run(|app, event| {
+            if let tauri::RunEvent::Ready = event {
+                let app_handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    show_window(&app_handle, "main");
+                });
+            }
+        });
 }
 
 #[cfg(test)]
