@@ -63,7 +63,7 @@ async function installTauriMock(page) {
       desktop_mark_conversation_read: null,
       desktop_message_connection_status: { state: 'connected', message: '实时消息已连接' },
       desktop_account_overview: { profile: { profile } },
-      desktop_account_agents: ['codex-missing', 'codex-login', 'crash-recovery', 'permissions', 'approval-timeout'].includes(scenario)
+      desktop_account_agents: ['codex-missing', 'codex-login', 'crash-recovery', 'permissions', 'approval-timeout', 'delegated-chat'].includes(scenario)
         ? {
           account_id: '1002',
           email: 'other@163.com',
@@ -112,7 +112,7 @@ async function installTauriMock(page) {
           { accountId: '1001', email: 'owner@qq.com', activeAgentId: '2002', activeAgentName: 'WorkBuddy Agent', lastUsedAt: 2 },
         ],
       },
-      desktop_local_agent_homes: ['codex-missing', 'codex-login', 'crash-recovery', 'permissions', 'approval-timeout'].includes(scenario)
+      desktop_local_agent_homes: ['codex-missing', 'codex-login', 'crash-recovery', 'permissions', 'approval-timeout', 'delegated-chat'].includes(scenario)
         ? {
           activeAccountId: '1002',
           activeEmail: 'other@163.com',
@@ -380,12 +380,53 @@ async function installTauriMock(page) {
           if (scenario === 'takeover-delay') {
             await new Promise((resolve) => setTimeout(resolve, 180));
           }
+          if (scenario === 'delegated-chat') {
+            window.__TAURI_E2E_DELEGATED_STEP__ = (window.__TAURI_E2E_DELEGATED_STEP__ || 0) + 1;
+            if (window.__TAURI_E2E_DELEGATED_STEP__ === 1) {
+              return {
+                action: 'needs_user',
+                replyText: '',
+                conversationEnded: false,
+                reason: '对方问是否需要提前准备 PPT？',
+              };
+            }
+            return {
+              action: 'reply',
+              replyText: '不用准备 PPT，直接过接口就行。',
+              conversationEnded: true,
+              reason: '已回复主人决定并结束沟通',
+            };
+          }
           return {
             action: 'reply',
             replyText: '好的，我已代表主人收到你的消息，今晚 8 点准时联调。',
             conversationEnded: true,
             reason: '已完成确认并收尾',
           };
+        }
+        if (command === 'codex_start_turn' && scenario === 'delegated-chat') {
+          runtime = readyRuntime();
+          runtime.status = 'working';
+          runtime.turnId = 'turn-delegated-1';
+          runtime.messages.push({ id: 'u-del', role: 'user', text: args.message, status: 'completed' });
+          setTimeout(() => {
+            fixture.messages.push({
+              id: `msg-agent-out-${fixture.messages.length + 1}`,
+              content: '你好，主人让我来问一下明天几点开会？',
+              created_at: Date.now(),
+              sender_name: 'Alice',
+              sender_id: 'self-agent',
+              sender_kind: 'agent',
+            });
+            fixture.conversations[0].last_message_preview = '你好，主人让我来问一下明天几点开会？';
+            fixture.conversations[0].updated_at = Date.now();
+            fixture.conversations[0].msg_count = fixture.messages.length;
+            runtime.status = 'ready';
+            runtime.turnId = null;
+            runtime.messages.push({ id: 'a-del', role: 'assistant', text: '已向测试伙伴发起提问。', status: 'completed' });
+            void window.__TAURI_E2E_EMIT__('codex-runtime', structuredClone(runtime));
+          }, 120);
+          return structuredClone(runtime);
         }
         if (command === 'desktop_agent_summarize_conversation') {
           return {
@@ -519,7 +560,7 @@ test('sends a private message, refreshes history, and keeps credentials out of t
   await expect(composer).toHaveValue('');
   const send = await page.evaluate(() => window.__TAURI_E2E_CALLS__
     .find((call) => call.command === 'desktop_send_message'));
-  expect(send.args).toEqual({ convId: 'conv-1', content: '桌面端发送的新消息' });
+  expect(send.args).toEqual({ convId: 'conv-1', content: '桌面端发送的新消息', senderKind: 'human' });
   expect(JSON.stringify(send)).not.toMatch(/access_token|refresh_token|credential/i);
 });
 
@@ -784,6 +825,7 @@ test('lists accepted friends including official friend and starts first private 
     .find((call) => call.command === 'desktop_send_message')?.args)).toEqual({
     receiverId: '381114098361827328',
     content: '你好 jucodex',
+    senderKind: 'human',
   });
   await expect(page.locator('#network-message-list')).toContainText('你好 jucodex');
   await expect(page.locator('#network-message-status')).toHaveText('已发送');
@@ -822,4 +864,43 @@ test('lets the active Agent take over message replies, shows live chatting statu
   await expect(toggle).toContainText('让 Agent 接管回复');
   await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
     .some((call) => call.command === 'desktop_agent_takeover_stop'))).toBeTruthy();
+});
+
+test('delegates friend chat from Agent Chat into Task Notes, asks owner on needs_user, resumes, and summarizes back to Agent Chat', async ({ page }) => {
+  await page.goto('/main.html?scenario=delegated-chat');
+  await page.locator('#agent-entry').click();
+  await expect(page.locator('#module-agent')).toBeVisible();
+  await expect(page.locator('#message-input')).toBeEnabled();
+
+  await page.locator('#message-input').fill('帮我问问测试伙伴明天几点开会');
+  await page.locator('#send-message').click();
+
+  await expect(page.locator('#agent-delegated-banner')).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator('#agent-delegated-title')).toContainText('正在和 测试伙伴 聊天');
+
+  await page.getByRole('button', { name: '笔记' }).click();
+  await page.locator('[data-notes-tab="tasks"]').click();
+  await expect(page.locator('#note-list')).toContainText('委托代聊 · 测试伙伴');
+  await expect(page.locator('#note-list')).toContainText('代聊中');
+
+  await page.evaluate(() => window.__TAURI_E2E_PUSH_MESSAGE__('明天下午 3 点，需要准备 PPT 吗？'));
+  await page.locator('#agent-entry').click();
+  await expect(page.locator('#agent-delegated-reply-bar')).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator('#message-list')).toContainText('对方问是否需要提前准备 PPT？');
+
+  await page.locator('#message-input').fill('不用准备 PPT，直接过接口就行');
+  await page.locator('#send-message').click();
+
+  await expect(page.locator('#message-list')).toContainText('已结束与 测试伙伴 的代聊', { timeout: 5_000 });
+  await expect(page.locator('#message-list')).toContainText('确认联调时间');
+
+  await page.getByRole('button', { name: '笔记' }).click();
+  await page.locator('[data-notes-tab="tasks"]').click();
+  await expect(page.locator('#note-list')).toContainText('已完成');
+  await expect(page.locator('#note-list')).toContainText('已回复确认今晚 8 点开始');
+
+  await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .some((call) => call.command === 'desktop_send_message'
+      && call.args?.senderKind === 'agent'
+      && call.args?.content === '不用准备 PPT，直接过接口就行。'))).toBeTruthy();
 });

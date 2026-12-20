@@ -3106,3 +3106,59 @@ body.desktop-shell {
   padding: 2px 8px;
   font-size: 11.5px;
 }
+
+.network-sender-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+.network-sender-badge.ai {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.network-message-row.own .network-sender-badge.human {
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.network-message-row.own .network-sender-badge.ai {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.note-delegated-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.note-delegated-badge.needs-user {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.note-delegated-badge.paused {
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+.note-delegated-badge.completed {
+  color: var(--success);
+  background: var(--success-soft);
+}

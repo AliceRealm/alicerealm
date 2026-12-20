@@ -379,8 +379,8 @@ test('main shell hosts the sole Codex app-server conversation and approvals', ()
   assert.match(agentCSS, /\.message-list \{[^}]*min-height: 0/);
   assert.match(agentCSS, /\.composer \{[^}]*position: sticky[^}]*bottom: 0[^}]*z-index: 2/);
   assert.match(agentJS, /你可以先输入下一条草稿/);
-  assert.match(agentJS, /messageInput\.disabled = !connected;/);
-  assert.match(agentJS, /sendButton\.disabled = !connected \|\| busy;/);
+  assert.match(agentJS, /messageInput\.disabled = !connected && !pendingDelegatedReply;/);
+  assert.match(agentJS, /sendButton\.disabled = pendingDelegatedReply \? false : \(!connected \|\| busy\);/);
   assert.doesNotMatch(agentJS, /messageInput\.disabled = !connected \|\| busy/);
   assert.match(agentJS, /window\.setInterval\(reconcileRuntime/);
   assert.doesNotMatch(mainHTML, /id="workspace-path"/);

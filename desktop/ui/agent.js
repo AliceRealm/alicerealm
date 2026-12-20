@@ -35,6 +35,15 @@ const inputList = document.querySelector('#input-list');
 const approvalList = document.querySelector('#approval-list');
 const turnDiffCard = document.querySelector('#turn-diff-card');
 const turnDiff = document.querySelector('#turn-diff');
+const delegatedBanner = document.querySelector('#agent-delegated-banner');
+const delegatedTitle = document.querySelector('#agent-delegated-title');
+const delegatedDetail = document.querySelector('#agent-delegated-detail');
+const delegatedOpenMessagesButton = document.querySelector('#agent-delegated-open-messages');
+const delegatedFinishButton = document.querySelector('#agent-delegated-finish');
+const delegatedReplyBar = document.querySelector('#agent-delegated-reply-bar');
+const delegatedReplyTitle = document.querySelector('#agent-delegated-reply-title');
+const delegatedReplyDetail = document.querySelector('#agent-delegated-reply-detail');
+const delegatedCancelReplyButton = document.querySelector('#agent-delegated-cancel-reply');
 
 let latest = null;
 let pendingProjectPath = null;
@@ -42,6 +51,11 @@ let lastPendingCount = 0;
 let chatPolicy = window.__ALICEREALM_CHAT_POLICY__ || null;
 let runtimeInitializedKey = '';
 let universalReconnectInFlight = false;
+let delegatedNotices = [];
+let pendingDelegatedReply = null;
+let activeDelegatedBanner = null;
+let lastSubmittedPrompt = '';
+let lastTurnActive = false;
 
 function activeHostName() {
   if (chatPolicy?.transport === 'universal') {
@@ -77,7 +91,8 @@ function node(name, className, text) {
 function renderMessages(messages) {
   const nearBottom = messageList.scrollHeight - messageList.scrollTop - messageList.clientHeight < 80;
   messageList.replaceChildren();
-  if (!messages.length) {
+  const combined = [...messages, ...delegatedNotices];
+  if (!combined.length) {
     const hostName = activeHostName();
     const isError = latest?.status === 'error';
     const isConnecting = !latest?.threadId && (latest?.status === 'starting' || latest?.status === 'disconnected' || !latest);
@@ -138,18 +153,47 @@ function renderMessages(messages) {
     messageList.append(welcome);
     return;
   }
-  for (const message of messages) {
+  for (const message of combined) {
     const isStreaming = message.status === 'streaming';
     const isError = message.status === 'error';
     const fallbackText = isStreaming
       ? (latest?.statusMessage || '正在思考…')
       : '…';
-    const classes = `message ${message.role}${isStreaming ? ' streaming' : ''}${isError ? ' error' : ''}`;
+    const delegatedClass = message.delegatedKind === 'needs_user'
+      ? ' delegated-notice'
+      : message.delegatedKind === 'summary'
+        ? ' delegated-summary'
+        : '';
+    const classes = `message ${message.role}${isStreaming ? ' streaming' : ''}${isError ? ' error' : ''}${delegatedClass}`;
     const bubble = node('article', classes, message.text || fallbackText);
     bubble.dataset.messageId = message.id;
     messageList.append(bubble);
   }
   if (nearBottom) messageList.scrollTop = messageList.scrollHeight;
+}
+
+function renderDelegatedUI() {
+  if (delegatedBanner && delegatedTitle && delegatedDetail) {
+    if (activeDelegatedBanner) {
+      delegatedBanner.hidden = false;
+      delegatedBanner.classList.toggle('needs-user', activeDelegatedBanner.state === 'needs_user');
+      delegatedTitle.textContent = activeDelegatedBanner.title || '';
+      delegatedDetail.textContent = activeDelegatedBanner.detail || '';
+      if (delegatedOpenMessagesButton) delegatedOpenMessagesButton.hidden = !activeDelegatedBanner.convId;
+      if (delegatedFinishButton) delegatedFinishButton.hidden = !activeDelegatedBanner.convId || activeDelegatedBanner.state === 'summarizing';
+    } else {
+      delegatedBanner.hidden = true;
+    }
+  }
+  if (delegatedReplyBar && delegatedReplyTitle && delegatedReplyDetail) {
+    if (pendingDelegatedReply) {
+      delegatedReplyBar.hidden = false;
+      delegatedReplyTitle.textContent = `回复将直接交给 Agent 去继续联系 ${pendingDelegatedReply.peerName}`;
+      delegatedReplyDetail.textContent = pendingDelegatedReply.question || '';
+    } else {
+      delegatedReplyBar.hidden = true;
+    }
+  }
 }
 
 function renderThreads(threads, activeId) {
@@ -417,12 +461,22 @@ function render(snapshot) {
   const isUniversal = chatPolicy?.transport === 'universal';
   const runtimeStarted = Boolean(snapshot.binary) && snapshot.status !== 'disconnected';
   const busy = runtimeBusy(snapshot);
+  if (lastTurnActive && !busy && snapshot.status !== 'error' && lastSubmittedPrompt) {
+    const completedPrompt = lastSubmittedPrompt;
+    lastSubmittedPrompt = '';
+    window.dispatchEvent(new CustomEvent('alicerealm:agent-turn-completed', { detail: { prompt: completedPrompt } }));
+  } else if (lastTurnActive && !busy && snapshot.status === 'error') {
+    lastSubmittedPrompt = '';
+  }
+  lastTurnActive = busy;
   composer.dataset.busy = String(busy);
   composer.classList.toggle('busy', busy);
   composer.setAttribute('aria-busy', String(busy));
-  messageInput.placeholder = busy ? `${hostName} 正在处理；你可以先输入下一条草稿…` : `给 ${hostName} 发送消息…`;
-  messageInput.disabled = !connected;
-  sendButton.disabled = !connected || busy;
+  messageInput.placeholder = pendingDelegatedReply
+    ? `直接回复给 Agent（将用于继续回复 ${pendingDelegatedReply.peerName}）…`
+    : busy ? `${hostName} 正在处理；你可以先输入下一条草稿…` : `给 ${hostName} 发送消息…`;
+  messageInput.disabled = !connected && !pendingDelegatedReply;
+  sendButton.disabled = pendingDelegatedReply ? false : (!connected || busy);
   authorizeProjectButton.disabled = !connected;
   if (composerAttachProjectButton) composerAttachProjectButton.disabled = !connected;
   interruptButton.hidden = !snapshot.turnId;
@@ -524,10 +578,31 @@ newThreadButton.addEventListener('click', async () => {
 
 composer.addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (!chatPolicy?.eligible) return;
   const message = messageInput.value.trim();
-  if (!message || sendButton.disabled) return;
+  if (!message) return;
+  if (pendingDelegatedReply) {
+    const replyTarget = pendingDelegatedReply;
+    pendingDelegatedReply = null;
+    renderDelegatedUI();
+    delegatedNotices.push({
+      id: `delegated-owner-${Date.now()}`,
+      role: 'user',
+      text: message,
+      status: 'completed',
+    });
+    renderMessages(latest?.messages || []);
+    messageInput.value = '';
+    if (latest) render(latest);
+    window.dispatchEvent(new CustomEvent('alicerealm:delegated-owner-reply', {
+      detail: { noteId: replyTarget.noteId, convId: replyTarget.convId, answer: message },
+    }));
+    return;
+  }
+  if (!chatPolicy?.eligible || sendButton.disabled) return;
   sendButton.disabled = true;
+  lastSubmittedPrompt = message;
+  lastTurnActive = true;
+  window.dispatchEvent(new CustomEvent('alicerealm:agent-turn-started', { detail: { prompt: message } }));
   try {
     if (chatPolicy.transport === 'universal') {
       render(await invoke('universal_agent_send_message', { message, cwd: pendingProjectPath || null }));
@@ -538,6 +613,8 @@ composer.addEventListener('submit', async (event) => {
     pendingProjectPath = null;
     renderProjectAccess();
   } catch (error) {
+    lastSubmittedPrompt = '';
+    lastTurnActive = false;
     statusCopy.textContent = String(error);
     sendButton.disabled = !latest?.threadId || runtimeBusy();
   }
@@ -775,6 +852,50 @@ const onAgentModuleOpened = () => {
 };
 window.addEventListener('alicerealm:agent-module-opened', onAgentModuleOpened);
 
+const onDelegatedStatus = (event) => {
+  activeDelegatedBanner = event.detail?.banner || null;
+  if (event.detail?.pendingReply !== undefined) {
+    pendingDelegatedReply = event.detail.pendingReply;
+  }
+  renderDelegatedUI();
+  if (latest) {
+    messageInput.placeholder = pendingDelegatedReply
+      ? `直接回复给 Agent（将用于继续回复 ${pendingDelegatedReply.peerName}）…`
+      : runtimeBusy(latest) ? `${activeHostName()} 正在处理；你可以先输入下一条草稿…` : `给 ${activeHostName()} 发送消息…`;
+    messageInput.disabled = !latest.threadId && !pendingDelegatedReply;
+    sendButton.disabled = pendingDelegatedReply ? false : (!latest.threadId || runtimeBusy(latest));
+  }
+};
+const onDelegatedNotice = (event) => {
+  const detail = event.detail;
+  if (!detail?.text) return;
+  delegatedNotices.push({
+    id: detail.id || `delegated-${Date.now()}`,
+    role: 'assistant',
+    text: detail.text,
+    status: 'completed',
+    delegatedKind: detail.delegatedKind || 'summary',
+  });
+  renderMessages(latest?.messages || []);
+};
+window.addEventListener('alicerealm:delegated-status', onDelegatedStatus);
+window.addEventListener('alicerealm:delegated-notice', onDelegatedNotice);
+delegatedOpenMessagesButton?.addEventListener('click', () => {
+  if (activeDelegatedBanner?.convId) {
+    window.dispatchEvent(new CustomEvent('alicerealm:open-delegated-conversation', { detail: { convId: activeDelegatedBanner.convId } }));
+  }
+});
+delegatedFinishButton?.addEventListener('click', () => {
+  if (activeDelegatedBanner?.convId) {
+    window.dispatchEvent(new CustomEvent('alicerealm:finish-delegated-chat', { detail: { convId: activeDelegatedBanner.convId } }));
+  }
+});
+delegatedCancelReplyButton?.addEventListener('click', () => {
+  pendingDelegatedReply = null;
+  renderDelegatedUI();
+  if (latest) render(latest);
+});
+
 const runtimeReconcileTimer = window.setInterval(reconcileRuntime, 2_500);
 const universalReconnectTimer = window.setInterval(() => {
   if (chatPolicy?.eligible && chatPolicy?.transport === 'universal' && (latest?.status === 'error' || latest?.status === 'disconnected')) {
@@ -786,6 +907,8 @@ window.addEventListener('beforeunload', () => {
   window.clearInterval(universalReconnectTimer);
   window.removeEventListener('alicerealm:chat-policy', onChatPolicy);
   window.removeEventListener('alicerealm:agent-module-opened', onAgentModuleOpened);
+  window.removeEventListener('alicerealm:delegated-status', onDelegatedStatus);
+  window.removeEventListener('alicerealm:delegated-notice', onDelegatedNotice);
   stopRuntime();
   stopUniversalRuntime();
 }, { once: true });

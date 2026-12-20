@@ -679,7 +679,25 @@
           </nav>
 
           <section class="conversation-panel" aria-label="Agent 主对话">
+            <div id="agent-delegated-banner" class="agent-delegated-banner" aria-live="polite" hidden>
+              <div class="agent-delegated-copy">
+                <span class="takeover-dot" aria-hidden="true"></span>
+                <strong id="agent-delegated-title"></strong>
+                <span id="agent-delegated-detail"></span>
+              </div>
+              <div class="agent-delegated-actions">
+                <button id="agent-delegated-open-messages" class="quiet compact-btn" type="button">查看私信</button>
+                <button id="agent-delegated-finish" class="quiet compact-btn" type="button">结束并总结</button>
+              </div>
+            </div>
             <div id="message-list" class="message-list" aria-live="polite"></div>
+            <div id="agent-delegated-reply-bar" class="agent-delegated-reply-bar" hidden>
+              <div class="agent-delegated-reply-copy">
+                <strong id="agent-delegated-reply-title">等待你答复</strong>
+                <span id="agent-delegated-reply-detail"></span>
+              </div>
+              <button id="agent-delegated-cancel-reply" class="quiet compact-btn" type="button">暂不回复</button>
+            </div>
             <div id="project-access" class="project-access" hidden>
               <span id="project-access-copy"></span>
               <button id="clear-project-access" class="quiet" type="button">取消授权</button>

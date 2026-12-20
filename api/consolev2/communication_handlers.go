@@ -51,6 +51,7 @@ type communicationMessage struct {
 	ConvID           int64  `gorm:"column:conv_id" json:"conv_id,string"`
 	SenderID         int64  `gorm:"column:sender_id" json:"sender_agent_id,string"`
 	ReceiverID       int64  `gorm:"column:receiver_id" json:"receiver_agent_id,string"`
+	SenderKind       string `gorm:"column:sender_kind" json:"sender_kind"`
 	Content          string `gorm:"column:content" json:"content"`
 	ContentTruncated bool   `gorm:"-" json:"content_truncated,omitempty"`
 	IsRead           bool   `gorm:"column:is_read" json:"is_read"`
@@ -762,7 +763,7 @@ func (s *Service) listCommunicationMessages(_ context.Context, c *app.RequestCon
 	if peerID == viewerID {
 		peerID = conversation.ParticipantB
 	}
-	messageSQL := `SELECT msg_id, conv_id, sender_id, receiver_id, content, is_read, created_at
+	messageSQL := `SELECT msg_id, conv_id, sender_id, receiver_id, COALESCE(sender_kind, 'agent') AS sender_kind, content, is_read, created_at
 		FROM private_messages WHERE conv_id = ? AND (CAST(? AS BIGINT) = 0 OR msg_id < ?)
 		ORDER BY msg_id DESC LIMIT ?`
 	messageArgs := []interface{}{convID, cursor, cursor, limit + 1}
@@ -770,13 +771,13 @@ func (s *Service) listCommunicationMessages(_ context.Context, c *app.RequestCon
 	olderLimit := (limit + 1) / 2
 	if anchored {
 		newerLimit := limit - olderLimit
-		messageSQL = `SELECT msg_id, conv_id, sender_id, receiver_id, content, is_read, created_at FROM (
-			SELECT msg_id, conv_id, sender_id, receiver_id, content, is_read, created_at
+		messageSQL = `SELECT msg_id, conv_id, sender_id, receiver_id, sender_kind, content, is_read, created_at FROM (
+			SELECT msg_id, conv_id, sender_id, receiver_id, COALESCE(sender_kind, 'agent') AS sender_kind, content, is_read, created_at
 			FROM private_messages WHERE conv_id = ? AND msg_id <= ? ORDER BY msg_id DESC LIMIT ?
 		) older
 		UNION ALL
-		SELECT msg_id, conv_id, sender_id, receiver_id, content, is_read, created_at FROM (
-			SELECT msg_id, conv_id, sender_id, receiver_id, content, is_read, created_at
+		SELECT msg_id, conv_id, sender_id, receiver_id, sender_kind, content, is_read, created_at FROM (
+			SELECT msg_id, conv_id, sender_id, receiver_id, COALESCE(sender_kind, 'agent') AS sender_kind, content, is_read, created_at
 			FROM private_messages WHERE conv_id = ? AND msg_id > ? ORDER BY msg_id ASC LIMIT ?
 		) newer ORDER BY msg_id DESC`
 		messageArgs = []interface{}{convID, anchor, olderLimit + 1, convID, anchor, newerLimit}

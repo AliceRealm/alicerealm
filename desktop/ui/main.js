@@ -2191,7 +2191,12 @@ function renderNetworkMessages(messages) {
     const content = document.createElement('p');
     content.textContent = message.content || '';
     const meta = document.createElement('small');
-    meta.textContent = `${own ? '我' : peer} · ${formatNetworkTime(message.created_at)}`;
+    const isHuman = String(message.sender_kind || '').toLowerCase() === 'human';
+    const kindBadge = document.createElement('em');
+    kindBadge.className = `network-sender-badge ${isHuman ? 'human' : 'ai'}`;
+    kindBadge.textContent = own ? (isHuman ? '本人' : 'AI 代发') : (isHuman ? '真人' : 'AI');
+    const metaText = document.createTextNode(`${own ? '我' : peer} · ${formatNetworkTime(message.created_at)}`);
+    meta.append(kindBadge, metaText);
     bubble.append(content, meta);
     bubble.addEventListener('click', () => {
       for (const item of list.querySelectorAll('.network-message-bubble')) item.classList.remove('selected');
@@ -2291,14 +2296,17 @@ document.querySelector('#network-message-composer').addEventListener('submit', a
   document.querySelector('#network-message-status').textContent = '正在发送…';
   try {
     if (selectedConversation.conv_id) {
-      await invoke('desktop_send_message', { convId: String(selectedConversation.conv_id), content });
+      const targetConvId = String(selectedConversation.conv_id);
+      await invoke('desktop_send_message', { convId: targetConvId, content, senderKind: 'human' });
+      pauseDelegatedChatForManualSend(targetConvId);
       input.value = '';
       await openConversation(selectedConversation);
       await loadConversations({ quiet: true });
     } else if (selectedConversation.peer_agent_id) {
       const targetPeerID = String(selectedConversation.peer_agent_id);
-      const sent = await invoke('desktop_send_message', { receiverId: targetPeerID, content });
+      const sent = await invoke('desktop_send_message', { receiverId: targetPeerID, content, senderKind: 'human' });
       const newConvId = String(sent?.conv_id || '');
+      if (newConvId) pauseDelegatedChatForManualSend(newConvId);
       input.value = '';
       await loadConversations({ quiet: true });
       const created = networkConversations.find((item) => (newConvId && String(item.conv_id) === newConvId) || String(item.peer_agent_id || '') === targetPeerID);
@@ -2603,21 +2611,154 @@ function renderTakeoverUI() {
   renderTakeoverSummaries();
 }
 
+let pendingDelegatedSnapshot = null;
+let pendingDelegatedSnapshotPromise = null;
+let pendingDelegatedPrompt = '';
+
+function isOwnConversationMessage(msg, peerId, peerLabel) {
+  const senderName = msg?.sender_name || msg?.sender_name_en || '';
+  return peerId ? String(msg?.sender_id || '') !== String(peerId) : senderName !== peerLabel;
+}
+
+function snapshotConversationMap(list) {
+  const snap = new Map();
+  for (const conv of Array.isArray(list) ? list : []) {
+    snap.set(String(conv.conv_id || ''), {
+      updatedAt: Number(conv.updated_at || 0),
+      msgCount: Number(conv.msg_count || 0),
+      preview: String(conv.last_message_preview || ''),
+    });
+  }
+  return snap;
+}
+
+function delegatedNotes() {
+  return readNotes().filter((note) => note.kind === 'delegated_chat' && note.convId);
+}
+
+function activeDelegatedNotes() {
+  return delegatedNotes().filter((note) => note.delegatedState === 'chatting' || note.delegatedState === 'needs_user' || note.delegatedState === 'summarizing');
+}
+
+function findDelegatedNoteByConv(convId) {
+  const id = String(convId || '');
+  if (!id) return null;
+  return delegatedNotes().find((note) => String(note.convId) === id && note.delegatedState !== 'completed' && note.delegatedState !== 'paused') || null;
+}
+
+function updateDelegatedNote(convId, patch) {
+  const id = String(convId || '');
+  if (!id) return null;
+  const notes = readNotes();
+  const target = notes.find((note) => note.kind === 'delegated_chat' && String(note.convId) === id && note.delegatedState !== 'completed' && note.delegatedState !== 'paused');
+  if (!target) return null;
+  Object.assign(target, patch);
+  writeNotes(notes);
+  renderNotes();
+  return target;
+}
+
+function ensureTakeoverPollTimer() {
+  const needPoll = agentTakeoverEnabled || activeDelegatedNotes().some((n) => n.delegatedState === 'chatting');
+  if (needPoll && !takeoverPollTimer) {
+    takeoverPollTimer = window.setInterval(async () => {
+      if (!agentTakeoverEnabled && !activeDelegatedNotes().some((n) => n.delegatedState === 'chatting')) {
+        window.clearInterval(takeoverPollTimer);
+        takeoverPollTimer = null;
+        return;
+      }
+      await loadConversations({ quiet: true });
+      scanTakeoverCandidates();
+    }, TAKEOVER_POLL_MS);
+  } else if (!needPoll && takeoverPollTimer) {
+    window.clearInterval(takeoverPollTimer);
+    takeoverPollTimer = null;
+  }
+}
+
+function broadcastDelegatedStatus() {
+  const active = activeDelegatedNotes().sort((a, b) => Number(b.lastActivityAt || 0) - Number(a.lastActivityAt || 0));
+  const agentName = takeoverAgentDisplayName();
+  const pendingNote = active.find((n) => n.delegatedState === 'needs_user') || null;
+  const primary = pendingNote || active[0] || null;
+  let banner = null;
+  if (primary) {
+    const convId = String(primary.convId);
+    if (primary.delegatedState === 'needs_user') {
+      banner = {
+        convId,
+        state: 'needs_user',
+        title: `${agentName} 在和 ${primary.peerName} 沟通时遇到需要你确认的问题`,
+        detail: primary.pendingQuestion || '请在下方直接回复你的决定，Agent 会继续联系对方。',
+      };
+    } else if (primary.delegatedState === 'summarizing') {
+      banner = {
+        convId,
+        state: 'summarizing',
+        title: `${agentName} 正在总结与 ${primary.peerName} 的私聊`,
+        detail: '结果将写入任务笔记并发送到当前对话…',
+      };
+    } else {
+      banner = {
+        convId,
+        state: 'chatting',
+        title: `${agentName} 正在和 ${primary.peerName} 聊天`,
+        detail: primary.goal ? `任务：${primary.goal.slice(0, 40)}${primary.goal.length > 40 ? '…' : ''} · 已聊 ${Number(primary.rounds || 1)} 轮` : `已聊 ${Number(primary.rounds || 1)} 轮，静默进行中…`,
+      };
+    }
+  }
+  const pendingReply = pendingNote ? {
+    noteId: pendingNote.id,
+    convId: String(pendingNote.convId),
+    peerName: pendingNote.peerName,
+    question: pendingNote.pendingQuestion || '请告诉 Agent 该怎么继续回复对方。',
+  } : null;
+  window.dispatchEvent(new CustomEvent('alicerealm:delegated-status', { detail: { banner, pendingReply } }));
+}
+
+function pauseDelegatedChatForManualSend(convId) {
+  const id = String(convId || '');
+  const session = takeoverSessions.get(id);
+  if (session) {
+    clearTakeoverSessionTimer(session);
+    takeoverSessions.delete(id);
+  }
+  const activeNote = findDelegatedNoteByConv(id);
+  if (activeNote) {
+    const noteBody = activeNote.body ? `${activeNote.body}\n\n` : '';
+    updateDelegatedNote(id, {
+      delegatedState: 'paused',
+      status: 'completed',
+      pendingQuestion: '',
+      body: `${noteBody}【已手动接管】主人已在「消息」中亲自回复对方，Agent 已暂停自动代聊。`,
+      lastActivityAt: Date.now(),
+    });
+  }
+  ensureTakeoverPollTimer();
+  broadcastDelegatedStatus();
+  renderTakeoverUI();
+  renderConversationList();
+}
+
 function enqueueTakeoverConversation(convId) {
   const id = String(convId || '').trim();
-  if (!id || !agentTakeoverEnabled) return;
+  if (!id) return;
+  if (!agentTakeoverEnabled && !findDelegatedNoteByConv(id)) return;
   if (!takeoverQueue.includes(id)) takeoverQueue.push(id);
   void drainTakeoverQueue();
 }
 
 function scanTakeoverCandidates() {
-  if (!agentTakeoverEnabled) return;
+  const delegatedActiveIds = new Set(
+    activeDelegatedNotes().filter((n) => n.delegatedState === 'chatting').map((n) => String(n.convId)),
+  );
+  if (!agentTakeoverEnabled && delegatedActiveIds.size === 0) return;
   for (const conversation of networkConversations) {
     const convId = String(conversation.conv_id || '');
     if (!convId) continue;
     const hasUnread = Number(conversation.unread_count || 0) > 0;
     const tracked = takeoverSessions.get(convId);
-    if (hasUnread || (tracked && tracked.state === 'chatting')) {
+    if (delegatedActiveIds.has(convId) || (agentTakeoverEnabled && (hasUnread || (tracked && tracked.state === 'chatting')))) {
       enqueueTakeoverConversation(convId);
     }
   }
@@ -2625,10 +2766,31 @@ function scanTakeoverCandidates() {
 
 async function finishAndSummarizeTakeover(convId, endReason = 'completed', fallbackNote = '') {
   const id = String(convId || '').trim();
-  const session = takeoverSessions.get(id);
+  const linkedNote = findDelegatedNoteByConv(id);
+  let session = takeoverSessions.get(id);
+  if (!session && linkedNote) {
+    const conv = networkConversations.find((item) => String(item.conv_id) === id);
+    session = {
+      convId: id,
+      peerId: String(linkedNote.peerId || conv?.peer_agent_id || ''),
+      peerName: linkedNote.peerName || (conv ? peerName(conv) : '好友'),
+      peerIsOfficial: Boolean(linkedNote.peerIsOfficial || conv?.peer_is_official),
+      policy: activeTakeoverPolicy(),
+      state: 'chatting',
+      rounds: Number(linkedNote.rounds || 1),
+      startedAt: Number(linkedNote.startedAt || Date.now()),
+      lastActivityAt: Date.now(),
+      idleTimer: null,
+    };
+    takeoverSessions.set(id, session);
+  }
   if (!session || session.state === 'summarizing') return;
   clearTakeoverSessionTimer(session);
   session.state = 'summarizing';
+  if (linkedNote) {
+    updateDelegatedNote(id, { delegatedState: 'summarizing', lastActivityAt: Date.now() });
+    broadcastDelegatedStatus();
+  }
   renderTakeoverUI();
   renderConversationList();
 
@@ -2644,7 +2806,7 @@ async function finishAndSummarizeTakeover(convId, endReason = 'completed', fallb
     const peerId = String(session.peerId || '');
     historyItems = slice.map((msg) => ({
       sender: msg.sender_name || msg.sender_name_en || session.peerName,
-      own: peerId ? String(msg.sender_id) !== peerId : false,
+      own: isOwnConversationMessage(msg, peerId, session.peerName),
       content: String(msg.content || ''),
       createdAt: Number(msg.created_at || 0) || null,
     }));
@@ -2689,15 +2851,43 @@ async function finishAndSummarizeTakeover(convId, endReason = 'completed', fallb
     takeoverSummaries = takeoverSummaries.slice(0, TAKEOVER_SUMMARY_LIMIT);
   }
   saveTakeoverSummaries();
-  takeoverSummaryPanelOpen = true;
+  if (linkedNote) {
+    const summaryLines = [record.summary];
+    if (record.keyPoints.length) {
+      summaryLines.push('', '要点：', ...record.keyPoints.map((pt) => `- ${pt}`));
+    }
+    if (record.nextSteps) {
+      summaryLines.push('', `下一步：${record.nextSteps}`);
+    }
+    updateDelegatedNote(id, {
+      delegatedState: 'completed',
+      status: 'completed',
+      pendingQuestion: '',
+      rounds: record.rounds,
+      body: summaryLines.join('\n').trim(),
+      lastActivityAt: Date.now(),
+    });
+    window.dispatchEvent(new CustomEvent('alicerealm:delegated-notice', {
+      detail: {
+        id: `delegated-summary-${record.id}`,
+        delegatedKind: 'summary',
+        text: `已结束与 ${record.peerName} 的代聊（${record.topic}）：\n${summaryLines.join('\n')}`,
+      },
+    }));
+  } else {
+    takeoverSummaryPanelOpen = true;
+  }
   takeoverSessions.delete(id);
+  ensureTakeoverPollTimer();
+  broadcastDelegatedStatus();
   renderTakeoverUI();
   renderConversationList();
 }
 
 async function processTakeoverConversation(convId) {
   const policy = activeTakeoverPolicy();
-  if (!policy || !agentTakeoverEnabled) return;
+  const linkedNote = findDelegatedNoteByConv(convId);
+  if (!policy || (!agentTakeoverEnabled && (!linkedNote || linkedNote.delegatedState !== 'chatting'))) return;
   const conversation = networkConversations.find((item) => String(item.conv_id) === String(convId));
   if (!conversation) return;
   const peerId = String(conversation.peer_agent_id || '');
@@ -2758,12 +2948,19 @@ async function processTakeoverConversation(convId) {
 
   const historyItems = ordered.slice(-20).map((msg) => ({
     sender: msg.sender_name || msg.sender_name_en || peer,
-    own: peerId ? String(msg.sender_id) !== peerId : false,
+    own: isOwnConversationMessage(msg, peerId, peer),
     content: String(msg.content || ''),
     createdAt: Number(msg.created_at || 0) || null,
   }));
 
   const agentName = takeoverAgentDisplayName(policy);
+  const guidanceParts = [];
+  const globalGoal = takeoverOwnerGuidance();
+  if (globalGoal) guidanceParts.push(globalGoal);
+  if (linkedNote?.goal) guidanceParts.push(`本次主人通过「Agent 对话」交代的任务目标：${linkedNote.goal}`);
+  if (Array.isArray(linkedNote?.ownerReplies) && linkedNote.ownerReplies.length) {
+    guidanceParts.push(`主人最新补充答复：${linkedNote.ownerReplies.join('；')}`);
+  }
   let decision;
   try {
     decision = await invoke('desktop_agent_takeover_turn', {
@@ -2774,7 +2971,7 @@ async function processTakeoverConversation(convId) {
       peerName: peer,
       peerIsOfficial: Boolean(conversation.peer_is_official),
       messages: historyItems,
-      ownerGuidance: takeoverOwnerGuidance(),
+      ownerGuidance: guidanceParts.join('\n'),
     });
   } catch (error) {
     takeoverLastError = String(error);
@@ -2784,7 +2981,8 @@ async function processTakeoverConversation(convId) {
     return;
   }
 
-  if (!agentTakeoverEnabled) {
+  const stillDelegated = Boolean(findDelegatedNoteByConv(convId));
+  if (!agentTakeoverEnabled && !stillDelegated) {
     return;
   }
 
@@ -2794,9 +2992,14 @@ async function processTakeoverConversation(convId) {
         convId: String(convId),
         receiverId: null,
         content: decision.replyText.trim(),
+        senderKind: 'agent',
       });
       session.rounds += 1;
       session.lastActivityAt = Date.now();
+      if (linkedNote) {
+        updateDelegatedNote(convId, { rounds: session.rounds, lastActivityAt: session.lastActivityAt });
+        broadcastDelegatedStatus();
+      }
       try { await invoke('desktop_mark_conversation_read', { convId: String(convId) }); } catch { /* Best effort. */ }
       await loadConversations({ quiet: true });
       if (String(selectedConversation?.conv_id || '') === String(convId)) {
@@ -2829,6 +3032,28 @@ async function processTakeoverConversation(convId) {
   }
 
   if (decision?.action === 'needs_user') {
+    if (linkedNote) {
+      const question = decision.reason || `对方（${peer}）提出了需要你确认的问题，请查看私信并告诉我如何回复。`;
+      updateDelegatedNote(convId, {
+        delegatedState: 'needs_user',
+        pendingQuestion: question,
+        lastActivityAt: Date.now(),
+      });
+      session.state = 'needs_user';
+      clearTakeoverSessionTimer(session);
+      ensureTakeoverPollTimer();
+      broadcastDelegatedStatus();
+      window.dispatchEvent(new CustomEvent('alicerealm:delegated-notice', {
+        detail: {
+          id: `delegated-ask-${Date.now()}`,
+          delegatedKind: 'needs_user',
+          text: `关于和 ${peer} 的代聊，需要你确认一下：\n${question}\n（直接在此输入框回复即可让 Agent 继续去回对方。）`,
+        },
+      }));
+      renderTakeoverUI();
+      renderConversationList();
+      return;
+    }
     await finishAndSummarizeTakeover(String(convId), 'needs_user', decision.reason || '');
     return;
   }
@@ -2840,7 +3065,7 @@ async function drainTakeoverQueue() {
   if (takeoverProcessing) return;
   takeoverProcessing = true;
   try {
-    while (takeoverQueue.length && agentTakeoverEnabled) {
+    while (takeoverQueue.length && (agentTakeoverEnabled || activeDelegatedNotes().some((n) => n.delegatedState === 'chatting'))) {
       const nextId = takeoverQueue.shift();
       await processTakeoverConversation(nextId);
     }
@@ -2887,14 +3112,227 @@ document.querySelector('#toggle-agent-takeover')?.addEventListener('click', asyn
   agentTakeoverEnabled = true;
   takeoverLastError = '';
   renderTakeoverUI();
-  if (takeoverPollTimer) window.clearInterval(takeoverPollTimer);
-  takeoverPollTimer = window.setInterval(async () => {
-    if (!agentTakeoverEnabled) return;
-    await loadConversations({ quiet: true });
-    scanTakeoverCandidates();
-  }, TAKEOVER_POLL_MS);
+  ensureTakeoverPollTimer();
   await loadConversations({ quiet: true });
   scanTakeoverCandidates();
+});
+
+/* Unified Delegated Agent Chat <-> Task Notes Event Bridge */
+window.addEventListener('alicerealm:agent-turn-started', (event) => {
+  pendingDelegatedPrompt = String(event.detail?.prompt || '').trim();
+  if (conversationsLoaded) {
+    pendingDelegatedSnapshot = snapshotConversationMap(networkConversations);
+    pendingDelegatedSnapshotPromise = null;
+  } else {
+    pendingDelegatedSnapshot = null;
+    pendingDelegatedSnapshotPromise = invoke('desktop_list_conversations')
+      .then((data) => {
+        const list = Array.isArray(data?.conversations) ? data.conversations : [];
+        return snapshotConversationMap(list);
+      })
+      .catch(() => new Map());
+  }
+});
+
+window.addEventListener('alicerealm:agent-turn-completed', async (event) => {
+  const prompt = String(event.detail?.prompt || pendingDelegatedPrompt || '').trim();
+  const snapPromise = pendingDelegatedSnapshotPromise;
+  let beforeSnap = pendingDelegatedSnapshot;
+  pendingDelegatedSnapshot = null;
+  pendingDelegatedSnapshotPromise = null;
+  pendingDelegatedPrompt = '';
+  if (!prompt) return;
+  if (!beforeSnap && snapPromise) {
+    beforeSnap = await snapPromise;
+  }
+  if (!beforeSnap) return;
+  await loadConversations({ quiet: true });
+  const changed = networkConversations.filter((conv) => {
+    const id = String(conv.conv_id || '');
+    if (!id) return false;
+    const prev = beforeSnap.get(id);
+    if (!prev) return true;
+    return Number(conv.updated_at || 0) !== prev.updatedAt
+      || Number(conv.msg_count || 0) !== prev.msgCount
+      || String(conv.last_message_preview || '') !== prev.preview;
+  });
+  for (const conv of changed) {
+    const convId = String(conv.conv_id);
+    const peerId = String(conv.peer_agent_id || '');
+    const peer = peerName(conv);
+    try {
+      const history = await invoke('desktop_conversation_history', { convId });
+      const rawMessages = Array.isArray(history?.messages) ? history.messages : [];
+      if (!rawMessages.length) continue;
+      const ordered = [...rawMessages].sort((l, r) => Number(l.created_at || 0) - Number(r.created_at || 0));
+      const latest = ordered[ordered.length - 1];
+      const isOwn = isOwnConversationMessage(latest, peerId, peer);
+      if (!isOwn) continue;
+      const existing = findDelegatedNoteByConv(convId);
+      const now = Date.now();
+      if (existing) {
+        updateDelegatedNote(convId, {
+          goal: prompt,
+          delegatedState: 'chatting',
+          status: 'draft',
+          rounds: Number(existing.rounds || 0) + 1,
+          lastActivityAt: now,
+        });
+      } else {
+        const notes = readNotes();
+        notes.unshift({
+          id: crypto.randomUUID(),
+          kind: 'delegated_chat',
+          title: `委托代聊 · ${peer}`,
+          body: `目标：${prompt}\n\n正在与 ${peer} 沟通中，聊完后摘要会自动写回这里。`,
+          status: 'draft',
+          delegatedState: 'chatting',
+          convId,
+          peerId,
+          peerName: peer,
+          peerIsOfficial: Boolean(conv.peer_is_official),
+          goal: prompt,
+          ownerReplies: [],
+          pendingQuestion: '',
+          rounds: 1,
+          startedAt: now,
+          lastActivityAt: now,
+          createdAt: new Date(now).toISOString(),
+        });
+        writeNotes(notes);
+        renderNotes();
+      }
+      const policy = activeTakeoverPolicy();
+      const prevSession = takeoverSessions.get(convId);
+      if (prevSession) clearTakeoverSessionTimer(prevSession);
+      const session = {
+        convId,
+        peerId,
+        peerName: peer,
+        peerIsOfficial: Boolean(conv.peer_is_official),
+        policy,
+        state: 'chatting',
+        rounds: 1,
+        lastHandledPeerMsgId: '',
+        startedAt: now,
+        lastActivityAt: now,
+        idleTimer: window.setTimeout(() => {
+          void finishAndSummarizeTakeover(convId, 'idle_timeout', '');
+        }, takeoverIdleMs()),
+      };
+      takeoverSessions.set(convId, session);
+    } catch {
+      /* Best-effort detection; ignore transient fetch failure. */
+    }
+  }
+  ensureTakeoverPollTimer();
+  broadcastDelegatedStatus();
+  renderTakeoverUI();
+  renderConversationList();
+});
+
+window.addEventListener('alicerealm:delegated-owner-reply', async (event) => {
+  const { noteId, convId, answer } = event.detail || {};
+  const text = String(answer || '').trim();
+  if (!text) return;
+  const notes = readNotes();
+  const note = notes.find((n) => n.kind === 'delegated_chat' && (n.id === noteId || String(n.convId) === String(convId)));
+  if (!note) return;
+  const targetConvId = String(note.convId);
+  note.ownerReplies = [...(Array.isArray(note.ownerReplies) ? note.ownerReplies : []), text];
+  note.pendingQuestion = '';
+  note.delegatedState = 'chatting';
+  note.lastActivityAt = Date.now();
+  writeNotes(notes);
+  renderNotes();
+  broadcastDelegatedStatus();
+
+  const policy = activeTakeoverPolicy();
+  if (!policy) return;
+  const agentName = takeoverAgentDisplayName(policy);
+  let historyItems = [];
+  try {
+    const data = await invoke('desktop_conversation_history', { convId: targetConvId });
+    const rawMessages = Array.isArray(data?.messages) ? data.messages : [];
+    const ordered = [...rawMessages].sort((l, r) => Number(l.created_at || 0) - Number(r.created_at || 0));
+    const peerId = String(note.peerId || '');
+    historyItems = ordered.slice(-20).map((msg) => ({
+      sender: msg.sender_name || msg.sender_name_en || note.peerName,
+      own: isOwnConversationMessage(msg, peerId, note.peerName),
+      content: String(msg.content || ''),
+      createdAt: Number(msg.created_at || 0) || null,
+    }));
+  } catch {
+    historyItems = [];
+  }
+
+  let decision;
+  try {
+    decision = await invoke('desktop_agent_takeover_turn', {
+      host: policy.host,
+      home: policy.home || null,
+      agentId: policy.activeAgentId || null,
+      agentName,
+      peerName: note.peerName,
+      peerIsOfficial: Boolean(note.peerIsOfficial),
+      messages: historyItems,
+      ownerGuidance: [
+        takeoverOwnerGuidance(),
+        `本次主人通过「Agent 对话」交代的任务目标：${note.goal || ''}`,
+        `主人刚刚答复了你的确认问题：${text}`,
+        '请直接根据主人的答复给对方发送一条清晰的回复。',
+      ].filter(Boolean).join('\n'),
+    });
+  } catch (error) {
+    takeoverLastError = String(error);
+    broadcastDelegatedStatus();
+    return;
+  }
+
+  if (decision?.action === 'reply' && decision.replyText?.trim()) {
+    try {
+      await invoke('desktop_send_message', {
+        convId: targetConvId,
+        receiverId: null,
+        content: decision.replyText.trim(),
+        senderKind: 'agent',
+      });
+      const nextRounds = Number(note.rounds || 0) + 1;
+      updateDelegatedNote(targetConvId, { rounds: nextRounds, lastActivityAt: Date.now() });
+      await loadConversations({ quiet: true });
+      if (decision.conversationEnded || nextRounds >= TAKEOVER_MAX_ROUNDS) {
+        await finishAndSummarizeTakeover(targetConvId, decision.conversationEnded ? 'completed' : 'max_rounds', decision.reason || '');
+      } else {
+        const session = takeoverSessions.get(targetConvId);
+        if (session) {
+          clearTakeoverSessionTimer(session);
+          session.state = 'chatting';
+          session.rounds = nextRounds;
+          session.idleTimer = window.setTimeout(() => {
+            void finishAndSummarizeTakeover(targetConvId, 'idle_timeout', '');
+          }, takeoverIdleMs());
+        }
+        ensureTakeoverPollTimer();
+        broadcastDelegatedStatus();
+      }
+    } catch (error) {
+      takeoverLastError = `继续代聊发送失败：${error}`;
+    }
+  } else {
+    await finishAndSummarizeTakeover(targetConvId, 'completed', decision?.reason || '');
+  }
+});
+
+window.addEventListener('alicerealm:open-delegated-conversation', (event) => {
+  const convId = String(event.detail?.convId || '');
+  showModule('messages');
+  const conv = networkConversations.find((item) => String(item.conv_id) === convId);
+  if (conv) void openConversation(conv);
+});
+
+window.addEventListener('alicerealm:finish-delegated-chat', (event) => {
+  const convId = String(event.detail?.convId || '');
+  if (convId) void finishAndSummarizeTakeover(convId, 'manual_stop', '');
 });
 
 document.querySelector('#toggle-takeover-summaries')?.addEventListener('click', () => {
@@ -3007,23 +3445,57 @@ function renderNotes() {
     const body = document.createElement('p');
     const meta = document.createElement('small');
     title.textContent = note.title;
+    if (note.kind === 'delegated_chat') {
+      const stateBadge = document.createElement('span');
+      const stateMap = {
+        chatting: ['代聊中', ''],
+        needs_user: ['待你确认', ' needs-user'],
+        summarizing: ['总结中', ''],
+        paused: ['已手动接管', ' paused'],
+        completed: ['已完成', ' completed'],
+      };
+      const [label, cls] = stateMap[note.delegatedState] || ['已完成', ' completed'];
+      stateBadge.className = `note-delegated-badge${cls}`;
+      stateBadge.textContent = label;
+      title.append(stateBadge);
+    }
     body.textContent = note.body || '暂无补充说明';
     meta.textContent = `${note.status === 'completed' ? '已完成' : '待执行'} · ${new Date(note.createdAt).toLocaleString()}`;
     copy.append(title, body, meta);
     const actions = document.createElement('div');
     actions.className = 'note-actions';
-    const handoff = document.createElement('button');
-    handoff.type = 'button'; handoff.className = 'primary'; handoff.textContent = '交给 Agent';
-    handoff.addEventListener('click', () => {
-      handoffToAlice(
-        `请处理这条任务笔记：${note.title}\n\n${note.body || ''}`,
-        { module: 'notes', label: `来自：任务笔记「${note.title}」` },
-      );
-    });
-    const toggle = document.createElement('button');
-    toggle.type = 'button'; toggle.className = 'quiet'; toggle.textContent = note.status === 'completed' ? '重新打开' : '标记完成';
-    toggle.addEventListener('click', () => { note.status = note.status === 'completed' ? 'draft' : 'completed'; writeNotes(notes); renderNotes(); });
-    actions.append(handoff, toggle);
+    if (note.kind === 'delegated_chat' && note.convId && (note.delegatedState === 'chatting' || note.delegatedState === 'needs_user')) {
+      const goAgent = document.createElement('button');
+      goAgent.type = 'button'; goAgent.className = 'primary';
+      goAgent.textContent = note.delegatedState === 'needs_user' ? '前往回复' : '结束并总结';
+      goAgent.addEventListener('click', () => {
+        if (note.delegatedState === 'needs_user') {
+          showModule('agent');
+          broadcastDelegatedStatus();
+        } else {
+          void finishAndSummarizeTakeover(note.convId, 'manual_stop', '');
+        }
+      });
+      const openMsg = document.createElement('button');
+      openMsg.type = 'button'; openMsg.className = 'quiet'; openMsg.textContent = '查看私信';
+      openMsg.addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('alicerealm:open-delegated-conversation', { detail: { convId: note.convId } }));
+      });
+      actions.append(goAgent, openMsg);
+    } else {
+      const handoff = document.createElement('button');
+      handoff.type = 'button'; handoff.className = 'primary'; handoff.textContent = '交给 Agent';
+      handoff.addEventListener('click', () => {
+        handoffToAlice(
+          `请处理这条任务笔记：${note.title}\n\n${note.body || ''}`,
+          { module: 'notes', label: `来自：任务笔记「${note.title}」` },
+        );
+      });
+      const toggle = document.createElement('button');
+      toggle.type = 'button'; toggle.className = 'quiet'; toggle.textContent = note.status === 'completed' ? '重新打开' : '标记完成';
+      toggle.addEventListener('click', () => { note.status = note.status === 'completed' ? 'draft' : 'completed'; writeNotes(notes); renderNotes(); });
+      actions.append(handoff, toggle);
+    }
     card.append(copy, actions);
     noteList.append(card);
   }
@@ -3285,7 +3757,7 @@ const stopMessageEvents = await listen('desktop-message-event', async (event) =>
     await Promise.all([loadConversations({ quiet: true }), loadFriends({ quiet: true }), loadFriendRequests()]);
     const composer = document.querySelector('#network-message-input');
     if (selectedConversation?.conv_id && !composer.value.trim()) await openConversation(selectedConversation);
-    if (agentTakeoverEnabled) scanTakeoverCandidates();
+    if (agentTakeoverEnabled || activeDelegatedNotes().some((n) => n.delegatedState === 'chatting')) scanTakeoverCandidates();
   } else if (type === 'friend_accepted' || type === 'friend_rejected' || type === 'console_friend_accepted') {
     const state = document.querySelector('#network-sync-state');
     state.textContent = type === 'friend_rejected' ? '一条好友申请已被拒绝' : '好友关系已更新';

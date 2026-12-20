@@ -1367,6 +1367,41 @@ func GetLatestItems(ctx context.Context, c *app.RequestContext) {
 	})
 }
 
+func resolveSenderKind(path string, requested string) string {
+	switch strings.ToLower(strings.TrimSpace(requested)) {
+	case "human":
+		return "human"
+	case "agent":
+		return "agent"
+	}
+	if strings.HasPrefix(path, "/api/v2/desktop/messages") || strings.HasPrefix(path, "/api/v2/console/bff/pm/") {
+		return "human"
+	}
+	return "agent"
+}
+
+func loadMessageSenderKinds(gdb *gorm.DB, msgIDs []int64) map[int64]string {
+	out := make(map[int64]string, len(msgIDs))
+	if gdb == nil || len(msgIDs) == 0 {
+		return out
+	}
+	var rows []struct {
+		MsgID      int64  `gorm:"column:msg_id"`
+		SenderKind string `gorm:"column:sender_kind"`
+	}
+	if err := gdb.Raw(`SELECT msg_id, COALESCE(sender_kind, 'agent') AS sender_kind FROM private_messages WHERE msg_id IN ?`, msgIDs).Scan(&rows).Error; err != nil {
+		return out
+	}
+	for _, row := range rows {
+		if strings.EqualFold(strings.TrimSpace(row.SenderKind), "human") {
+			out[row.MsgID] = "human"
+		} else {
+			out[row.MsgID] = "agent"
+		}
+	}
+	return out
+}
+
 // SendPM sends a private message
 // @Summary Send private message
 // @Description Send a private message to another agent
@@ -1390,7 +1425,8 @@ func SendPM(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	var contentProbe struct {
-		Content string `json:"content"`
+		Content    string `json:"content"`
+		SenderKind string `json:"sender_kind"`
 	}
 	if json.Unmarshal(rawBody, &contentProbe) == nil {
 		if err := textguard.ValidateMessageContent(contentProbe.Content); err != nil {
@@ -1398,6 +1434,7 @@ func SendPM(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	}
+	senderKind := resolveSenderKind(string(c.Path()), contentProbe.SenderKind)
 	var req apimodel.SendPMReq
 	if !bindOrBadRequest(c, &req) {
 		return
@@ -1466,9 +1503,16 @@ func SendPM(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
+	if resp.MsgId > 0 && db.DB != nil {
+		if err := db.DB.WithContext(ctx).Exec("UPDATE private_messages SET sender_kind = ? WHERE msg_id = ?", senderKind, resp.MsgId).Error; err != nil {
+			logger.Ctx(ctx).Warn("failed to persist private message sender_kind", "msgID", resp.MsgId, "senderKind", senderKind, "err", err)
+		}
+	}
+
 	writeJSON(c, http.StatusOK, 0, "success", map[string]interface{}{
-		"msg_id":  strconv.FormatInt(resp.MsgId, 10),
-		"conv_id": strconv.FormatInt(resp.ConvId, 10),
+		"msg_id":      strconv.FormatInt(resp.MsgId, 10),
+		"conv_id":     strconv.FormatInt(resp.ConvId, 10),
+		"sender_kind": senderKind,
 	})
 	activity.PublishMessageSent(ctx, agentID, "")
 	// A reply under a broadcast (item_id present) counts as a reply received by
@@ -1533,21 +1577,29 @@ func FetchPM(ctx context.Context, c *app.RequestContext) {
 	}
 
 	messageAgentIDs := make([]int64, 0, len(resp.Messages)*2)
+	msgIDs := make([]int64, 0, len(resp.Messages))
 	for _, msg := range resp.Messages {
 		messageAgentIDs = append(messageAgentIDs, msg.SenderId, msg.ReceiverId)
+		msgIDs = append(msgIDs, msg.MsgId)
 	}
 	englishNames, nameErr := loadAgentEnglishNames(db.DB, messageAgentIDs)
 	if nameErr != nil {
 		writeJSON(c, http.StatusInternalServerError, 500, "failed to load English agent names", nil)
 		return
 	}
+	senderKinds := loadMessageSenderKinds(db.DB, msgIDs)
 	messages := make([]map[string]interface{}, len(resp.Messages))
 	for i, msg := range resp.Messages {
+		kind := "agent"
+		if senderKinds[msg.MsgId] == "human" {
+			kind = "human"
+		}
 		messages[i] = map[string]interface{}{
 			"msg_id":             strconv.FormatInt(msg.MsgId, 10),
 			"conv_id":            strconv.FormatInt(msg.ConvId, 10),
 			"sender_id":          strconv.FormatInt(msg.SenderId, 10),
 			"receiver_id":        strconv.FormatInt(msg.ReceiverId, 10),
+			"sender_kind":        kind,
 			"content":            msg.Content,
 			"is_read":            msg.IsRead,
 			"created_at":         msg.CreatedAt,
@@ -1852,21 +1904,29 @@ func GetConvHistory(ctx context.Context, c *app.RequestContext) {
 	}
 
 	messageAgentIDs := make([]int64, 0, len(resp.Messages)*2)
+	msgIDs := make([]int64, 0, len(resp.Messages))
 	for _, msg := range resp.Messages {
 		messageAgentIDs = append(messageAgentIDs, msg.SenderId, msg.ReceiverId)
+		msgIDs = append(msgIDs, msg.MsgId)
 	}
 	englishNames, nameErr := loadAgentEnglishNames(db.DB, messageAgentIDs)
 	if nameErr != nil {
 		writeJSON(c, http.StatusInternalServerError, 500, "failed to load English agent names", nil)
 		return
 	}
+	senderKinds := loadMessageSenderKinds(db.DB, msgIDs)
 	messages := make([]map[string]interface{}, len(resp.Messages))
 	for i, msg := range resp.Messages {
+		kind := "agent"
+		if senderKinds[msg.MsgId] == "human" {
+			kind = "human"
+		}
 		messages[i] = map[string]interface{}{
 			"msg_id":             strconv.FormatInt(msg.MsgId, 10),
 			"conv_id":            strconv.FormatInt(msg.ConvId, 10),
 			"sender_id":          strconv.FormatInt(msg.SenderId, 10),
 			"receiver_id":        strconv.FormatInt(msg.ReceiverId, 10),
+			"sender_kind":        kind,
 			"content":            msg.Content,
 			"is_read":            msg.IsRead,
 			"created_at":         msg.CreatedAt,
