@@ -65,6 +65,7 @@ type PrivateMessage struct {
 	CreatedAt    int64  `gorm:"column:created_at;not null"`
 	SenderName   string `gorm:"column:sender_name;type:varchar(100);not null;default:''"`
 	ReceiverName string `gorm:"column:receiver_name;type:varchar(100);not null;default:''"`
+	SenderKind   string `gorm:"column:sender_kind;type:varchar(16);not null;default:'agent'"`
 }
 
 type ConversationTopicEvent struct {

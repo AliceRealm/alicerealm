@@ -35,12 +35,20 @@ pub async fn desktop_conversation_history(
     .await
 }
 
+fn validate_sender_kind(value: &str) -> Result<(), String> {
+    if !matches!(value, "human" | "agent") {
+        return Err("发送者身份类型无效".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn desktop_send_message(
     api: State<'_, DesktopApiClient>,
     conv_id: Option<String>,
     receiver_id: Option<String>,
     content: String,
+    sender_kind: Option<String>,
 ) -> Result<Value, String> {
     let conv_id = conv_id.unwrap_or_default().trim().to_string();
     let receiver_id = receiver_id.unwrap_or_default().trim().to_string();
@@ -58,6 +66,14 @@ pub async fn desktop_send_message(
     } else {
         validate_id(&receiver_id, "好友 Agent ID")?;
         body.insert("receiver_id".into(), Value::String(receiver_id));
+    }
+    if let Some(kind) = sender_kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        validate_sender_kind(kind)?;
+        body.insert("sender_kind".into(), Value::String(kind.to_string()));
     }
     body.insert("content".into(), Value::String(content));
     api.post("/api/v2/desktop/messages", Value::Object(body))
@@ -221,5 +237,14 @@ mod tests {
         assert_eq!(MAX_REASON_CHARS, 200);
         assert_eq!(MAX_FRIEND_QUERY_CHARS, 200);
         assert_eq!(MAX_GREETING_CHARS, 2_000);
+    }
+
+    #[test]
+    fn accepts_only_human_or_agent_sender_kind() {
+        assert!(validate_sender_kind("human").is_ok());
+        assert!(validate_sender_kind("agent").is_ok());
+        for invalid in ["", "bot", "HUMAN", "system"] {
+            assert!(validate_sender_kind(invalid).is_err());
+        }
     }
 }

@@ -572,6 +572,114 @@ h2 {
   background: var(--warning-soft);
 }
 
+.agent-delegated-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.agent-delegated-banner.needs-user {
+  border-bottom-color: var(--warning-border);
+  background: var(--warning-soft);
+}
+
+.agent-delegated-copy {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-delegated-copy strong {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.agent-delegated-copy span {
+  color: var(--text-secondary);
+}
+
+.agent-delegated-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-delegated-reply-bar {
+  margin: 0 20px 8px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
+}
+
+.agent-delegated-reply-copy {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.agent-delegated-reply-copy strong {
+  font-weight: 650;
+}
+
+.message.delegated-notice,
+.message.delegated-summary {
+  align-self: flex-start;
+  max-width: min(86%, 760px);
+  border-radius: var(--radius-lg);
+  font-size: 13.5px;
+}
+
+.message.delegated-notice {
+  border: 1px solid var(--warning-border);
+  color: var(--text-primary);
+  background: var(--warning-soft);
+}
+
+.message.delegated-summary {
+  border: 1px solid var(--accent-border);
+  color: var(--text-primary);
+  background: var(--accent-soft);
+}
+
+.message.delegated-notice::before,
+.message.delegated-summary::before {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.message.delegated-notice::before {
+  content: "委托代聊 · 需要你确认";
+  color: var(--warning);
+}
+
+.message.delegated-summary::before {
+  content: "委托代聊 · 已完成总结";
+  color: var(--accent);
+}
+
 .message.streaming::after {
   content: "";
   display: inline-block;

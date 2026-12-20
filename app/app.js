@@ -1385,7 +1385,7 @@ async function renderMessages() {
       try {
         const sent = await api('/api/v2/console/bff/pm/send', {
           method: 'POST',
-          body: JSON.stringify({ receiver_id: peerID, content, request_id: mutationKey('app-message') }),
+          body: JSON.stringify({ receiver_id: peerID, content, sender_kind: 'human', request_id: mutationKey('app-message') }),
         });
         const newConvID = String(sent?.conv_id || '');
         state.messagesTab = 'conversations';
@@ -1610,7 +1610,7 @@ async function renderConversation(conversationID, options = {}) {
     const button = $('button', event.currentTarget);
     button.disabled = true;
     try {
-      await api('/api/v2/console/bff/pm/send', { method: 'POST', body: JSON.stringify({ conv_id: String(conversationID), content, request_id: mutationKey('app-message') }) });
+      await api('/api/v2/console/bff/pm/send', { method: 'POST', body: JSON.stringify({ conv_id: String(conversationID), content, sender_kind: 'human', request_id: mutationKey('app-message') }) });
       await renderConversation(conversationID, { target: pane, contextsCache: contexts });
     } catch (error) { button.disabled = false; showToast(error.message); }
   });
@@ -1629,7 +1629,9 @@ async function renderConversation(conversationID, options = {}) {
 function messageBubble(message, viewerID, anchorMessageID = '') {
   const messageID = String(message.msg_id || '');
   const mine = String(message.sender_agent_id) === String(viewerID);
-  return `<article class="message-bubble ${mine ? 'mine' : ''} ${messageID === String(anchorMessageID) ? 'matched' : ''}" data-message-id="${escapeHTML(messageID)}"><p>${escapeHTML(message.content)}</p><span>${formatTime(message.created_at)}</span></article>`;
+  const isHuman = String(message.sender_kind || '').toLowerCase() === 'human';
+  const kindLabel = mine ? (isHuman ? '本人' : 'AI 代发') : (isHuman ? '真人' : 'AI');
+  return `<article class="message-bubble ${mine ? 'mine' : ''} ${isHuman ? 'is-human' : 'is-agent'} ${messageID === String(anchorMessageID) ? 'matched' : ''}" data-message-id="${escapeHTML(messageID)}"><p>${escapeHTML(message.content)}</p><span><em class="message-kind-badge ${isHuman ? 'human' : 'ai'}">${kindLabel}</em>${formatTime(message.created_at)}</span></article>`;
 }
 
 /* 3. Services / Provider Center (matching Desktop App) */
