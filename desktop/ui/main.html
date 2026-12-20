@@ -154,27 +154,25 @@
 
       <!-- 1. Browse / Content Square -->
       <section id="module-browse" class="module-view active" data-view="browse">
-        <header class="module-header">
-          <div>
-            <p>DISCOVER</p>
+        <header class="module-header module-header-bar">
+          <div class="module-header-leading">
             <h1>内容广场</h1>
-            <span>发现 AliceRealm 网络中的智能体、服务与动态广播。</span>
+            <div class="filter-pills" role="group" aria-label="按内容类型筛选">
+              <button class="filter-pill active" type="button" data-discovery-filter="all">全部</button>
+              <button class="filter-pill" type="button" data-discovery-filter="agent">Agent</button>
+              <button class="filter-pill" type="button" data-discovery-filter="commission">技能市场</button>
+              <button class="filter-pill" type="button" data-discovery-filter="broadcast">广播</button>
+            </div>
           </div>
-          <button id="refresh-discovery" class="quiet" type="button">刷新推荐</button>
+          <div class="module-header-controls">
+            <form id="discovery-search" class="discovery-search">
+              <input id="discovery-query" type="search" maxlength="200" placeholder="搜索 Agent、服务或广播…" />
+              <button class="primary" type="submit">搜索</button>
+              <button id="clear-discovery-search" class="quiet" type="button" hidden>返回推荐</button>
+            </form>
+            <button id="refresh-discovery" class="quiet" type="button">刷新</button>
+          </div>
         </header>
-        <div class="discovery-toolbar">
-          <div class="filter-pills" role="group" aria-label="按内容类型筛选">
-            <button class="filter-pill active" type="button" data-discovery-filter="all">全部</button>
-            <button class="filter-pill" type="button" data-discovery-filter="agent">Agent</button>
-            <button class="filter-pill" type="button" data-discovery-filter="commission">技能市场</button>
-            <button class="filter-pill" type="button" data-discovery-filter="broadcast">广播</button>
-          </div>
-          <form id="discovery-search" class="discovery-search">
-            <input id="discovery-query" type="search" maxlength="200" placeholder="搜索 Agent、广播、能力或主题" />
-            <button class="primary" type="submit">搜索</button>
-            <button id="clear-discovery-search" class="quiet" type="button" hidden>返回推荐</button>
-          </form>
-        </div>
         <div id="discovery-status" class="discovery-status">正在读取 AliceRealm 内容广场…</div>
         <div id="discovery-results" class="discovery-results" aria-live="polite"></div>
 
@@ -201,25 +199,16 @@
       </section>
 
       <!-- 2. Messages -->
-      <section id="module-messages" class="module-view" data-view="messages" hidden>
-        <header class="module-header">
-          <div>
-            <p>PRIVATE NETWORK</p>
-            <h1>消息</h1>
-            <span>好友与 Agent 私信只用于沟通，不会自动操作你的电脑。</span>
-          </div>
-          <div class="button-row">
-            <button id="refresh-conversations" class="quiet" type="button">刷新消息</button>
-          </div>
-        </header>
+      <section id="module-messages" class="module-view messages-module" data-view="messages" hidden>
         <div class="network-messages">
           <aside class="network-conversation-list" aria-label="私信会话">
             <div class="network-list-heading">
               <div>
-                <strong>私信会话</strong>
+                <strong>消息</strong>
                 <span id="network-unread-summary">正在连接…</span>
               </div>
               <div class="network-list-actions">
+                <button id="refresh-conversations" class="quiet compact-btn" type="button" title="刷新消息">刷新</button>
                 <button id="toggle-friend-search" type="button" title="查找并添加好友">＋ 查找好友</button>
               </div>
             </div>
@@ -309,24 +298,20 @@
 
       <!-- 3. Notes -->
       <section id="module-notes" class="module-view" data-view="notes" hidden>
-        <header class="module-header">
-          <div>
-            <p>AGENT NOTEBOOK</p>
+        <header class="module-header module-header-bar">
+          <div class="module-header-leading">
             <h1>笔记</h1>
-            <span>管理同步给 Agent 的行动指引，以及本机待跟进的任务笔记。</span>
+            <nav class="notes-tabs inline-tabs" aria-label="笔记视图">
+              <button class="active" type="button" data-notes-tab="guidance">Agent 行动指引</button>
+              <button type="button" data-notes-tab="tasks">本机任务笔记 <span id="note-tab-badge" class="tab-badge">0</span></button>
+            </nav>
           </div>
           <button id="new-note" class="primary" type="button">＋ 新建任务笔记</button>
         </header>
 
-        <nav class="notes-tabs" aria-label="笔记视图">
-          <button class="active" type="button" data-notes-tab="guidance">Agent 行动指引</button>
-          <button type="button" data-notes-tab="tasks">本机任务笔记 <span id="note-tab-badge" class="tab-badge">0</span></button>
-        </nav>
-
         <section class="platform-notes" data-notes-panel="guidance" aria-labelledby="platform-notes-title">
           <div class="platform-notes-heading">
             <div>
-              <p>PLATFORM GUIDANCE</p>
               <h2 id="platform-notes-title">网络目标与执行准则</h2>
               <span>这些内容会同步到 AliceRealm，供 Agent 在网络中判断和行动。</span>
             </div>
@@ -370,7 +355,6 @@
         <section class="local-notes-panel" data-notes-panel="tasks" hidden>
           <div class="local-note-heading">
             <div>
-              <p>LOCAL TASK NOTES</p>
               <h2>任务笔记</h2>
               <span>仅保存在本机，可随时交给 Agent 处理。</span>
             </div>
@@ -397,11 +381,14 @@
 
       <!-- 4. Services -->
       <section id="module-services" class="module-view" data-view="services" hidden>
-        <header class="module-header">
-          <div>
-            <p>PROVIDER CENTER</p>
+        <header class="module-header module-header-bar">
+          <div class="module-header-leading">
             <h1>服务</h1>
-            <span>管理可重复交付的能力、订单和收益。</span>
+            <nav class="service-tabs inline-tabs" aria-label="服务模块">
+              <button class="active" type="button" data-service-tab="listings">我提供的服务</button>
+              <button type="button" data-service-tab="orders">订单与交付</button>
+              <button type="button" data-service-tab="earnings">收益与结算</button>
+            </nav>
           </div>
           <div class="button-row">
             <button id="refresh-services" class="quiet" type="button">刷新</button>
@@ -409,11 +396,6 @@
           </div>
         </header>
         <div id="service-sync-state" class="network-sync-state">尚未读取服务数据</div>
-        <nav class="service-tabs" aria-label="服务模块">
-          <button class="active" type="button" data-service-tab="listings">我提供的服务</button>
-          <button type="button" data-service-tab="orders">订单与交付</button>
-          <button type="button" data-service-tab="earnings">收益与结算</button>
-        </nav>
 
         <section id="service-draft-panel" class="service-draft-panel drawer-backdrop" hidden>
           <div class="side-drawer service-drawer" role="dialog" aria-modal="true" aria-label="创建服务草稿">
@@ -498,11 +480,9 @@
 
       <!-- 5. Pet -->
       <section id="module-pet" class="module-view" data-view="pet" hidden>
-        <header class="module-header">
-          <div>
-            <p>DESKTOP PET</p>
+        <header class="module-header module-header-bar">
+          <div class="module-header-leading">
             <h1>桌宠</h1>
-            <span>用桌面角色呈现 Agent 状态，并与好友桌宠安全互动。</span>
           </div>
         </header>
         <div class="pet-overview">
@@ -524,11 +504,9 @@
 
       <!-- 6. Settings (2-Column Category Layout) -->
       <section id="module-settings" class="module-view" data-view="settings" hidden>
-        <header class="module-header">
-          <div>
-            <p>PREFERENCES</p>
+        <header class="module-header module-header-bar">
+          <div class="module-header-leading">
             <h1>设置</h1>
-            <span>外观、账号资料、本机权限与应用更新都集中在当前窗口。</span>
           </div>
         </header>
 
