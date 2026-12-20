@@ -36,7 +36,7 @@ func testService(t *testing.T) *HTTPService {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&definitionRow{}, &draftRow{}, &receiptRow{}, &auditRow{}, &revisionRow{}, &moderationRow{}, &outboxRow{}, &orderRow{}, &orderReceiptRow{}, &orderEventRow{}, &preparationRow{}, &workspaceReceiptRow{}, &workspaceObjectRow{}, &workspaceSnapshotRow{}, &workspaceSnapshotEntryRow{}, &paymentEventRow{}, &walletAccountRow{}, &walletCreditRow{}, &refundJobRow{}, &walletBindingRow{}, &payoutAuthorizationRow{}, &withdrawalRow{}, &withdrawalJobRow{}, &walletReceiptRow{}, &walletKYCRow{}, &walletKYCBrowserHandoffRow{}); err != nil {
+	if err := db.AutoMigrate(&definitionRow{}, &draftRow{}, &receiptRow{}, &auditRow{}, &revisionRow{}, &moderationRow{}, &outboxRow{}, &orderRow{}, &orderReceiptRow{}, &orderEventRow{}, &orderReviewRow{}, &preparationRow{}, &workspaceReceiptRow{}, &workspaceObjectRow{}, &workspaceSnapshotRow{}, &workspaceSnapshotEntryRow{}, &paymentEventRow{}, &walletAccountRow{}, &walletCreditRow{}, &refundJobRow{}, &walletBindingRow{}, &payoutAuthorizationRow{}, &withdrawalRow{}, &withdrawalJobRow{}, &walletReceiptRow{}, &walletKYCRow{}, &walletKYCBrowserHandoffRow{}); err != nil {
 		t.Fatal(err)
 	}
 	service := NewHTTPService(NewStore(db, &sequenceIDs{next: 1000}), tokenAuth{"seller-a": 41, "seller-b": 42, "outsider": 43})

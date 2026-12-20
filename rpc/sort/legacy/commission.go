@@ -23,9 +23,11 @@ func (s *Service) SearchCommissions(ctx context.Context, req *sort.SearchCommiss
 	var vector []float32
 	if commissionID == 0 {
 		embedder := embedding.NewClient(s.cfg.EmbeddingProvider, s.cfg.EmbeddingApiKey, s.cfg.EmbeddingBaseURL, s.cfg.EmbeddingModel, s.cfg.EmbeddingDimensions)
-		vector, err = embedder.GetEmbedding(ctx, query)
-		if err != nil {
-			return commissionSearchError(fmt.Sprintf("embed Commission query: %v", err)), nil
+		if embedder.Configured() {
+			vector, err = embedder.GetEmbedding(ctx, query)
+			if err != nil {
+				return commissionSearchError(fmt.Sprintf("embed Commission query: %v", err)), nil
+			}
 		}
 	}
 	candidates, err := s.searchCommissions(ctx, query, vector, commissionID, req.GetFilters(), int(req.GetLimit()))

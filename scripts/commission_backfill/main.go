@@ -63,10 +63,13 @@ func main() {
 		}
 	}
 	source := commissionsource.Adapter{Commission: commissionClient, Order: orderClient}
-	embedder := embedding.NewClient(cfg.EmbeddingProvider, cfg.EmbeddingApiKey, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
+	var backfillEmbedder embedder
+	if client := embedding.NewClient(cfg.EmbeddingProvider, cfg.EmbeddingApiKey, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions); client.Configured() {
+		backfillEmbedder = client
+	}
 	target := store
 	target.Alias = ""
-	if err := backfill(context.Background(), source, target, embedder, cfg.CommissionBackfillPageSize); err != nil {
+	if err := backfill(context.Background(), source, target, backfillEmbedder, cfg.CommissionBackfillPageSize); err != nil {
 		log.Fatal(err)
 	}
 	if err := store.PromoteAlias(context.Background()); err != nil {
@@ -109,11 +112,15 @@ func backfill(ctx context.Context, source featureindex.CommissionSource, store f
 		}
 		for _, snapshot := range snapshots {
 			stat := byID[snapshot.CommissionID]
-			embedding, err := embedder.GetEmbedding(ctx, featureindex.CommissionEmbeddingInput(snapshot))
-			if err != nil {
-				return fmt.Errorf("embed Commission %d: %w", snapshot.CommissionID, err)
+			var vec []float32
+			if embedder != nil {
+				var err error
+				vec, err = embedder.GetEmbedding(ctx, featureindex.CommissionEmbeddingInput(snapshot))
+				if err != nil {
+					return fmt.Errorf("embed Commission %d: %w", snapshot.CommissionID, err)
+				}
 			}
-			if err := store.Upsert(ctx, featureindex.BuildCommissionDocument(snapshot, stat, embedding)); err != nil {
+			if err := store.Upsert(ctx, featureindex.BuildCommissionDocument(snapshot, stat, vec)); err != nil {
 				return fmt.Errorf("index Commission %d: %w", snapshot.CommissionID, err)
 			}
 		}

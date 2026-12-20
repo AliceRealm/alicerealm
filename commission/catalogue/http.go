@@ -106,7 +106,10 @@ func (s *HTTPService) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/commissions/{commission_id}/publish", s.publish)
 	mux.HandleFunc("POST /api/v1/commissions/{commission_id}/offline", s.offline)
 	mux.HandleFunc("GET /api/v1/commissions/{commission_id}/orderable", s.orderable)
+	mux.HandleFunc("GET /api/v1/commissions/{commission_id}/reviews", s.commissionReviews)
+	mux.HandleFunc("GET /api/v1/commissions/{commission_id}/statistics", s.commissionStatistics)
 	mux.HandleFunc("GET /api/v1/public/commissions/{commission_id}", s.publicCommission)
+	mux.HandleFunc("GET /api/v1/public/commissions/{commission_id}/reviews", s.publicCommissionReviews)
 	mux.HandleFunc("POST /api/v1/orders", s.createOrder)
 	mux.HandleFunc("POST /api/v1/order-preparations", s.prepareOrder)
 	mux.HandleFunc("GET /api/v1/order-preparations/{preparation_id}", s.getPreparation)
@@ -125,6 +128,8 @@ func (s *HTTPService) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/orders/{order_id}/cancel", s.cancelOrder)
 	mux.HandleFunc("POST /api/v1/orders/{order_id}/deliver", s.deliverOrder)
 	mux.HandleFunc("POST /api/v1/orders/{order_id}/complete", s.completeOrder)
+	mux.HandleFunc("GET /api/v1/orders/{order_id}/review", s.getOrderReview)
+	mux.HandleFunc("POST /api/v1/orders/{order_id}/review", s.createOrderReview)
 	mux.HandleFunc("POST /api/v1/orders/{order_id}/payment", s.orderPayment)
 	mux.HandleFunc("POST /api/v1/public/payments/alipay/notify", s.alipayNotify)
 	mux.HandleFunc("GET /api/v1/wallet", s.wallet)
@@ -1444,6 +1449,10 @@ func (s *HTTPService) writeStoreError(w http.ResponseWriter, err error) {
 		writeEnvelope(w, http.StatusConflict, 409, "delivery requires at least one confirmed output file", nil)
 	case errors.Is(err, ErrValidationDecision):
 		writeEnvelope(w, http.StatusBadRequest, 400, "validation decision must be pass, or fail with a reason", nil)
+	case errors.Is(err, ErrInvalidReview):
+		writeEnvelope(w, http.StatusBadRequest, 400, "review score must be 1..5 and text must be valid UTF-8 up to 4000 bytes", nil)
+	case errors.Is(err, ErrReviewAlreadySubmitted):
+		writeEnvelope(w, http.StatusConflict, 409, "order review was already submitted", nil)
 	case errors.Is(err, ErrPaymentMismatch):
 		writeEnvelope(w, http.StatusUnprocessableEntity, 422, "payment does not match the frozen order", nil)
 	case errors.Is(err, ErrOrderMaterialsUnsupported):

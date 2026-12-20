@@ -111,9 +111,12 @@ func main() {
 		if err := store.Ensure(context.Background()); err != nil {
 			log.Fatalf("failed to bootstrap Commission index: %v", err)
 		}
-		embedder := embedding.NewClient(cfg.EmbeddingProvider, cfg.EmbeddingApiKey, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions)
+		var commissionEmbedder consumer.CommissionEmbedder
+		if embedder := embedding.NewClient(cfg.EmbeddingProvider, cfg.EmbeddingApiKey, cfg.EmbeddingBaseURL, cfg.EmbeddingModel, cfg.EmbeddingDimensions); embedder.Configured() {
+			commissionEmbedder = embedder
+		}
 		featureCommissionSource = commissionsource.Adapter{Commission: commissionClient, Order: orderClient}
-		commissionIndexConsumer = consumer.NewCommissionIndexConsumer(cfg, featureCommissionSource, store, embedder)
+		commissionIndexConsumer = consumer.NewCommissionIndexConsumer(cfg, featureCommissionSource, store, commissionEmbedder)
 		log.Println("Commission index consumer initialized")
 	}
 	var commissionNotificationConsumer *consumer.CommissionOrderNotificationConsumer
