@@ -134,7 +134,7 @@ func (s *R2Store) presign(method, objectKey string, headers map[string]string) (
 	date, timestamp := now.Format("20060102"), now.Format("20060102T150405Z")
 	credentialScope := date + "/auto/s3/aws4_request"
 	parsed, _ := url.Parse(s.endpoint)
-	parsed.Path = path.Join(parsed.Path, s.bucket, objectKey)
+	parsed.Path = path.Join("/", parsed.Path, s.bucket, objectKey)
 	canonicalURI := parsed.EscapedPath()
 
 	canonicalHeaders := map[string]string{"host": parsed.Host}

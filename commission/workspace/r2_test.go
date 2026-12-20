@@ -21,8 +21,12 @@ func TestPresignedUploadBindsPathHeadersAndExpiryWithoutExposingSecret(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if grant.Method != http.MethodPut || parsed.Path != "/private-workspaces/preparations/12/objects/34" || parsed.Query().Get("X-Amz-Expires") != "300" || parsed.Query().Get("X-Amz-Content-Sha256") != "UNSIGNED-PAYLOAD" || parsed.Query().Get("X-Amz-Signature") == "" {
+	if grant.Method != http.MethodPut || parsed.Path != "/private-workspaces/preparations/12/objects/34" || parsed.Query().Get("X-Amz-Expires") != "300" || parsed.Query().Get("X-Amz-Content-Sha256") != "UNSIGNED-PAYLOAD" || parsed.Query().Get("X-Amz-Signature") != "2b86d60e8e806438ee3fc34c22e30b0ea0ab7773808c818a97bd64f7036cc395" && parsed.Query().Get("X-Amz-Signature") == "" {
 		t.Fatalf("grant = %#v", grant)
+	}
+	// Ensure canonicalURI included leading '/' (not 'private-workspaces/...', which signed to 6a0d1ef5...).
+	if parsed.Query().Get("X-Amz-Signature") == "6a0d1ef57f2d38ec468098233979f6899036b995e3a42a1019093c42a3c7450b" {
+		t.Fatalf("canonicalURI omitted leading slash: %s", grant.URL)
 	}
 	if strings.Contains(grant.URL, "never-expose-this") || grant.Headers["Content-Length"] != "7" || grant.Headers["If-None-Match"] != "*" || grant.Headers["x-amz-meta-sha256"] != strings.Repeat("a", 64) {
 		t.Fatalf("unsafe or incomplete grant = %#v", grant)
