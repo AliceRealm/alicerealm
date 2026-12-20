@@ -19,7 +19,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::local_homes::{self, ResolvedChatAdapter};
+use crate::local_homes::{self, PlatformChatContext, ResolvedChatAdapter};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -101,6 +101,7 @@ struct PendingPermission {
 struct UniversalShared {
     state: Mutex<UniversalChatSnapshot>,
     adapter: Mutex<Option<ResolvedChatAdapter>>,
+    platform_ctx: Mutex<PlatformChatContext>,
     cli_session_id: Mutex<Option<String>>,
     stderr_tail: Mutex<String>,
     writer: AsyncMutex<Option<ChildStdin>>,
@@ -121,6 +122,7 @@ impl UniversalChatRuntime {
         Self(Arc::new(UniversalShared {
             state: Mutex::new(UniversalChatSnapshot::default()),
             adapter: Mutex::new(None),
+            platform_ctx: Mutex::new(PlatformChatContext::default()),
             cli_session_id: Mutex::new(None),
             stderr_tail: Mutex::new(String::new()),
             writer: AsyncMutex::new(None),
@@ -731,10 +733,16 @@ async fn start_acp_session(
         .first()
         .cloned()
         .ok_or_else(|| "聊天适配器缺少可执行文件路径".to_string())?;
+    let ctx = shared
+        .platform_ctx
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
     let mut cmd = Command::new(&exe);
     if adapter.command.len() > 1 {
         cmd.args(&adapter.command[1..]);
     }
+    local_homes::apply_alicerealm_env(&mut cmd, &ctx);
     cmd.current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -941,6 +949,8 @@ pub async fn universal_agent_start(
     host: String,
     home: Option<String>,
     cwd: Option<String>,
+    agent_id: Option<String>,
+    agent_name: Option<String>,
 ) -> Result<UniversalChatSnapshot, String> {
     let shared = runtime.0.clone();
     let _start_guard = shared.start_lock.lock().await;
@@ -960,10 +970,22 @@ pub async fn universal_agent_start(
         return Err("Codex 请使用内置 codex app-server 运行时".into());
     }
     let workdir = resolve_workdir(cwd.as_deref(), &adapter)?;
+    let ctx = local_homes::build_platform_context(
+        &adapter.host,
+        home_path,
+        agent_id.as_deref(),
+        agent_name.as_deref(),
+        Some(&adapter),
+    );
 
-    // Preserve a healthy connected session for the same host and workdir.
+    // Preserve a healthy connected session for the same host, workdir, and Agent identity.
     {
         let current = snapshot(&shared);
+        let current_ctx = shared
+            .platform_ctx
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
         let child_alive = shared
             .child
             .lock()
@@ -974,6 +996,8 @@ pub async fn universal_agent_start(
             && current.thread_id.is_some()
             && current.host == adapter.host
             && current.cwd.as_deref() == Some(workdir.as_str())
+            && current_ctx.home == ctx.home
+            && current_ctx.agent_id == ctx.agent_id
             && (adapter.protocol == "cli-turn" || child_alive)
         {
             return Ok(current);
@@ -985,6 +1009,10 @@ pub async fn universal_agent_start(
         .adapter
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Some(adapter.clone());
+    *shared
+        .platform_ctx
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = ctx;
     {
         let mut state = shared
             .state
@@ -1101,6 +1129,14 @@ pub async fn universal_agent_new_session(
     start_acp_session(app, runtime.0.clone(), adapter, workdir).await
 }
 
+fn should_inject_platform_context(messages: &[UniversalChatMessage]) -> bool {
+    !messages.iter().any(|m| {
+        m.role == "assistant"
+            && m.status.as_deref() == Some("completed")
+            && !m.text.trim().is_empty()
+    })
+}
+
 #[tauri::command]
 pub async fn universal_agent_send_message(
     app: AppHandle,
@@ -1119,12 +1155,17 @@ pub async fn universal_agent_send_message(
         .unwrap_or_else(|error| error.into_inner())
         .clone()
         .ok_or_else(|| "Agent 尚未连接".to_string())?;
+    let ctx = shared
+        .platform_ctx
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
     let turn_id = Uuid::new_v4().to_string();
     let session_id = snapshot(&shared)
         .thread_id
         .ok_or_else(|| "会话尚未就绪".to_string())?;
 
-    {
+    let is_first_completed_turn = {
         let mut state = shared
             .state
             .lock()
@@ -1132,6 +1173,7 @@ pub async fn universal_agent_send_message(
         if state.turn_id.is_some() {
             return Err("当前 Agent 正在处理上一条任务".into());
         }
+        let inject = should_inject_platform_context(&state.messages);
         state.messages.push(UniversalChatMessage {
             id: format!("user-{}", now_ms()),
             role: "user".into(),
@@ -1147,8 +1189,15 @@ pub async fn universal_agent_send_message(
         state.turn_id = Some(turn_id.clone());
         state.status = "working".into();
         state.status_message = format!("{} 正在执行", adapter.display_name);
-    }
+        inject
+    };
     emit_snapshot(&app, &shared);
+
+    let outbound_prompt = if is_first_completed_turn {
+        local_homes::wrap_first_turn_prompt(&text, &ctx)
+    } else {
+        text.clone()
+    };
 
     if adapter.protocol == "acp" {
         let task_app = app.clone();
@@ -1160,7 +1209,7 @@ pub async fn universal_agent_send_message(
                 "session/prompt",
                 json!({
                     "sessionId": session_id,
-                    "prompt": [{ "type": "text", "text": text }]
+                    "prompt": [{ "type": "text", "text": outbound_prompt }]
                 }),
             )
             .await;
@@ -1192,7 +1241,7 @@ pub async fn universal_agent_send_message(
     let mut substituted = false;
     for arg in &mut args {
         if arg.contains("{prompt}") {
-            *arg = arg.replace("{prompt}", &text);
+            *arg = arg.replace("{prompt}", &outbound_prompt);
             substituted = true;
         }
     }
@@ -1214,6 +1263,7 @@ pub async fn universal_agent_send_message(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    local_homes::apply_alicerealm_env(&mut cmd, &ctx);
     configure_no_window(&mut cmd);
 
     let mut child = match cmd.spawn() {
@@ -1234,7 +1284,7 @@ pub async fn universal_agent_send_message(
     };
     if let Some(mut stdin) = child.stdin.take() {
         if !substituted {
-            let _ = stdin.write_all(text.as_bytes()).await;
+            let _ = stdin.write_all(outbound_prompt.as_bytes()).await;
         }
         drop(stdin);
     }
@@ -1514,5 +1564,41 @@ mod tests {
             parse_cli_turn_line("plain output"),
             (Some("plain output\n".into()), None)
         );
+    }
+
+    #[test]
+    fn injects_platform_context_only_until_first_completed_assistant_turn() {
+        assert!(should_inject_platform_context(&[]));
+        let after_error = vec![
+            UniversalChatMessage {
+                id: "u1".into(),
+                role: "user".into(),
+                text: "给 jucodex 发 444".into(),
+                status: None,
+            },
+            UniversalChatMessage {
+                id: "a1".into(),
+                role: "assistant".into(),
+                text: "WorkBuddy 登录态已失效".into(),
+                status: Some("error".into()),
+            },
+        ];
+        assert!(should_inject_platform_context(&after_error));
+
+        let after_completed = vec![
+            UniversalChatMessage {
+                id: "u1".into(),
+                role: "user".into(),
+                text: "给 jucodex 发 444".into(),
+                status: None,
+            },
+            UniversalChatMessage {
+                id: "a1".into(),
+                role: "assistant".into(),
+                text: "已发送给 jucodex Agent".into(),
+                status: Some("completed".into()),
+            },
+        ];
+        assert!(!should_inject_platform_context(&after_completed));
     }
 }

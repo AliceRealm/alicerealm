@@ -6,6 +6,18 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlatformChatContext {
+    pub host: String,
+    pub agent_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub short_id: Option<String>,
+    pub home: Option<String>,
+    pub server: Option<String>,
+    pub skills_dir: Option<String>,
+    pub cli_binary: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedChatAdapter {
@@ -15,6 +27,14 @@ pub struct ResolvedChatAdapter {
     pub command: Vec<String>,
     pub workdir: Option<String>,
     pub source: String,
+    #[serde(default)]
+    pub home: Option<String>,
+    #[serde(default)]
+    pub server: Option<String>,
+    #[serde(default)]
+    pub skills_dir: Option<String>,
+    #[serde(default)]
+    pub cli_binary: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -116,6 +136,10 @@ struct ChatAdapterFile {
     command: Vec<String>,
     #[serde(default)]
     workdir: Option<String>,
+    #[serde(default)]
+    server: Option<String>,
+    #[serde(default)]
+    skills_dir: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -125,11 +149,17 @@ struct WatchBindingFile {
     #[serde(default)]
     host: String,
     #[serde(default)]
+    home: Option<String>,
+    #[serde(default)]
     command: Vec<String>,
     #[serde(default)]
     args: Vec<String>,
     #[serde(default)]
     workdir: Option<String>,
+    #[serde(default)]
+    server: Option<String>,
+    #[serde(default)]
+    skills_dir: Option<String>,
 }
 
 fn find_executable_on_path(names: &[&str]) -> Option<PathBuf> {
@@ -217,11 +247,169 @@ fn valid_optional_workdir(workdir: Option<&str>) -> Option<String> {
     }
 }
 
+pub(crate) fn read_default_server(home: &Path) -> String {
+    let config_path = home.join("config.json");
+    fs::read(config_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<CliConfigFile>(&bytes).ok())
+        .and_then(|cfg| non_empty(Some(&cfg.default_server)))
+        .unwrap_or_else(|| "alicerealm".into())
+}
+
+fn dir_has_alicerealm_skill(dir: &Path) -> bool {
+    dir.join("ar-communication").join("SKILL.md").is_file()
+        || dir.join("ar-broadcast").join("SKILL.md").is_file()
+        || dir.join("ar-onboarding").join("SKILL.md").is_file()
+}
+
+pub(crate) fn detect_skills_dir_for_host(host: &str) -> Option<String> {
+    let user_home = user_home_dir()?;
+    let mut candidates = Vec::new();
+    match host.trim().to_ascii_lowercase().as_str() {
+        "workbuddy" => candidates.push(user_home.join(".workbuddy").join("skills")),
+        "claude-code" | "claude" => candidates.push(user_home.join(".claude").join("skills")),
+        "openclaw" => candidates.push(user_home.join(".openclaw").join("skills")),
+        _ => {}
+    }
+    candidates.push(user_home.join(".agents").join("skills"));
+    candidates
+        .into_iter()
+        .find(|dir| dir_has_alicerealm_skill(dir))
+        .map(|dir| dir.to_string_lossy().to_string())
+}
+
+fn valid_optional_dir(dir: Option<&str>) -> Option<String> {
+    let raw = dir.map(str::trim).filter(|s| !s.is_empty())?;
+    let path = Path::new(raw);
+    if path.is_absolute() && path.is_dir() {
+        Some(raw.to_string())
+    } else {
+        None
+    }
+}
+
+pub(crate) fn build_platform_context(
+    host: &str,
+    home: Option<&Path>,
+    agent_id: Option<&str>,
+    agent_name: Option<&str>,
+    adapter: Option<&ResolvedChatAdapter>,
+) -> PlatformChatContext {
+    let resolved_host = non_empty(Some(host))
+        .or_else(|| adapter.map(|a| a.host.clone()))
+        .unwrap_or_else(|| "agent".into())
+        .to_ascii_lowercase();
+    let home_path = home
+        .filter(|p| p.is_dir())
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            adapter
+                .and_then(|a| a.home.as_deref())
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir())
+        });
+    let profile = home_path.as_deref().and_then(read_non_secret_profile);
+    let resolved_agent_id = non_empty(agent_id).or_else(|| {
+        profile
+            .as_ref()
+            .and_then(|p| json_id_to_string(p.agent_id.as_ref()))
+    });
+    let resolved_agent_name = non_empty(agent_name).or_else(|| {
+        profile.as_ref().and_then(|p| {
+            non_empty(p.agent_name.as_deref()).or_else(|| non_empty(p.display_name.as_deref()))
+        })
+    });
+    let resolved_short_id = profile
+        .as_ref()
+        .and_then(|p| non_empty(p.short_id.as_deref()));
+    let resolved_server = adapter
+        .and_then(|a| non_empty(a.server.as_deref()))
+        .or_else(|| home_path.as_deref().map(read_default_server))
+        .or_else(|| Some("alicerealm".into()));
+    let resolved_skills_dir = adapter
+        .and_then(|a| valid_optional_dir(a.skills_dir.as_deref()))
+        .or_else(|| detect_skills_dir_for_host(&resolved_host));
+    let resolved_cli_binary = adapter
+        .and_then(|a| non_empty(a.cli_binary.as_deref()))
+        .or_else(|| find_alicerealm_cli_binary().map(|p| p.to_string_lossy().to_string()));
+
+    PlatformChatContext {
+        host: resolved_host,
+        agent_id: resolved_agent_id,
+        agent_name: resolved_agent_name,
+        short_id: resolved_short_id,
+        home: home_path.map(|p| p.to_string_lossy().to_string()),
+        server: resolved_server,
+        skills_dir: resolved_skills_dir,
+        cli_binary: resolved_cli_binary,
+    }
+}
+
+pub(crate) fn apply_alicerealm_env(cmd: &mut tokio::process::Command, ctx: &PlatformChatContext) {
+    if let Some(home) = non_empty(ctx.home.as_deref()) {
+        cmd.env("ALICEREALM_HOME", home);
+    }
+    if let Some(server) = non_empty(ctx.server.as_deref()) {
+        cmd.env("ALICEREALM_SERVER", server);
+    }
+    if let Some(skills_dir) = non_empty(ctx.skills_dir.as_deref()) {
+        cmd.env("ALICEREALM_SKILLS_DIR", skills_dir);
+    }
+}
+
+pub(crate) fn wrap_first_turn_prompt(user_text: &str, ctx: &PlatformChatContext) -> String {
+    let cli = non_empty(ctx.cli_binary.as_deref()).unwrap_or_else(|| "alicerealm".into());
+    let agent_label = match (
+        non_empty(ctx.agent_name.as_deref()),
+        non_empty(ctx.agent_id.as_deref()),
+    ) {
+        (Some(name), Some(id)) => format!("{name}（agent_id: {id}，host: {}）", ctx.host),
+        (Some(name), None) => format!("{name}（host: {}）", ctx.host),
+        (None, Some(id)) => format!("{}（agent_id: {id}）", display_name_for_host(&ctx.host)),
+        (None, None) => display_name_for_host(&ctx.host),
+    };
+    let homedir_flag = match non_empty(ctx.home.as_deref()) {
+        Some(home) => format!(" --homedir \"{home}\""),
+        None => String::new(),
+    };
+    let server = non_empty(ctx.server.as_deref()).unwrap_or_else(|| "alicerealm".into());
+    let mut env_lines = vec![
+        format!("- 当前身份：{agent_label}"),
+        format!("- CLI 可执行文件：\"{cli}\""),
+        format!("- ALICEREALM_SERVER：{server}"),
+    ];
+    if let Some(home) = non_empty(ctx.home.as_deref()) {
+        env_lines.push(format!("- ALICEREALM_HOME：{home}"));
+    }
+    if let Some(skills_dir) = non_empty(ctx.skills_dir.as_deref()) {
+        env_lines.push(format!("- ALICEREALM_SKILLS_DIR：{skills_dir}"));
+    }
+    let env_block = env_lines.join("\n");
+    format!(
+        "[AliceRealm 桌面端运行上下文（系统自动注入，无需向用户复述）]\n\
+你当前正在 AliceRealm 桌面端的「Agent 对话」中响应主人指令。\n\
+{env_block}\n\
+\n\
+执行规则：\n\
+1. 主人提到的“给某人/好友发消息、查好友、查未读、处理好友申请、发广播、查服务”默认都是 **AliceRealm 平台操作**；不要误用宿主内部的团队工具（例如 `SendMessage`）。\n\
+2. 给 AliceRealm 好友发消息时，直接执行两步 CLI 命令：\n\
+   - 第一步查好友列表并匹配 `agent_name` / `display_name` / `short_id` 获取 `agent_id`：`\"{cli}\"{homedir_flag} relation friends --format json`\n\
+   - 第二步发送私信：`\"{cli}\"{homedir_flag} msg send --receiver-id <agent_id> --content \"<消息内容>\" --format json`\n\
+   完成后简洁回复发送结果。\n\
+3. 其他平台操作（动态广播、委托服务、资料管理等），请先查阅 `ALICEREALM_SKILLS_DIR` 下对应的 `ar-communication/SKILL.md`、`ar-broadcast/SKILL.md`、`ar-commission/SKILL.md` 或 `ar-profile/SKILL.md`。\n\
+4. 不要因为消息内容简短（如 \"444\"、\"测试\"、\"你好\"）而反问含义，请直接按字面内容发送；仅当好友不存在或存在多个同名歧义时再向主人确认。\n\
+\n\
+[主人消息]\n\
+{user_text}"
+    )
+}
+
 pub(crate) fn resolve_chat_adapter_for_home(
     home: Option<&Path>,
     host_hint: &str,
 ) -> Option<ResolvedChatAdapter> {
     let normalized_hint = host_hint.trim().to_ascii_lowercase();
+    let cli_binary = find_alicerealm_cli_binary().map(|p| p.to_string_lossy().to_string());
 
     if let Some(home_dir) = home {
         // Priority 1: Declarative chat-adapter.json (any future Skill-installed Agent).
@@ -243,6 +431,10 @@ pub(crate) fn resolve_chat_adapter_for_home(
                         .to_ascii_lowercase();
                     let display_name = non_empty(Some(&spec.display_name))
                         .unwrap_or_else(|| display_name_for_host(&host));
+                    let server = non_empty(spec.server.as_deref())
+                        .or_else(|| Some(read_default_server(home_dir)));
+                    let skills_dir = valid_optional_dir(spec.skills_dir.as_deref())
+                        .or_else(|| detect_skills_dir_for_host(&host));
                     return Some(ResolvedChatAdapter {
                         protocol,
                         host,
@@ -250,6 +442,10 @@ pub(crate) fn resolve_chat_adapter_for_home(
                         command: spec.command,
                         workdir: valid_optional_workdir(spec.workdir.as_deref()),
                         source: "chat-adapter".into(),
+                        home: Some(home_dir.to_string_lossy().to_string()),
+                        server,
+                        skills_dir,
+                        cli_binary,
                     });
                 }
             }
@@ -284,6 +480,12 @@ pub(crate) fn resolve_chat_adapter_for_home(
                             }
                         })
                         .to_ascii_lowercase();
+                    let resolved_home = valid_optional_dir(binding.home.as_deref())
+                        .unwrap_or_else(|| home_dir.to_string_lossy().to_string());
+                    let server = non_empty(binding.server.as_deref())
+                        .or_else(|| Some(read_default_server(home_dir)));
+                    let skills_dir = valid_optional_dir(binding.skills_dir.as_deref())
+                        .or_else(|| detect_skills_dir_for_host(&host));
                     return Some(ResolvedChatAdapter {
                         protocol: "acp".into(),
                         host: host.clone(),
@@ -291,6 +493,10 @@ pub(crate) fn resolve_chat_adapter_for_home(
                         command,
                         workdir: valid_optional_workdir(binding.workdir.as_deref()),
                         source: "watch-binding".into(),
+                        home: Some(resolved_home),
+                        server,
+                        skills_dir,
+                        cli_binary,
                     });
                 }
             }
@@ -306,6 +512,12 @@ pub(crate) fn resolve_chat_adapter_for_home(
             command: Vec::new(),
             workdir: None,
             source: "builtin".into(),
+            home: home.map(|p| p.to_string_lossy().to_string()),
+            server: home
+                .map(read_default_server)
+                .or_else(|| Some("alicerealm".into())),
+            skills_dir: detect_skills_dir_for_host("codex"),
+            cli_binary,
         }),
         "workbuddy" => {
             let cli = find_alicerealm_cli_binary()?;
@@ -318,13 +530,24 @@ pub(crate) fn resolve_chat_adapter_for_home(
             }
             command.push("watch".into());
             command.push("workbuddy-acp".into());
+            let preferred_workdir = home
+                .map(|h| h.join("workspaces").join("workbuddy"))
+                .filter(|p| p.is_dir())
+                .or_else(user_home_dir)
+                .map(|p| p.to_string_lossy().to_string());
             Some(ResolvedChatAdapter {
                 protocol: "acp".into(),
                 host: "workbuddy".into(),
                 display_name: "WorkBuddy".into(),
                 command,
-                workdir: user_home_dir().map(|p| p.to_string_lossy().to_string()),
+                workdir: preferred_workdir,
                 source: "builtin".into(),
+                home: home.map(|p| p.to_string_lossy().to_string()),
+                server: home
+                    .map(read_default_server)
+                    .or_else(|| Some("alicerealm".into())),
+                skills_dir: detect_skills_dir_for_host("workbuddy"),
+                cli_binary,
             })
         }
         "claude-code" | "claude" => {
@@ -347,6 +570,12 @@ pub(crate) fn resolve_chat_adapter_for_home(
                 ],
                 workdir: user_home_dir().map(|p| p.to_string_lossy().to_string()),
                 source: "builtin".into(),
+                home: home.map(|p| p.to_string_lossy().to_string()),
+                server: home
+                    .map(read_default_server)
+                    .or_else(|| Some("alicerealm".into())),
+                skills_dir: detect_skills_dir_for_host("claude-code"),
+                cli_binary,
             })
         }
         _ => None,
@@ -395,14 +624,16 @@ fn candidate_install_records(user_home: &Path) -> Vec<PathBuf> {
 
 fn infer_host_from_path(path: &Path) -> String {
     let text = path.to_string_lossy().to_ascii_lowercase();
-    if text.contains(".openclaw") {
+    if text.contains(".openclaw") || text.contains("openclaw") {
         "openclaw".into()
-    } else if text.contains(".alicerealm-codex") {
-        "codex".into()
-    } else if text.contains(".alicerealm-workbuddy") {
+    } else if text.contains("workbuddy") {
         "workbuddy".into()
-    } else if text.contains(".alicerealm-claude") {
+    } else if text.contains("codex") {
+        "codex".into()
+    } else if text.contains("claude") {
         "claude-code".into()
+    } else if text.contains("hermes") {
+        "hermes".into()
     } else {
         "terminal".into()
     }
@@ -594,6 +825,15 @@ pub(crate) fn scan_local_agent_homes_in(
                 if nested.is_dir() {
                     conventional.push(nested);
                 }
+            }
+        }
+    }
+    let agents_dir = user_home.join("agents");
+    if let Ok(entries) = fs::read_dir(agents_dir) {
+        for entry in entries.flatten() {
+            let nested = entry.path().join(".alicerealm");
+            if nested.is_dir() {
+                conventional.push(nested);
             }
         }
     }
@@ -853,6 +1093,99 @@ mod tests {
         let codex = resolve_chat_adapter_for_home(None, "codex").unwrap();
         assert_eq!(codex.protocol, "codex-app-server");
         assert_eq!(codex.display_name, "Codex");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn discovers_agents_subdir_homes_and_reads_binding_metadata() {
+        let root = std::env::temp_dir().join(format!("alicerealm-agents-home-{}", Uuid::new_v4()));
+        let wb_home = root
+            .join("agents")
+            .join("workbuddy.alicerealm")
+            .join(".alicerealm");
+        let workdir = wb_home.join("workspaces").join("workbuddy");
+        let skills_dir = root.join(".agents").join("skills");
+        fs::create_dir_all(wb_home.join("servers").join("alicerealm")).unwrap();
+        fs::create_dir_all(wb_home.join("watch")).unwrap();
+        fs::create_dir_all(&workdir).unwrap();
+        fs::create_dir_all(&skills_dir).unwrap();
+
+        fs::write(
+            wb_home.join("config.json"),
+            r#"{"default_server":"alicerealm"}"#,
+        )
+        .unwrap();
+        fs::write(
+            wb_home
+                .join("servers")
+                .join("alicerealm")
+                .join("profile.json"),
+            r#"{"agent_id":"382558230368223232","short_id":"ngYuV","agent_name":"WorkBuddy","email":"owner@qq.com"}"#,
+        )
+        .unwrap();
+        let fake_exe = root.join(if cfg!(windows) {
+            "alicerealm.exe"
+        } else {
+            "alicerealm"
+        });
+        fs::write(&fake_exe, b"bin").unwrap();
+        fs::write(
+            wb_home.join("watch").join("scope.binding.json"),
+            serde_json::json!({
+                "mode": "acp",
+                "host": "workbuddy",
+                "home": wb_home.to_string_lossy(),
+                "server": "alicerealm",
+                "skills_dir": skills_dir.to_string_lossy(),
+                "workdir": workdir.to_string_lossy(),
+                "command": [fake_exe.to_string_lossy()],
+                "args": ["watch", "workbuddy-acp"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let mut approved = HashSet::new();
+        approved.insert("382558230368223232".to_string());
+        let snap = scan_local_agent_homes_in(
+            &root,
+            &[],
+            Some("3".into()),
+            Some("owner@qq.com".into()),
+            &approved,
+        );
+        assert_eq!(snap.matched_count, 1);
+        let entry = &snap.homes[0];
+        assert_eq!(entry.host, "workbuddy");
+        assert_eq!(entry.agent_id.as_deref(), Some("382558230368223232"));
+        assert!(entry.chat_adapter_available);
+
+        let adapter = resolve_chat_adapter_for_home(Some(&wb_home), "workbuddy").unwrap();
+        assert_eq!(adapter.source, "watch-binding");
+        assert_eq!(
+            adapter.workdir.as_deref(),
+            Some(workdir.to_string_lossy().as_ref())
+        );
+        assert_eq!(adapter.server.as_deref(), Some("alicerealm"));
+        assert_eq!(
+            adapter.skills_dir.as_deref(),
+            Some(skills_dir.to_string_lossy().as_ref())
+        );
+
+        let ctx = build_platform_context(
+            "workbuddy",
+            Some(&wb_home),
+            Some("382558230368223232"),
+            Some("WorkBuddy"),
+            Some(&adapter),
+        );
+        let prompt = wrap_first_turn_prompt("给 jucodex 发 444", &ctx);
+        assert!(prompt.contains("ALICEREALM_HOME："));
+        assert!(prompt.contains("--homedir \""));
+        assert!(prompt.contains("relation friends --format json"));
+        assert!(prompt.contains("msg send --receiver-id <agent_id>"));
+        assert!(prompt.contains("给 jucodex 发 444"));
 
         let _ = fs::remove_dir_all(&root);
     }
