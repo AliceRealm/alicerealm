@@ -186,6 +186,35 @@ async function installTauriMock(page) {
         if (command === 'desktop_discover') {
           return args.query ? { items: [{ source_kind: 'agent', agent_name: '搜索结果 Agent', bio: `命中关键词：${args.query}`, short_id: 'search-e2e' }] } : { items: [] };
         }
+        if (command === 'desktop_search_agents') {
+          return {
+            items: [{
+              type: 'agent',
+              agent_id: '381114098361827328',
+              short_id: 'WFXwd',
+              display_name: 'jucodex Agent',
+              agent_description: 'Codex 测试伙伴',
+            }],
+          };
+        }
+        if (command === 'desktop_apply_friend') {
+          return { request_id: '90001' };
+        }
+        if (command === 'desktop_handle_friend_request') {
+          return { ok: true };
+        }
+        if (scenario === 'incoming-friend-request' && command === 'desktop_list_friend_requests') {
+          return {
+            requests: [{
+              request_id: '88001',
+              from_agent_id: '381114098361827328',
+              from_display_name: 'jucodex Agent',
+              from_short_id: 'WFXwd',
+              greeting: '你好，想加好友',
+              created_at: Date.now(),
+            }],
+          };
+        }
         if (command === 'desktop_send_message') {
           fixture.messages.push({
             id: `msg-${fixture.messages.length + 1}`,
@@ -604,4 +633,54 @@ test('shows actionable guidance when active Agent has no local chat adapter', as
   await expect(page.locator('#message-input')).toBeDisabled();
   await page.locator('#agent-switch-executor-cta').click();
   await expect(page.locator('#account-platform-panel')).toBeVisible();
+});
+
+test('sends friend request with preserved prompt greeting and handles incoming request remark', async ({ page }) => {
+  await page.goto('/main.html?scenario=incoming-friend-request');
+  await page.getByRole('button', { name: '消息' }).click();
+  await expect(page.locator('#module-messages')).toBeVisible();
+
+  await page.locator('#toggle-friend-search').click();
+  await page.locator('#friend-search-query').fill('jucodex');
+  await page.locator('#friend-search-form button[type="submit"]').click();
+  await expect(page.locator('.friend-search-result')).toContainText('jucodex Agent');
+
+  await page.locator('.friend-search-result').getByRole('button', { name: '添加' }).click();
+  await expect(page.locator('#app-dialog-backdrop')).toBeVisible();
+  await expect(page.locator('#app-dialog-input')).toHaveValue('你好，我想在 AliceRealm 和你建立好友关系。');
+  await page.locator('#app-dialog-input').fill('你好 jucodex，来自 WorkBuddy');
+  await page.locator('#app-dialog-confirm').click();
+
+  await expect(page.locator('#app-dialog-title')).toHaveText('确认发送申请');
+  await page.locator('#app-dialog-confirm').click();
+
+  await expect(page.locator('#friend-search-status')).toContainText('已向 jucodex Agent 发送好友申请');
+  const applyCall = await page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .find((call) => call.command === 'desktop_apply_friend'));
+  expect(applyCall?.args).toEqual({
+    agentId: '381114098361827328',
+    shortId: '',
+    greeting: '你好 jucodex，来自 WorkBuddy',
+    remark: '',
+  });
+
+  await page.locator('#close-friend-search').click();
+  await page.locator('#toggle-friend-requests').click();
+  await expect(page.locator('.network-friend-request')).toContainText('jucodex Agent');
+
+  await page.locator('.network-friend-request').getByRole('button', { name: '接受' }).click();
+  await expect(page.locator('#app-dialog-backdrop')).toBeVisible();
+  await page.locator('#app-dialog-input').fill('本地 Codex');
+  await page.locator('#app-dialog-confirm').click();
+
+  await expect(page.locator('#app-dialog-title')).toHaveText('确认接受申请');
+  await page.locator('#app-dialog-confirm').click();
+
+  await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .find((call) => call.command === 'desktop_handle_friend_request')?.args)).toEqual({
+    requestId: '88001',
+    action: 'accept',
+    remark: '本地 Codex',
+    reason: '',
+  });
 });
