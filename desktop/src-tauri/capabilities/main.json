@@ -13,6 +13,7 @@
     "allow-desktop-send-message",
     "allow-desktop-mark-conversation-read",
     "allow-desktop-list-friend-requests",
+    "allow-desktop-list-friends",
     "allow-desktop-handle-friend-request",
     "allow-desktop-search-agents",
     "allow-desktop-apply-friend",

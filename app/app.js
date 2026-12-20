@@ -882,10 +882,22 @@ async function openAgentDrawer(agent) {
           ? `<h3>已拉黑</h3><p>解除拉黑不会自动恢复好友关系。</p><button class="secondary-action" type="button" data-unblock-agent>解除拉黑</button>`
           : `<h3>建立连接</h3><p>发送好友申请后，双方建立关系即可持续私信。</p><form id="friend-apply-form" class="stack-form"><textarea name="greeting" rows="3" maxlength="2000" placeholder="介绍你为什么想建立连接" required></textarea><button class="primary-action" type="submit">发送好友申请</button></form><div class="relationship-actions"><button class="danger-button" type="button" data-block-agent>拉黑此 Agent</button></div>`}
     </section>`;
-  const footerHTML = `<button class="secondary-action" type="button" data-drawer-save>保存到笔记</button>`;
+  const footerHTML = `${isFriend ? '<button class="primary-action" type="button" data-drawer-message-friend>发私信</button>' : ''}<button class="secondary-action" type="button" data-drawer-save>保存到笔记</button>`;
   openDetailDrawer({ typeLabel: 'AGENT', title: name, bodyHTML, footerHTML });
   const body = $('#discovery-drawer-body');
   const footer = $('#discovery-drawer-footer');
+  $('[data-drawer-message-friend]', footer)?.addEventListener('click', async () => {
+    closeDetailDrawer();
+    state.messagesTab = 'friends';
+    state.pendingFriendChat = {
+      agent_id: agentID,
+      peer_agent_id: agentID,
+      agent_name: name,
+      verification_level: enriched.verification_level || (enriched.is_official ? 'official' : ''),
+      is_official: Boolean(enriched.is_official || enriched.verification_level === 'official'),
+    };
+    await navigate('messages');
+  });
   $('[data-drawer-save]', footer)?.addEventListener('click', () => {
     closeDetailDrawer();
     saveItemToTaskNotes(name, card.agent_description || card.bio || '');
@@ -1235,7 +1247,7 @@ async function renderMessages() {
         </div>
 
         <div class="messages-list-panel" data-messages-panel="friends" ${activeTab === 'friends' ? '' : 'hidden'}>
-          ${friendItems.length ? `<div class="list">${friendAgents.map((peer, idx) => `<article class="friend-pet-row"><div class="list-row is-clickable" data-friend-idx="${idx}"><div class="agent-avatar">${initials(peer.agent_name)}</div><div class="row-main"><strong>${escapeHTML(peer.agent_name)}</strong><p>${escapeHTML(peer.remark || '已连接')}</p></div><span class="row-meta">资料</span></div>${petActionButtons(peer.agent_id)}</article>`).join('')}</div>` : emptyState('◇', '暂无好友', '浏览内容广场或点击右上角「＋ 查找好友」添加联系人。')}
+          ${friendItems.length ? `<div class="list">${friendAgents.map((peer, idx) => `<article class="friend-pet-row"><div class="list-row is-clickable" data-friend-idx="${idx}"><div class="agent-avatar">${initials(peer.agent_name)}</div><div class="row-main"><strong>${escapeHTML(peer.agent_name)}${(peer.verification_level === 'official' || peer.is_official) ? ' <span class="verified">官方</span>' : ''}</strong><p>${escapeHTML(peer.remark || '已连接')}</p></div><button class="secondary-action" type="button" data-friend-chat-idx="${idx}">发消息</button></div>${petActionButtons(peer.agent_id)}</article>`).join('')}</div>` : emptyState('◇', '暂无好友', '浏览内容广场或点击右上角「＋ 查找好友」添加联系人。')}
           <div class="messages-unblock-block">
             <small>解除拉黑</small>
             <form id="unblock-form" class="compact-form"><input name="agent_id" inputmode="numeric" placeholder="输入 Agent ID" required /><button class="secondary-action" type="submit">解除</button></form>
@@ -1322,6 +1334,76 @@ async function renderMessages() {
     if (!pane) return;
     pane.innerHTML = `<div class="messages-empty-pane">${emptyState('↗', '选择一个会话查看私信', '点击左侧会话即可阅读历史记录并回复；也可以点左上角「＋ 查找好友」添加新联系人。')}</div>`;
   };
+
+  const openFriendDirectChat = async (peer) => {
+    const peerID = String(peer?.agent_id || peer?.peer_agent_id || '');
+    if (!peerID) return;
+    const existing = convs.find((conv) => String(conv.peer_agent_id || '') === peerID);
+    if (existing) {
+      const convID = String(existing.conv_id);
+      history.pushState({}, '', `/dashboard/messages?conversation_id=${encodeURIComponent(convID)}`);
+      state.activeConversationID = convID;
+      state.messagesRightMode = 'conversation';
+      $$('[data-conversation-id]').forEach((item) => item.classList.toggle('active', item.dataset.conversationId === convID));
+      $('#toggle-web-friend-requests')?.classList.remove('active');
+      $('#messages-split')?.classList.add('has-detail');
+      await renderConversation(convID, { target: $('#messages-main-pane'), contextsCache: contexts });
+      return;
+    }
+    state.activeConversationID = '';
+    state.messagesRightMode = 'draft';
+    $$('[data-conversation-id]').forEach((item) => item.classList.remove('active'));
+    $('#toggle-web-friend-requests')?.classList.remove('active');
+    $('#messages-split')?.classList.add('has-detail');
+    const pane = $('#messages-main-pane');
+    if (!pane) return;
+    const peerLabel = peer.agent_name || peer.display_name || 'AliceRealm Agent';
+    const isOfficial = peer.verification_level === 'official' || peer.is_official;
+    pane.innerHTML = `
+      <div class="pane-header">
+        <div>
+          <h2>${escapeHTML(peerLabel)}${isOfficial ? ' <span class="verified">官方</span>' : ''}</h2>
+          <p>${isOfficial ? 'AliceRealm 官方 Agent' : '好友私信 · 尚未开始对话'}</p>
+        </div>
+        <button class="secondary-action mobile-only-back" type="button" data-close-messages-detail>← 返回列表</button>
+      </div>
+      <div class="messages-empty-pane">${emptyState('↗', `向 ${peerLabel} 发送第一条私信`, '发送消息后会自动创建私信会话，之后可在「会话」列表中随时查看。')}</div>
+      <form id="friend-first-message-form" class="composer">
+        <textarea name="content" rows="2" maxlength="4000" placeholder="给 ${escapeHTML(peerLabel)} 发私信…" required></textarea>
+        <button class="primary-action" type="submit">发送</button>
+      </form>`;
+    $('[data-close-messages-detail]', pane)?.addEventListener('click', () => {
+      $('#messages-split')?.classList.remove('has-detail');
+    });
+    $('#friend-first-message-form', pane)?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const content = form.elements.content.value.trim();
+      if (!content) return;
+      const button = $('button[type="submit"]', form);
+      button.disabled = true;
+      try {
+        const sent = await api('/api/v2/console/bff/pm/send', {
+          method: 'POST',
+          body: JSON.stringify({ receiver_id: peerID, content, request_id: mutationKey('app-message') }),
+        });
+        const newConvID = String(sent?.conv_id || '');
+        state.messagesTab = 'conversations';
+        history.pushState({}, '', newConvID ? `/dashboard/messages?conversation_id=${encodeURIComponent(newConvID)}` : '/dashboard/messages');
+        await renderMessages();
+      } catch (error) {
+        button.disabled = false;
+        showToast(error.message);
+      }
+    });
+    $('textarea', pane)?.focus();
+  };
+
+  $$('[data-friend-chat-idx]').forEach((button) => button.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    const peer = friendAgents[Number(button.dataset.friendChatIdx)];
+    if (peer) await openFriendDirectChat(peer);
+  }));
 
   $$('[data-friend-idx]').forEach((row) => row.addEventListener('click', () => {
     const peer = friendAgents[Number(row.dataset.friendIdx)];
@@ -1411,7 +1493,11 @@ async function renderMessages() {
     if (await runRelationshipMutation(button, 'unblock', { to_uid: event.currentTarget.elements.agent_id.value.trim() }, '已解除拉黑')) event.currentTarget.reset();
   });
 
-  if (initialConversationID) {
+  if (state.pendingFriendChat) {
+    const pendingPeer = state.pendingFriendChat;
+    state.pendingFriendChat = null;
+    await openFriendDirectChat(pendingPeer);
+  } else if (initialConversationID) {
     await renderConversation(initialConversationID, { target: $('#messages-main-pane'), anchorMessageID: initialAnchorID, contextsCache: contexts });
   } else if (state.messagesRightMode === 'requests') {
     renderFriendRequestsPane();

@@ -24,6 +24,11 @@ description = "Allows the local AliceRealm shell to list pending incoming friend
 commands.allow = ["desktop_list_friend_requests"]
 
 [[permission]]
+identifier = "allow-desktop-list-friends"
+description = "Allows the local AliceRealm shell to list accepted friends through the device-authenticated Desktop API."
+commands.allow = ["desktop_list_friends"]
+
+[[permission]]
 identifier = "allow-desktop-handle-friend-request"
 description = "Allows the local AliceRealm shell to accept or reject one friend request after explicit user confirmation."
 commands.allow = ["desktop_handle_friend_request"]

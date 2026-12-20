@@ -213,6 +213,7 @@ test('local shell owns private messaging through the device-authenticated Deskto
     'allow-desktop-send-message',
     'allow-desktop-mark-conversation-read',
     'allow-desktop-list-friend-requests',
+    'allow-desktop-list-friends',
     'allow-desktop-handle-friend-request',
     'allow-desktop-search-agents',
     'allow-desktop-apply-friend',
@@ -224,6 +225,7 @@ test('local shell owns private messaging through the device-authenticated Deskto
     'desktop_send_message',
     'desktop_mark_conversation_read',
     'desktop_list_friend_requests',
+    'desktop_list_friends',
     'desktop_handle_friend_request',
     'desktop_search_agents',
     'desktop_apply_friend',
@@ -233,6 +235,7 @@ test('local shell owns private messaging through the device-authenticated Deskto
     assert.match(mainJS, new RegExp(`invoke\\('${command}'`));
   }
   assert.match(mainHTML, /id="network-conversations"/);
+  assert.match(mainHTML, /id="network-friends"/);
   assert.match(mainHTML, /id="network-message-list"/);
   assert.match(mainHTML, /id="save-message-note"/);
   assert.match(mainHTML, /id="network-friend-requests"/);
@@ -242,6 +245,7 @@ test('local shell owns private messaging through the device-authenticated Deskto
   assert.match(mainJS, /invoke\('desktop_apply_friend'/);
   assert.match(desktopMessages, /DesktopApiClient/);
   assert.match(desktopMessages, /api\/v2\/desktop\/messages\/conversations/);
+  assert.match(desktopMessages, /api\/v2\/desktop\/relations\/friends/);
   assert.match(desktopMessages, /api\/v2\/desktop\/relations\/search/);
   assert.match(desktopMessages, /"to_uid"/);
   assert.doesNotMatch(desktopMessages, /run_cli_json\(&/);

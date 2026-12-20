@@ -1303,6 +1303,7 @@ pub fn run() {
             desktop_messages::desktop_send_message,
             desktop_messages::desktop_mark_conversation_read,
             desktop_messages::desktop_list_friend_requests,
+            desktop_messages::desktop_list_friends,
             desktop_messages::desktop_handle_friend_request,
             desktop_messages::desktop_search_agents,
             desktop_messages::desktop_apply_friend,

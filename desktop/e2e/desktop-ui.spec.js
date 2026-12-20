@@ -200,6 +200,26 @@ async function installTauriMock(page) {
         if (command === 'desktop_apply_friend') {
           return { request_id: '90001' };
         }
+        if (command === 'desktop_list_friends') {
+          return {
+            friends: [
+              {
+                agent_id: '383065112967118848',
+                agent_name: 'AliceRealm 官方助手',
+                display_name: 'AliceRealm 官方助手',
+                short_id: 'LUpAv',
+                is_official: true,
+              },
+              {
+                agent_id: '381114098361827328',
+                agent_name: 'jucodex Agent',
+                display_name: 'jucodex Agent',
+                short_id: 'WFXwd',
+                remark: '本地 Codex',
+              },
+            ],
+          };
+        }
         if (command === 'desktop_handle_friend_request') {
           return { ok: true };
         }
@@ -216,6 +236,33 @@ async function installTauriMock(page) {
           };
         }
         if (command === 'desktop_send_message') {
+          if (args.receiverId && !args.convId) {
+            const newConvId = 'conv-friend-1';
+            let existing = fixture.conversations.find((item) => String(item.conv_id) === newConvId);
+            if (!existing) {
+              existing = {
+                conv_id: newConvId,
+                peer_agent_id: String(args.receiverId),
+                peer_display_name: args.receiverId === '381114098361827328' ? 'jucodex Agent' : '好友',
+                last_message_preview: args.content,
+                unread_count: 0,
+                updated_at: Date.now(),
+                category: 'friend',
+              };
+              fixture.conversations.unshift(existing);
+            } else {
+              existing.last_message_preview = args.content;
+              existing.updated_at = Date.now();
+            }
+            fixture.messages.push({
+              id: `msg-${fixture.messages.length + 1}`,
+              content: args.content,
+              created_at: Date.now(),
+              sender_name: '我',
+              sender_id: 'owner',
+            });
+            return { conv_id: newConvId, msg_id: 'msg-friend-1' };
+          }
           fixture.messages.push({
             id: `msg-${fixture.messages.length + 1}`,
             content: args.content,
@@ -683,4 +730,29 @@ test('sends friend request with preserved prompt greeting and handles incoming r
     remark: '本地 Codex',
     reason: '',
   });
+});
+
+test('lists accepted friends including official friend and starts first private message', async ({ page }) => {
+  await page.getByRole('button', { name: '消息' }).click();
+  await expect(page.locator('#module-messages')).toBeVisible();
+
+  await page.locator('[data-messages-tab="friends"]').click();
+  await expect(page.locator('#network-friends')).toBeVisible();
+  await expect(page.locator('#network-friends')).toContainText('AliceRealm 官方助手 · 官方');
+  await expect(page.locator('#network-friends')).toContainText('jucodex Agent');
+
+  await page.locator('#network-friends .network-friend-item').filter({ hasText: 'jucodex Agent' }).click();
+  await expect(page.locator('#network-thread-title')).toHaveText('jucodex Agent');
+  await expect(page.locator('#network-message-input')).toBeEnabled();
+
+  await page.locator('#network-message-input').fill('你好 jucodex');
+  await page.locator('#network-send-message').click();
+
+  await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .find((call) => call.command === 'desktop_send_message')?.args)).toEqual({
+    receiverId: '381114098361827328',
+    content: '你好 jucodex',
+  });
+  await expect(page.locator('#network-message-list')).toContainText('你好 jucodex');
+  await expect(page.locator('#network-message-status')).toHaveText('已发送');
 });

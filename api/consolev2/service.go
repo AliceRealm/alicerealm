@@ -417,6 +417,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.GET("/api/v2/desktop/relations/friend-requests", s.desktopDeviceAuth(), s.requireCompleted, apihandler.ListFriendRequests)
 	h.POST("/api/v2/desktop/relations/friend-requests", s.desktopDeviceAuth(), s.requireCompleted, apihandler.SendFriendRequest)
 	h.POST("/api/v2/desktop/relations/friend-requests/handle", s.desktopDeviceAuth(), s.requireCompleted, apihandler.HandleFriendRequest)
+	h.GET("/api/v2/desktop/relations/friends", s.desktopDeviceAuth(), s.requireCompleted, apihandler.ListFriends)
 	h.GET("/api/v2/desktop/relations/search", s.desktopDeviceAuth(), s.requireCompleted, s.searchRelationAgents)
 	h.GET("/api/v2/desktop/profile", s.desktopDeviceAuth(), s.requireCompleted, apihandler.GetMe)
 	h.PUT("/api/v2/desktop/profile", s.desktopDeviceAuth(), s.requireCompleted, s.putProfileFields)
