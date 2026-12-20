@@ -223,6 +223,10 @@
                 <button id="toggle-friend-search" type="button" title="查找并添加好友">＋ 查找好友</button>
               </div>
             </div>
+            <div class="network-list-tabs" role="tablist" aria-label="会话与好友">
+              <button type="button" role="tab" class="active" aria-selected="true" data-messages-tab="conversations">会话</button>
+              <button type="button" role="tab" aria-selected="false" data-messages-tab="friends">好友 <span id="network-friends-count"></span></button>
+            </div>
             <div class="network-search-box">
               <input id="conversation-filter" type="search" maxlength="100" placeholder="筛选当前会话…" aria-label="筛选当前会话" />
             </div>
@@ -243,6 +247,7 @@
             </button>
             <div id="network-sync-state" class="network-sync-state">正在建立实时连接…</div>
             <div id="network-conversations" class="network-list"></div>
+            <div id="network-friends" class="network-list" hidden></div>
           </aside>
 
           <section class="network-thread" aria-labelledby="network-thread-title">

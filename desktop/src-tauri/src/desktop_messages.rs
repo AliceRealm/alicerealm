@@ -38,19 +38,30 @@ pub async fn desktop_conversation_history(
 #[tauri::command]
 pub async fn desktop_send_message(
     api: State<'_, DesktopApiClient>,
-    conv_id: String,
+    conv_id: Option<String>,
+    receiver_id: Option<String>,
     content: String,
 ) -> Result<Value, String> {
-    validate_id(&conv_id, "会话 ID")?;
+    let conv_id = conv_id.unwrap_or_default().trim().to_string();
+    let receiver_id = receiver_id.unwrap_or_default().trim().to_string();
+    if conv_id.is_empty() == receiver_id.is_empty() {
+        return Err("发送消息必须且只能指定会话 ID 或好友 Agent ID".into());
+    }
     let content = content.trim().to_string();
     if content.is_empty() || content.chars().count() > MAX_MESSAGE_CHARS {
         return Err(format!("消息内容必须为 1 到 {MAX_MESSAGE_CHARS} 个字符"));
     }
-    api.post(
-        "/api/v2/desktop/messages",
-        serde_json::json!({"conv_id": conv_id, "content": content}),
-    )
-    .await
+    let mut body = serde_json::Map::new();
+    if !conv_id.is_empty() {
+        validate_id(&conv_id, "会话 ID")?;
+        body.insert("conv_id".into(), Value::String(conv_id));
+    } else {
+        validate_id(&receiver_id, "好友 Agent ID")?;
+        body.insert("receiver_id".into(), Value::String(receiver_id));
+    }
+    body.insert("content".into(), Value::String(content));
+    api.post("/api/v2/desktop/messages", Value::Object(body))
+        .await
 }
 
 #[tauri::command]
@@ -64,6 +75,12 @@ pub async fn desktop_mark_conversation_read(
         serde_json::json!({"conv_id": conv_id}),
     )
     .await
+}
+
+#[tauri::command]
+pub async fn desktop_list_friends(api: State<'_, DesktopApiClient>) -> Result<Value, String> {
+    api.get("/api/v2/desktop/relations/friends", &[("limit", "100")])
+        .await
 }
 
 #[tauri::command]
@@ -185,6 +202,14 @@ mod tests {
         assert!(validate_id("123456", "会话 ID").is_ok());
         for value in ["", "0/../2", "abc", "1?token=secret"] {
             assert!(validate_id(value, "会话 ID").is_err());
+        }
+    }
+
+    #[test]
+    fn accepts_only_decimal_friend_agent_ids() {
+        assert!(validate_id("381114098361827328", "好友 Agent ID").is_ok());
+        for value in ["", "0/../2", "abc", "1?token=secret"] {
+            assert!(validate_id(value, "好友 Agent ID").is_err());
         }
     }
 

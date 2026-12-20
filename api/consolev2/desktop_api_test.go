@@ -68,7 +68,7 @@ func TestDesktopCapabilitiesRequireAValidDeviceAndExposeStableContract(t *testin
 	for _, capability := range capabilities {
 		available[capability.(string)] = true
 	}
-	for _, required := range []string{"messages.send", "discovery.read", "profile.read", "profile.write", "context.read", "context.write", "services.read", "services.write"} {
+	for _, required := range []string{"messages.send", "relations.friends.read", "discovery.read", "profile.read", "profile.write", "context.read", "context.write", "services.read", "services.write"} {
 		if !available[required] {
 			t.Fatalf("missing desktop capability %q: %#v", required, capabilities)
 		}

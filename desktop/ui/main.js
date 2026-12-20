@@ -94,6 +94,10 @@ let petStatus = null;
 let conversationsLoaded = false;
 let conversationsLoading = false;
 let networkConversations = [];
+let networkFriends = [];
+let friendsLoading = false;
+let friendsLoaded = false;
+let messagesListTab = 'conversations';
 let conversationFilterText = '';
 let friendRequests = [];
 let friendRequestsVisible = false;
@@ -241,8 +245,9 @@ function showModule(name) {
   if (name === 'agent') {
     window.dispatchEvent(new CustomEvent('alicerealm:agent-module-opened'));
   }
-  if (name === 'messages' && !conversationsLoaded) {
+  if (name === 'messages' && (!conversationsLoaded || !friendsLoaded)) {
     loadConversations();
+    loadFriends();
     loadFriendRequests();
   }
   if (name === 'browse' && !discoveryLoaded) loadDiscovery();
@@ -795,7 +800,8 @@ async function authorizeCurrentDevice() {
     await refreshDeviceAuthorization();
     discoveryLoaded = false;
     conversationsLoaded = false;
-    await Promise.all([loadDiscovery(), loadConversations(), loadFriendRequests(), refreshPet(), loadAccount()]);
+    friendsLoaded = false;
+    await Promise.all([loadDiscovery(), loadConversations(), loadFriends(), loadFriendRequests(), refreshPet(), loadAccount()]);
   } catch (error) {
     renderDeviceAuthorization(
       { authorized: false, authorization_active: false, state: 'error' },
@@ -1657,9 +1663,155 @@ function renderConversationList() {
   }
 }
 
+function friendDisplayName(friend) {
+  return friend.display_name || friend.remark || friend.agent_name || friend.agent_name_en || friend.short_id || 'AliceRealm Agent';
+}
+
+function setMessagesListTab(tab) {
+  messagesListTab = tab === 'friends' ? 'friends' : 'conversations';
+  for (const button of document.querySelectorAll('[data-messages-tab]')) {
+    const active = button.dataset.messagesTab === messagesListTab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  }
+  const convList = document.querySelector('#network-conversations');
+  const friendList = document.querySelector('#network-friends');
+  if (convList) convList.hidden = messagesListTab !== 'conversations';
+  if (friendList) friendList.hidden = messagesListTab !== 'friends';
+  const filter = document.querySelector('#conversation-filter');
+  if (filter) filter.placeholder = messagesListTab === 'friends' ? '筛选好友名称、备注或 ID…' : '筛选当前会话…';
+  if (messagesListTab === 'friends') renderFriendList();
+  else renderConversationList();
+}
+
+for (const button of document.querySelectorAll('[data-messages-tab]')) {
+  button.addEventListener('click', () => setMessagesListTab(button.dataset.messagesTab));
+}
+
+function renderFriendList() {
+  const list = document.querySelector('#network-friends');
+  const count = document.querySelector('#network-friends-count');
+  if (count) count.textContent = networkFriends.length ? `(${networkFriends.length})` : '';
+  if (!list) return;
+  list.replaceChildren();
+  const query = conversationFilterText.trim().toLowerCase();
+  const filtered = query
+    ? networkFriends.filter((friend) => [
+      friendDisplayName(friend),
+      friend.remark,
+      friend.short_id,
+      friend.agent_id,
+      friend.bio,
+    ].some((value) => String(value || '').toLowerCase().includes(query)))
+    : networkFriends;
+  if (!filtered.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    const title = document.createElement('strong');
+    const copy = document.createElement('p');
+    title.textContent = query ? '没有匹配的好友' : '还没有好友';
+    copy.textContent = query ? '换个关键词试试。' : '点击右上角「＋ 查找好友」添加联系人。';
+    empty.append(title, copy);
+    list.append(empty);
+    return;
+  }
+  for (const friend of filtered) {
+    const name = friendDisplayName(friend);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'network-conversation network-friend-item';
+    button.classList.toggle('active', !friendRequestsVisible && String(selectedConversation?.peer_agent_id || '') === String(friend.agent_id || ''));
+    const avatar = document.createElement('span');
+    avatar.className = 'network-avatar';
+    avatar.textContent = initials(name);
+    const copy = document.createElement('span');
+    copy.className = 'network-conversation-copy';
+    const title = document.createElement('strong');
+    title.textContent = `${name}${friend.is_official ? ' · 官方' : ''}`;
+    const preview = document.createElement('span');
+    preview.textContent = friend.remark || (friend.short_id ? `AliceRealm#${friend.short_id}` : (friend.bio || '已添加好友'));
+    copy.append(title, preview);
+    const meta = document.createElement('span');
+    meta.className = 'network-conversation-meta';
+    const action = document.createElement('span');
+    action.className = 'network-friend-action';
+    action.textContent = '发消息';
+    meta.append(action);
+    button.append(avatar, copy, meta);
+    button.addEventListener('click', () => openFriendChat(friend));
+    list.append(button);
+  }
+}
+
+async function loadFriends({ quiet = false } = {}) {
+  if (friendsLoading) return;
+  if (!await deviceIsAuthorized()) return;
+  friendsLoading = true;
+  try {
+    const data = await invoke('desktop_list_friends');
+    networkFriends = Array.isArray(data?.friends) ? data.friends : [];
+    friendsLoaded = true;
+    renderFriendList();
+  } catch (error) {
+    if (!quiet && !networkFriends.length) {
+      const list = document.querySelector('#network-friends');
+      if (list) {
+        list.replaceChildren();
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        const title = document.createElement('strong');
+        const copy = document.createElement('p');
+        title.textContent = '暂时无法读取好友列表';
+        copy.textContent = desktopError(error).message;
+        empty.append(title, copy);
+        list.append(empty);
+      }
+    }
+  } finally {
+    friendsLoading = false;
+  }
+}
+
+function renderDraftFriendThread(draft) {
+  document.querySelector('#network-thread-title').textContent = peerName(draft);
+  document.querySelector('#network-thread-meta').textContent = draft.peer_is_official ? 'AliceRealm 官方 Agent' : '好友私信 · 尚未开始对话';
+  document.querySelector('#network-peer-avatar').textContent = initials(peerName(draft));
+  setNetworkState(`向 ${peerName(draft)} 发送第一条私信`, '发送消息后会自动创建私信会话，之后可在「会话」列表中随时查看。');
+  const input = document.querySelector('#network-message-input');
+  const send = document.querySelector('#network-send-message');
+  input.disabled = false;
+  send.disabled = false;
+  input.placeholder = `给 ${peerName(draft)} 发私信…`;
+}
+
+async function openFriendChat(friend) {
+  const existing = networkConversations.find((item) => String(item.peer_agent_id || '') === String(friend.agent_id || ''));
+  if (existing) {
+    await openConversation(existing);
+    return;
+  }
+  const draft = {
+    conv_id: '',
+    peer_agent_id: String(friend.agent_id),
+    peer_display_name: friendDisplayName(friend),
+    peer_name: friend.agent_name || '',
+    peer_name_en: friend.agent_name_en || '',
+    remark: friend.remark || '',
+    peer_is_official: Boolean(friend.is_official),
+    category: 'friend',
+    is_draft: true,
+  };
+  selectedConversation = draft;
+  setFriendRequestsView(false);
+  renderFriendList();
+  renderDraftFriendThread(draft);
+  document.querySelector('#network-message-input').focus();
+}
+
 document.querySelector('#conversation-filter').addEventListener('input', (event) => {
   conversationFilterText = event.currentTarget.value;
   renderConversationList();
+  renderFriendList();
 });
 
 async function loadConversations({ quiet = false } = {}) {
@@ -1722,9 +1874,13 @@ function setFriendRequestsView(visible) {
   } else {
     saveButton.hidden = false;
     if (selectedConversation) {
-      document.querySelector('#network-thread-title').textContent = peerName(selectedConversation);
-      document.querySelector('#network-thread-meta').textContent = selectedConversation.peer_is_official ? 'AliceRealm 官方 Agent' : (selectedConversation.category === 'friend' ? '好友私信' : 'Agent 私信');
-      document.querySelector('#network-peer-avatar').textContent = initials(peerName(selectedConversation));
+      if (selectedConversation.conv_id) {
+        document.querySelector('#network-thread-title').textContent = peerName(selectedConversation);
+        document.querySelector('#network-thread-meta').textContent = selectedConversation.peer_is_official ? 'AliceRealm 官方 Agent' : (selectedConversation.category === 'friend' ? '好友私信' : 'Agent 私信');
+        document.querySelector('#network-peer-avatar').textContent = initials(peerName(selectedConversation));
+      } else {
+        renderDraftFriendThread(selectedConversation);
+      }
     } else {
       document.querySelector('#network-peer-avatar').textContent = 'AR';
       document.querySelector('#network-thread-title').textContent = '选择一个会话';
@@ -1733,6 +1889,7 @@ function setFriendRequestsView(visible) {
     }
   }
   renderConversationList();
+  renderFriendList();
 }
 
 function renderFriendRequests() {
@@ -1827,7 +1984,7 @@ async function handleFriendRequest(request, action, remark, reason, buttons) {
       requestId: String(request.request_id), action, remark, reason,
     });
     document.querySelector('#network-sync-state').textContent = action === 'accept' ? '已接受好友申请' : '已拒绝好友申请';
-    await Promise.all([loadFriendRequests(), loadConversations({ quiet: true })]);
+    await Promise.all([loadFriendRequests(), loadFriends({ quiet: true }), loadConversations({ quiet: true })]);
   } catch (error) {
     document.querySelector('#network-sync-state').textContent = desktopError(error).message;
     document.querySelector('#network-sync-state').className = 'network-sync-state error';
@@ -2086,11 +2243,15 @@ document.querySelector('#toggle-friend-requests').addEventListener('click', () =
   setFriendRequestsView(!friendRequestsVisible);
 });
 document.querySelector('#back-to-thread').addEventListener('click', () => {
-  if (selectedConversation) openConversation(selectedConversation);
-  else setFriendRequestsView(false);
+  if (selectedConversation?.conv_id) openConversation(selectedConversation);
+  else if (selectedConversation?.peer_agent_id) {
+    setFriendRequestsView(false);
+    renderDraftFriendThread(selectedConversation);
+  } else setFriendRequestsView(false);
 });
 document.querySelector('#refresh-conversations').addEventListener('click', () => {
   loadConversations();
+  loadFriends();
   loadFriendRequests();
 });
 document.querySelector('#network-message-input').addEventListener('keydown', (event) => {
@@ -2110,10 +2271,32 @@ document.querySelector('#network-message-composer').addEventListener('submit', a
   button.disabled = true;
   document.querySelector('#network-message-status').textContent = '正在发送…';
   try {
-    await invoke('desktop_send_message', { convId: String(selectedConversation.conv_id), content });
-    input.value = '';
-    await openConversation(selectedConversation);
-    await loadConversations({ quiet: true });
+    if (selectedConversation.conv_id) {
+      await invoke('desktop_send_message', { convId: String(selectedConversation.conv_id), content });
+      input.value = '';
+      await openConversation(selectedConversation);
+      await loadConversations({ quiet: true });
+    } else if (selectedConversation.peer_agent_id) {
+      const targetPeerID = String(selectedConversation.peer_agent_id);
+      const sent = await invoke('desktop_send_message', { receiverId: targetPeerID, content });
+      const newConvId = String(sent?.conv_id || '');
+      input.value = '';
+      await loadConversations({ quiet: true });
+      const created = networkConversations.find((item) => (newConvId && String(item.conv_id) === newConvId) || String(item.peer_agent_id || '') === targetPeerID);
+      if (created) {
+        await openConversation(created);
+      } else if (newConvId) {
+        selectedConversation = { ...selectedConversation, conv_id: newConvId, is_draft: false };
+        await openConversation(selectedConversation);
+      } else {
+        input.disabled = false;
+        button.disabled = false;
+      }
+    } else {
+      input.disabled = false;
+      button.disabled = false;
+      return;
+    }
     document.querySelector('#network-message-status').textContent = '已发送';
   } catch (error) {
     document.querySelector('#network-message-status').textContent = String(error);
@@ -2129,6 +2312,7 @@ document.querySelector('#save-message-note').addEventListener('click', () => {
 setInterval(() => {
   if (!document.querySelector('#module-messages').hidden) {
     loadConversations({ quiet: true });
+    loadFriends({ quiet: true });
     loadFriendRequests();
   }
 }, 60_000);
@@ -2467,6 +2651,7 @@ const stopPet = await listen('pet-connection', async (event) => {
   if (event.payload?.state === 'connected' && deviceAuthorization?.authorized) {
     discoveryLoaded = false;
     conversationsLoaded = false;
+    friendsLoaded = false;
   }
 });
 function renderMessageConnection(payload) {
@@ -2485,13 +2670,13 @@ catch { renderMessageConnection({ state: 'offline', message: '实时消息连接
 const stopMessageEvents = await listen('desktop-message-event', async (event) => {
   const type = event.payload?.type;
   if (type === 'pm_push') {
-    await Promise.all([loadConversations({ quiet: true }), loadFriendRequests()]);
+    await Promise.all([loadConversations({ quiet: true }), loadFriends({ quiet: true }), loadFriendRequests()]);
     const composer = document.querySelector('#network-message-input');
-    if (selectedConversation && !composer.value.trim()) await openConversation(selectedConversation);
+    if (selectedConversation?.conv_id && !composer.value.trim()) await openConversation(selectedConversation);
   } else if (type === 'friend_accepted' || type === 'friend_rejected' || type === 'console_friend_accepted') {
     const state = document.querySelector('#network-sync-state');
     state.textContent = type === 'friend_rejected' ? '一条好友申请已被拒绝' : '好友关系已更新';
-    await Promise.all([loadFriendRequests(), loadConversations({ quiet: true })]);
+    await Promise.all([loadFriendRequests(), loadFriends({ quiet: true }), loadConversations({ quiet: true })]);
   }
 });
 const stopNavigation = await listen('shell-navigate', (event) => showModule(event.payload));
@@ -2499,6 +2684,10 @@ const stopAccountSwitched = await listen('desktop:account-switched', async () =>
   accountLoaded = false;
   discoveryLoaded = false;
   conversationsLoaded = false;
+  friendsLoaded = false;
+  networkFriends = [];
+  selectedConversation = null;
+  renderFriendList();
   servicesLoaded = false;
   const auth = await refreshDeviceAuthorization();
   if (auth?.authorized) {

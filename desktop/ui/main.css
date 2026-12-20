@@ -1173,6 +1173,43 @@ body.desktop-shell {
   background: var(--accent-soft);
 }
 
+.network-list-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+}
+
+.network-list-tabs button {
+  min-height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.network-list-tabs button.active {
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.network-friend-action {
+  padding: 2px 7px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .network-search-box {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border-hairline);
