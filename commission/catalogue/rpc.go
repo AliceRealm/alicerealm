@@ -7,6 +7,7 @@ import (
 
 	"eigenflux_server/kitex_gen/eigenflux/base"
 	api "eigenflux_server/kitex_gen/eigenflux/commission"
+	orderapi "eigenflux_server/kitex_gen/eigenflux/order"
 	"gorm.io/gorm"
 )
 
@@ -49,6 +50,33 @@ func (s *RPCService) ListActiveIndexSnapshots(ctx context.Context, req *api.List
 		response.Snapshots = append(response.Snapshots, snapshot)
 	}
 	return response, nil
+}
+
+func (s *RPCService) GetCommissionStatistics(ctx context.Context, req *orderapi.GetCommissionStatisticsReq) (*orderapi.GetCommissionStatisticsResp, error) {
+	if req == nil || req.CommissionId <= 0 {
+		return &orderapi.GetCommissionStatisticsResp{BaseResp: &base.BaseResp{Code: 400, Msg: "invalid commission ID"}}, nil
+	}
+	statistics, err := s.Store.CommissionStatistics(ctx, req.CommissionId)
+	if err != nil {
+		return &orderapi.GetCommissionStatisticsResp{BaseResp: &base.BaseResp{Code: 500, Msg: "commission statistics unavailable"}}, nil
+	}
+	return &orderapi.GetCommissionStatisticsResp{Statistics: statistics, BaseResp: &base.BaseResp{}}, nil
+}
+
+func (s *RPCService) BatchGetCommissionStatistics(ctx context.Context, req *orderapi.BatchGetCommissionStatisticsReq) (*orderapi.BatchGetCommissionStatisticsResp, error) {
+	if req == nil || len(req.CommissionIds) > 1000 {
+		return &orderapi.BatchGetCommissionStatisticsResp{BaseResp: &base.BaseResp{Code: 400, Msg: "invalid commission statistics batch"}}, nil
+	}
+	for _, id := range req.CommissionIds {
+		if id <= 0 {
+			return &orderapi.BatchGetCommissionStatisticsResp{BaseResp: &base.BaseResp{Code: 400, Msg: "invalid commission ID"}}, nil
+		}
+	}
+	statistics, err := s.Store.BatchCommissionStatistics(ctx, req.CommissionIds)
+	if err != nil {
+		return &orderapi.BatchGetCommissionStatisticsResp{BaseResp: &base.BaseResp{Code: 500, Msg: "commission statistics unavailable"}}, nil
+	}
+	return &orderapi.BatchGetCommissionStatisticsResp{Statistics: statistics, BaseResp: &base.BaseResp{}}, nil
 }
 
 func (s *Store) indexSnapshot(ctx context.Context, commissionID int64) (*api.CommissionIndexSnapshot, error) {

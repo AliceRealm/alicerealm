@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"eigenflux_server/pkg/embeddingmeta"
@@ -102,6 +103,16 @@ func (c *Client) Dimensions() int {
 
 func (c *Client) Model() string {
 	return c.model
+}
+
+func (c *Client) Configured() bool {
+	if c == nil {
+		return false
+	}
+	if c.provider == ProviderOllama {
+		return strings.TrimSpace(c.baseURL) != ""
+	}
+	return strings.TrimSpace(c.apiKey) != ""
 }
 
 func (c *Client) GetEmbedding(ctx context.Context, text string) ([]float32, error) {

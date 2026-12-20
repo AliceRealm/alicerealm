@@ -141,6 +141,7 @@ var Blocking = []Step{
 	{Table: "commission_wallet_kyc_verifications", Where: "agent_id = $1"},
 	{Table: "commission_wallet_mutation_receipts", Where: "agent_id = $1"},
 	{Table: "commission_outbox", Where: "aggregate_id IN (SELECT order_id FROM commission_orders WHERE buyer_agent_id = $1 OR seller_agent_id = $1) AND aggregate_type = 'commission_order_notification'"},
+	{Table: "commission_order_reviews", Where: "buyer_agent_id = $1 OR seller_agent_id = $1"},
 	{Table: "commission_order_events", Where: "order_id IN (SELECT order_id FROM commission_orders WHERE buyer_agent_id = $1 OR seller_agent_id = $1)"},
 	{Table: "commission_order_mutation_receipts", Where: "order_id IN (SELECT order_id FROM commission_orders WHERE buyer_agent_id = $1 OR seller_agent_id = $1)"},
 	{Table: "commission_orders", Where: "buyer_agent_id = $1 OR seller_agent_id = $1"},

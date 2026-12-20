@@ -76,14 +76,13 @@ func (c *CommissionIndexConsumer) Handle(ctx context.Context, _ string, values m
 		}
 		return HandleSuccess
 	}
-	if c.embedder == nil {
-		metrics.CommissionProjectionFailures.WithLabelValues("embedding").Inc()
-		return HandleRetry
-	}
-	embedding, err := c.embedder.GetEmbedding(ctx, featureindex.CommissionEmbeddingInput(catalogue))
-	if err != nil {
-		metrics.CommissionProjectionFailures.WithLabelValues("embedding").Inc()
-		return HandleRetry
+	var embedding []float32
+	if c.embedder != nil {
+		embedding, err = c.embedder.GetEmbedding(ctx, featureindex.CommissionEmbeddingInput(catalogue))
+		if err != nil {
+			metrics.CommissionProjectionFailures.WithLabelValues("embedding").Inc()
+			return HandleRetry
+		}
 	}
 	if err := c.store.Upsert(ctx, featureindex.BuildCommissionDocument(catalogue, statistics, embedding)); err != nil {
 		metrics.CommissionProjectionFailures.WithLabelValues("index_write").Inc()

@@ -19,6 +19,7 @@ import (
 	auth "eigenflux_server/kitex_gen/eigenflux/auth"
 	"eigenflux_server/kitex_gen/eigenflux/auth/authservice"
 	"eigenflux_server/kitex_gen/eigenflux/commission/commissionservice"
+	"eigenflux_server/kitex_gen/eigenflux/order/orderservice"
 	"eigenflux_server/pkg/config"
 	"eigenflux_server/pkg/db"
 	"eigenflux_server/pkg/idgen"
@@ -159,11 +160,23 @@ func main() {
 	if err != nil {
 		log.Fatalf("resolve Commission RPC address: %v", err)
 	}
-	rpcServer := commissionservice.NewServer(&catalogue.RPCService{Store: store}, rpcx.ServerOptions(rpcAddr, registry, "CommissionService", metrics.KitexServerMW())...)
+	rpcHandler := &catalogue.RPCService{Store: store}
+	rpcServer := commissionservice.NewServer(rpcHandler, rpcx.ServerOptions(rpcAddr, registry, cfg.CommissionSourceService, metrics.KitexServerMW())...)
 	go func() {
-		log.Printf("AliceRealm Commission RPC listening on %s", rpcAddr)
+		log.Printf("AliceRealm Commission RPC (%s) listening on %s", cfg.CommissionSourceService, rpcAddr)
 		if err := rpcServer.Run(); err != nil {
 			log.Fatalf("Commission RPC failed: %v", err)
+		}
+	}()
+	orderRPCAddr, err := net.ResolveTCPAddr("tcp", cfg.ListenAddr(cfg.CommissionOrderRPCPort))
+	if err != nil {
+		log.Fatalf("resolve Commission Order RPC address: %v", err)
+	}
+	orderRPCServer := orderservice.NewServer(rpcHandler, rpcx.ServerOptions(orderRPCAddr, registry, cfg.OrderSourceService, metrics.KitexServerMW())...)
+	go func() {
+		log.Printf("AliceRealm Commission Order RPC (%s) listening on %s", cfg.OrderSourceService, orderRPCAddr)
+		if err := orderRPCServer.Run(); err != nil {
+			log.Fatalf("Commission Order RPC failed: %v", err)
 		}
 	}()
 	port := cfg.CommissionHTTPPort

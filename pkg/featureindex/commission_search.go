@@ -400,9 +400,13 @@ func (s CommissionESStore) UpsertStatistics(ctx context.Context, statistics Comm
 }
 
 func (d CommissionDocument) SearchFields() map[string]any {
-	return map[string]any{"commission_id": d.CommissionID, "seller_agent_id": d.SellerAgentID,
+	fields := map[string]any{"commission_id": d.CommissionID, "seller_agent_id": d.SellerAgentID,
 		"active": d.Active, "catalogue_version": d.CatalogueVersion, "title": d.Title,
 		"capability_description": d.CapabilityDescription, "request_spec_text": d.RequestSpecText, "delivery_spec_text": d.DeliverySpecText,
 		"search_text": d.SearchText, "price_fen": d.PriceFen, "currency": d.Currency,
-		"promised_delivery_ms": d.PromisedDeliveryMS, "retrieval_slots": d.RetrievalSlots, "embedding": d.Embedding}
+		"promised_delivery_ms": d.PromisedDeliveryMS, "retrieval_slots": d.RetrievalSlots}
+	if len(d.Embedding) > 0 {
+		fields["embedding"] = d.Embedding
+	}
+	return fields
 }

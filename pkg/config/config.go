@@ -86,6 +86,7 @@ type Config struct {
 	CommissionAlipayKYCBizCode        string
 	CommissionAlipayKYCStateSecret    string
 	CommissionRPCPort                 int
+	CommissionOrderRPCPort            int
 	ProfileRPCPort                    int
 	ItemRPCPort                       int
 	SortRPCPort                       int
@@ -348,6 +349,7 @@ func Load() *Config {
 		CommissionAlipayKYCBizCode:        getEnv("COMMISSION_ALIPAY_KYC_BIZ_CODE", "CERT_PHOTO"),
 		CommissionAlipayKYCStateSecret:    getEnv("COMMISSION_ALIPAY_KYC_STATE_SECRET", ""),
 		CommissionRPCPort:                 getEnvInt("COMMISSION_RPC_PORT", 8889),
+		CommissionOrderRPCPort:            getEnvInt("COMMISSION_ORDER_RPC_PORT", 8890),
 		ProfileRPCPort:                    getEnvInt("PROFILE_RPC_PORT", 8881),
 		ItemRPCPort:                       getEnvInt("ITEM_RPC_PORT", 8882),
 		SortRPCPort:                       getEnvInt("SORT_RPC_PORT", 8883),

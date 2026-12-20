@@ -269,6 +269,9 @@ func (s *Store) RecordRefunded(ctx context.Context, orderID int64, provider, pro
 		if err := tx.Save(&row).Error; err != nil {
 			return err
 		}
+		if err := s.enqueueStatisticsIfStream(tx, row.CommissionID, now); err != nil {
+			return err
+		}
 		if err := s.reverseWalletCredit(tx, &row, now); err != nil {
 			return err
 		}
@@ -396,6 +399,11 @@ func (s *Store) versionedLifecycleMutation(ctx context.Context, actorID, orderID
 		row.State, row.UpdatedAt = to, now
 		if err := tx.Save(&row).Error; err != nil {
 			return err
+		}
+		if operation == "complete" {
+			if err := s.enqueueStatisticsIfStream(tx, row.CommissionID, now); err != nil {
+				return err
+			}
 		}
 		if err := s.appendOrderEvent(tx, row, actorID, role, "order.state.changed.v1", from, to, "", now); err != nil {
 			return err
