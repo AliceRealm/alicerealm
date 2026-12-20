@@ -30,6 +30,7 @@ mod desktop_api;
 mod desktop_messages;
 mod desktop_platform;
 mod local_homes;
+mod message_takeover;
 mod universal_chat_runtime;
 
 pub(crate) const API_ORIGIN: &str = "https://app.alicerealm.com";
@@ -1269,6 +1270,7 @@ pub fn run() {
         .manage(UpdateRuntime::new())
         .manage(codex_runtime::CodexRuntime::new())
         .manage(universal_chat_runtime::UniversalChatRuntime::new())
+        .manage(message_takeover::MessageTakeoverRuntime::new())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let app_handle = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -1349,7 +1351,10 @@ pub fn run() {
             universal_chat_runtime::universal_agent_new_session,
             universal_chat_runtime::universal_agent_send_message,
             universal_chat_runtime::universal_agent_interrupt,
-            universal_chat_runtime::universal_agent_respond_approval
+            universal_chat_runtime::universal_agent_respond_approval,
+            message_takeover::desktop_agent_takeover_turn,
+            message_takeover::desktop_agent_summarize_conversation,
+            message_takeover::desktop_agent_takeover_stop
         ])
         .setup(|app| {
             let approval_runtime = approval_bridge::start(app.handle().clone())?;
@@ -1430,6 +1435,7 @@ pub fn run() {
                     "quit" => {
                         codex_runtime::stop_now(app);
                         universal_chat_runtime::stop_now(app);
+                        message_takeover::stop_now(app);
                         app.exit(0)
                     }
                     _ => {}
