@@ -55,7 +55,7 @@ func TestOrderReviewsAndStatisticsRPC(t *testing.T) {
 	// Seed a confirmed output snapshot entry for delivery.
 	if err := service.store.db.Create(&workspaceSnapshotEntryRow{
 		SnapshotID: order.CurrentSnapshotID, LogicalPath: "outputs/report.md",
-		ObjectID: 9001, FileRole: "output", ByteSize: 128, SHA256: "0000000000000000000000000000000000000000000000000000000000000000",
+		ObjectID: 9001, FileRole: "output",
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -74,8 +74,8 @@ func TestOrderReviewsAndStatisticsRPC(t *testing.T) {
 
 	// GET /api/v1/orders/{id}/review before submission -> not_submitted.
 	getBeforeResp, getBeforeEnv := perform(t, h, http.MethodGet, "/api/v1/orders/"+strconv.FormatInt(order.OrderID, 10)+"/review", "seller-b", "", nil)
-	if getBeforeResp.StatusCode != http.StatusOK {
-		t.Fatalf("get review status=%d", getBeforeResp.StatusCode)
+	if getBeforeResp.Code != http.StatusOK {
+		t.Fatalf("get review status=%d", getBeforeResp.Code)
 	}
 	var beforeData struct {
 		Review       *OrderReview `json:"review"`
@@ -89,14 +89,14 @@ func TestOrderReviewsAndStatisticsRPC(t *testing.T) {
 	postResp, _ := perform(t, h, http.MethodPost, "/api/v1/orders/"+strconv.FormatInt(order.OrderID, 10)+"/review", "seller-b", "rev-submit-1", map[string]any{
 		"score": 5, "text": "Accurate summary and clear audit recommendations.",
 	})
-	if postResp.StatusCode != http.StatusCreated {
-		t.Fatalf("submit review status=%d", postResp.StatusCode)
+	if postResp.Code != http.StatusCreated {
+		t.Fatalf("submit review status=%d", postResp.Code)
 	}
 
 	// List reviews via GET /api/v1/commissions/{id}/reviews and check OrderService statistics RPC.
 	listResp, listEnv := perform(t, h, http.MethodGet, "/api/v1/commissions/"+strconv.FormatInt(commissionID, 10)+"/reviews", "outsider", "", nil)
-	if listResp.StatusCode != http.StatusOK {
-		t.Fatalf("list reviews status=%d", listResp.StatusCode)
+	if listResp.Code != http.StatusOK {
+		t.Fatalf("list reviews status=%d", listResp.Code)
 	}
 	var listData struct {
 		Reviews []OrderReview `json:"reviews"`
