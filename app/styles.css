@@ -1042,42 +1042,39 @@ button {
 .workspace {
   margin-left: var(--sidebar);
   min-height: 100vh;
-  padding: 28px clamp(24px, 4vw, 56px) 72px;
+  padding: 14px clamp(18px, 3vw, 32px) 40px;
   background: var(--bg-canvas);
 }
 
 .workspace-header {
   max-width: 1200px;
-  margin: 0 auto 24px;
-  padding-bottom: 18px;
+  min-height: 40px;
+  margin: 0 auto 14px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--border-hairline);
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 14px;
 }
 
 .workspace-header h1 {
-  margin: 4px 0 0;
-  font-size: clamp(24px, 3vw, 32px);
-  line-height: 1.1;
-  letter-spacing: -0.03em;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .workspace-heading {
   min-width: 0;
 }
 
-#page-kicker {
-  margin: 0;
-}
-
+#page-kicker,
 #page-subtitle {
-  display: block;
-  margin-top: 4px;
-  color: var(--text-muted);
-  font-size: 13px;
+  display: none;
 }
 
 .header-actions {
@@ -1104,7 +1101,7 @@ button {
 .global-search-form input {
   min-width: 0;
   flex: 1;
-  height: 36px;
+  height: 32px;
   padding: 0 0 0 12px;
   border: 0;
   outline: 0;
@@ -1127,8 +1124,8 @@ button {
 }
 
 .icon-button {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
   border: 1px solid var(--border-hairline);
@@ -1148,7 +1145,7 @@ button {
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 36px;
+  height: 32px;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-pill);
   padding: 0 12px;
@@ -3033,7 +3030,7 @@ button {
     font-size: 22px;
   }
   .workspace-header h1 {
-    font-size: 24px;
+    font-size: 16px;
   }
   .profile-top {
     align-items: flex-start;
@@ -3135,8 +3132,8 @@ button {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 20px;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
 .filter-pills {
@@ -3184,7 +3181,7 @@ button {
 .discovery-search input {
   flex: 1;
   min-width: 0;
-  height: 36px;
+  height: 32px;
   padding: 0 12px;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
@@ -3202,8 +3199,9 @@ button {
 .messages-split {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
-  min-height: calc(100vh - 190px);
-  max-height: calc(100vh - 170px);
+  height: calc(100vh - 88px);
+  min-height: 520px;
+  max-height: none;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-xl);
   background: var(--bg-surface);

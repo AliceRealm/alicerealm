@@ -607,9 +607,14 @@ body.desktop-shell {
 
 .module-view {
   height: 100%;
-  padding: 26px 34px 40px;
+  padding: 14px 24px 28px;
   overflow-y: auto;
   background: var(--bg-canvas);
+}
+
+.module-view.messages-module {
+  padding: 12px 16px;
+  overflow: hidden;
 }
 
 .module-view[hidden] {
@@ -663,36 +668,56 @@ body.desktop-shell {
 }
 
 .module-header {
-  min-height: 46px;
-  margin-bottom: 18px;
+  min-height: 40px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding-bottom: 14px;
+  flex-wrap: wrap;
+  gap: 10px 16px;
   border-bottom: 1px solid var(--border-hairline);
 }
 
-.module-header p {
-  margin: 0 0 3px;
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.module-header-leading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.module-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 280px;
+  justify-content: flex-end;
+  min-width: 0;
 }
 
 .module-header h1 {
-  margin: 0 0 3px;
+  margin: 0;
   color: var(--text-primary);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
 }
 
-.module-header span {
-  color: var(--text-muted);
-  font-size: 13px;
+.module-header .button-row {
+  margin-top: 0;
+}
+
+.module-header .primary,
+.module-header .quiet {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
 }
 
 .module-card,
@@ -801,8 +826,8 @@ body.desktop-shell {
 }
 
 .filter-pill {
-  min-height: 30px;
-  padding: 0 11px;
+  min-height: 28px;
+  padding: 0 10px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -844,17 +869,20 @@ body.desktop-shell {
 }
 
 .discovery-search {
-  flex: 1 1 320px;
-  max-width: 480px;
+  flex: 0 1 320px;
+  min-width: 200px;
+  max-width: 400px;
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
 }
 
 .discovery-search input {
   min-width: 0;
   flex: 1;
-  height: 38px;
-  padding: 0 13px;
+  height: 32px;
+  padding: 0 11px;
+  font-size: 12.5px;
 }
 
 .discovery-status {
@@ -1110,8 +1138,8 @@ body.desktop-shell {
 
 /* Messages (Mainstream IM Flow) */
 .network-messages {
-  height: calc(100vh - 148px);
-  min-height: 500px;
+  height: calc(100vh - 24px);
+  min-height: 480px;
   display: grid;
   grid-template-columns: 296px minmax(0, 1fr);
   overflow: hidden;
@@ -1156,14 +1184,22 @@ body.desktop-shell {
   font-size: 11.5px;
 }
 
+.network-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
 .network-list-actions button {
-  padding: 5px 10px;
+  padding: 4px 8px;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   background: var(--bg-surface);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .network-list-actions button:hover,
@@ -1811,6 +1847,18 @@ body.desktop-shell {
   background: transparent;
   font-size: 13px;
   font-weight: 600;
+}
+
+.notes-tabs.inline-tabs,
+.service-tabs.inline-tabs {
+  margin: 0;
+  padding: 3px;
+}
+
+.notes-tabs.inline-tabs button,
+.service-tabs.inline-tabs button {
+  padding: 4px 10px;
+  font-size: 12.5px;
 }
 
 .notes-tabs button:hover,
@@ -2763,7 +2811,10 @@ body.desktop-shell {
     min-height: 200px;
   }
   .module-view {
-    padding: 22px;
+    padding: 12px 16px 24px;
+  }
+  .module-view.messages-module {
+    padding: 10px 12px;
   }
   .network-messages {
     grid-template-columns: 256px minmax(0, 1fr);
