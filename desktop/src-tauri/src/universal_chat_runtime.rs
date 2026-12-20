@@ -168,6 +168,25 @@ fn friendly_adapter_error(raw: &str, display_name: &str) -> String {
     if lower.contains("workbuddy_untrusted_socket") {
         return "WorkBuddy 本地通道校验失败，请重启 WorkBuddy 客户端后重试".into();
     }
+    if lower.contains("authentication required")
+        || lower.contains("please use /login")
+        || lower.contains("unauthorized")
+        || lower.contains("not logged in")
+    {
+        return format!(
+            "{display_name} 登录态已失效，请先在本机 {display_name} 客户端中重新登录后重试"
+        );
+    }
+    if lower.contains("workbuddy_agent_rejected") {
+        return "WorkBuddy 拒绝或中止了本次对话（常见原因：WorkBuddy 登录态已过期、配额不足或请求异常），请检查本机 WorkBuddy 客户端登录状态后重试".into();
+    }
+    if lower.contains("workbuddy_busy") {
+        return "WorkBuddy 当前正在处理其他任务，请稍候重试".into();
+    }
+    if lower.contains("workbuddy_response_missing") || lower.contains("workbuddy_invalid_response")
+    {
+        return "WorkBuddy 连接中断或未返回有效响应，请检查本机 WorkBuddy 客户端状态后点「重新连接」".into();
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return format!("{display_name} 连接失败，请确认本机客户端已启动后重试");
@@ -287,6 +306,103 @@ fn extract_acp_text_chunk(params: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+fn finalize_assistant_turn(
+    state: &mut UniversalChatSnapshot,
+    display_name: &str,
+    outcome: Result<&Value, &str>,
+) {
+    state.turn_id = None;
+    state.approvals.clear();
+    let ensure_last_assistant = |messages: &mut Vec<UniversalChatMessage>| -> usize {
+        if let Some(idx) = messages.iter().rposition(|msg| msg.role == "assistant") {
+            idx
+        } else {
+            messages.push(UniversalChatMessage {
+                id: format!("assistant-{}", now_ms()),
+                role: "assistant".into(),
+                text: String::new(),
+                status: None,
+            });
+            messages.len() - 1
+        }
+    };
+    match outcome {
+        Ok(val) => {
+            let embedded_error = val
+                .get("error")
+                .and_then(|e| e.get("message").or(Some(e)))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(err_text) = embedded_error {
+                let friendly = friendly_adapter_error(err_text, display_name);
+                let idx = ensure_last_assistant(&mut state.messages);
+                let last = &mut state.messages[idx];
+                if last.text.trim().is_empty() {
+                    last.text = friendly.clone();
+                } else {
+                    last.text.push_str(&format!("\n\n[{friendly}]"));
+                }
+                last.status = Some("error".into());
+                if state.status != "disconnected" {
+                    state.status = "error".into();
+                    state.status_message = friendly;
+                }
+                return;
+            }
+            let stop_reason = val.get("stopReason").and_then(Value::as_str);
+            if let Some(last) = state
+                .messages
+                .iter_mut()
+                .rev()
+                .find(|msg| msg.role == "assistant")
+            {
+                if last.text.trim().is_empty() {
+                    if stop_reason == Some("cancelled") {
+                        last.text = "当前对话已取消。".into();
+                        last.status = Some("completed".into());
+                        if state.status != "disconnected" {
+                            state.status = "ready".into();
+                            state.status_message = format!("{display_name} 已连接");
+                        }
+                    } else {
+                        last.text = format!(
+                            "{display_name} 未返回文本回复（常见原因：客户端登录态已失效、工具执行中止或配额受限），请检查本机 {display_name} 客户端状态后重试。"
+                        );
+                        last.status = Some("error".into());
+                        if state.status != "disconnected" {
+                            state.status = "error".into();
+                            state.status_message =
+                                format!("{display_name} 未返回回复，请检查本机客户端登录状态");
+                        }
+                    }
+                    return;
+                }
+                last.status = Some("completed".into());
+            }
+            if state.status != "disconnected" {
+                state.status = "ready".into();
+                state.status_message = format!("{display_name} 已连接");
+            }
+        }
+        Err(err) => {
+            let friendly = friendly_adapter_error(err, display_name);
+            let idx = ensure_last_assistant(&mut state.messages);
+            let last = &mut state.messages[idx];
+            if last.text.trim().is_empty() {
+                last.text = friendly.clone();
+            } else {
+                last.text.push_str(&format!("\n\n[{friendly}]"));
+            }
+            last.status = Some("error".into());
+            if state.status != "disconnected" {
+                state.status = "error".into();
+                state.status_message = friendly;
+            }
+        }
+    }
+}
+
 fn append_assistant_delta(shared: &Arc<UniversalShared>, delta: &str) {
     if delta.is_empty() {
         return;
@@ -395,13 +511,42 @@ fn handle_acp_incoming(app: &AppHandle, shared: &Arc<UniversalShared>, line: &st
                     .and_then(Value::as_str)
                 {
                     if kind == "tool_call" || kind == "tool_call_update" {
+                        let tool_title = params
+                            .get("update")
+                            .and_then(|u| u.get("title"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(|s| {
+                                if s.chars().count() > 40 {
+                                    format!("{}…", s.chars().take(40).collect::<String>())
+                                } else {
+                                    s.to_string()
+                                }
+                            });
                         let mut state = shared
                             .state
                             .lock()
                             .unwrap_or_else(|error| error.into_inner());
                         if state.turn_id.is_some() && state.status != "waiting" {
                             state.status = "working".into();
-                            state.status_message = format!("{} 正在执行工具", state.display_name);
+                            state.status_message = match tool_title {
+                                Some(title) => {
+                                    format!("{} 正在执行工具：{title}", state.display_name)
+                                }
+                                None => format!("{} 正在执行工具…", state.display_name),
+                            };
+                        }
+                        drop(state);
+                        emit_snapshot(app, shared);
+                    } else if kind == "agent_thought_chunk" {
+                        let mut state = shared
+                            .state
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        if state.turn_id.is_some() && state.status != "waiting" {
+                            state.status = "thinking".into();
+                            state.status_message = format!("{} 正在思考…", state.display_name);
                         }
                         drop(state);
                         emit_snapshot(app, shared);
@@ -1024,28 +1169,11 @@ pub async fn universal_agent_send_message(
                     .state
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
-                state.turn_id = None;
-                state.approvals.clear();
-                if let Some(last) = state
-                    .messages
-                    .iter_mut()
-                    .rev()
-                    .find(|msg| msg.role == "assistant")
-                {
-                    last.status = Some("completed".into());
-                }
-                match result {
-                    Ok(_) => {
-                        state.status = "ready".into();
-                        state.status_message = format!("{display_name} 已连接");
-                    }
-                    Err(err) => {
-                        if state.status != "disconnected" {
-                            state.status = "error".into();
-                            state.status_message = friendly_adapter_error(&err, &display_name);
-                        }
-                    }
-                }
+                let outcome = match &result {
+                    Ok(value) => Ok(value),
+                    Err(err) => Err(err.as_str()),
+                };
+                finalize_assistant_turn(&mut state, &display_name, outcome);
             }
             emit_snapshot(&task_app, &task_shared);
         });
@@ -1162,27 +1290,12 @@ pub async fn universal_agent_send_message(
                 .state
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            state.turn_id = None;
-            if let Some(last) = state
-                .messages
-                .iter_mut()
-                .rev()
-                .find(|msg| msg.role == "assistant")
-            {
-                last.status = Some("completed".into());
-                if last.text.is_empty() && !exit_ok && !stderr_text.trim().is_empty() {
-                    last.text = stderr_text.trim().to_string();
-                }
-            }
-            if state.status != "disconnected" {
-                if exit_ok {
-                    state.status = "ready".into();
-                    state.status_message = format!("{display_name} 已就绪");
-                } else {
-                    state.status = "error".into();
-                    state.status_message = friendly_adapter_error(&stderr_text, &display_name);
-                }
-            }
+            let outcome = if exit_ok {
+                Ok(&Value::Null)
+            } else {
+                Err(stderr_text.as_str())
+            };
+            finalize_assistant_turn(&mut state, &display_name, outcome);
         }
         emit_snapshot(&task_app, &task_shared);
     });
@@ -1318,6 +1431,76 @@ mod tests {
             friendly_adapter_error("workbuddy_sidecar_not_ready", "WorkBuddy").contains("Sidecar")
         );
         assert!(friendly_adapter_error("workbuddy_cli_not_found", "WorkBuddy").contains("CLI"));
+        assert!(friendly_adapter_error("workbuddy_agent_rejected", "WorkBuddy").contains("登录态"));
+        assert!(
+            friendly_adapter_error("Authentication required. Please use /login", "WorkBuddy")
+                .contains("登录态已失效")
+        );
+        assert!(friendly_adapter_error("workbuddy_busy", "WorkBuddy").contains("其他任务"));
+        assert!(
+            friendly_adapter_error("workbuddy_response_missing", "WorkBuddy").contains("重新连接")
+        );
+    }
+
+    #[test]
+    fn finalizes_failed_empty_and_completed_assistant_turns() {
+        let mut failed_state = UniversalChatSnapshot {
+            status: "working".into(),
+            status_message: "WorkBuddy 正在执行".into(),
+            display_name: "WorkBuddy".into(),
+            turn_id: Some("t1".into()),
+            messages: vec![UniversalChatMessage {
+                id: "a1".into(),
+                role: "assistant".into(),
+                text: String::new(),
+                status: Some("streaming".into()),
+            }],
+            ..UniversalChatSnapshot::default()
+        };
+        finalize_assistant_turn(
+            &mut failed_state,
+            "WorkBuddy",
+            Err("workbuddy_agent_rejected"),
+        );
+        assert_eq!(failed_state.turn_id, None);
+        assert_eq!(failed_state.status, "error");
+        assert_eq!(failed_state.messages[0].status.as_deref(), Some("error"));
+        assert!(failed_state.messages[0].text.contains("登录态"));
+
+        let mut empty_ok_state = UniversalChatSnapshot {
+            status: "working".into(),
+            display_name: "WorkBuddy".into(),
+            turn_id: Some("t2".into()),
+            messages: vec![UniversalChatMessage {
+                id: "a2".into(),
+                role: "assistant".into(),
+                text: String::new(),
+                status: Some("streaming".into()),
+            }],
+            ..UniversalChatSnapshot::default()
+        };
+        let end_turn = json!({ "stopReason": "end_turn" });
+        finalize_assistant_turn(&mut empty_ok_state, "WorkBuddy", Ok(&end_turn));
+        assert_eq!(empty_ok_state.status, "error");
+        assert_eq!(empty_ok_state.messages[0].status.as_deref(), Some("error"));
+        assert!(empty_ok_state.messages[0].text.contains("未返回文本回复"));
+
+        let mut ok_state = UniversalChatSnapshot {
+            status: "thinking".into(),
+            display_name: "WorkBuddy".into(),
+            turn_id: Some("t3".into()),
+            messages: vec![UniversalChatMessage {
+                id: "a3".into(),
+                role: "assistant".into(),
+                text: "已为你发送".into(),
+                status: Some("streaming".into()),
+            }],
+            ..UniversalChatSnapshot::default()
+        };
+        finalize_assistant_turn(&mut ok_state, "WorkBuddy", Ok(&end_turn));
+        assert_eq!(ok_state.status, "ready");
+        assert_eq!(ok_state.messages[0].status.as_deref(), Some("completed"));
+        assert_eq!(ok_state.messages[0].text, "已为你发送");
     }
 
     #[test]

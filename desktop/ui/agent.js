@@ -139,7 +139,13 @@ function renderMessages(messages) {
     return;
   }
   for (const message of messages) {
-    const bubble = node('article', `message ${message.role} ${message.status === 'streaming' ? 'streaming' : ''}`, message.text || '…');
+    const isStreaming = message.status === 'streaming';
+    const isError = message.status === 'error';
+    const fallbackText = isStreaming
+      ? (latest?.statusMessage || '正在思考…')
+      : '…';
+    const classes = `message ${message.role}${isStreaming ? ' streaming' : ''}${isError ? ' error' : ''}`;
+    const bubble = node('article', classes, message.text || fallbackText);
     bubble.dataset.messageId = message.id;
     messageList.append(bubble);
   }
