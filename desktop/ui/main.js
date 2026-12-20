@@ -137,10 +137,11 @@ let activeDialogResolver = null;
 function closeAppDialog(result) {
   if (!activeDialogResolver) return;
   const resolve = activeDialogResolver;
+  const inputValue = dialogInput.value;
   activeDialogResolver = null;
   dialogBackdrop.hidden = true;
   dialogForm.reset();
-  resolve(result);
+  resolve(result, inputValue);
 }
 
 function openAppDialog({
@@ -153,7 +154,7 @@ function openAppDialog({
   cancelLabel = '取消',
   danger = false,
 } = {}) {
-  if (activeDialogResolver) closeAppDialog(mode === 'prompt' ? null : false);
+  if (activeDialogResolver) closeAppDialog(false);
   dialogTitle.textContent = title;
   dialogMessage.textContent = message;
   dialogInputWrap.hidden = mode !== 'prompt';
@@ -170,8 +171,8 @@ function openAppDialog({
     dialogConfirm.focus();
   }
   return new Promise((resolve) => {
-    activeDialogResolver = (confirmed) => {
-      if (mode === 'prompt') resolve(confirmed ? dialogInput.value : null);
+    activeDialogResolver = (confirmed, inputValue) => {
+      if (mode === 'prompt') resolve(confirmed ? inputValue : null);
       else resolve(Boolean(confirmed));
     };
   });
