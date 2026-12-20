@@ -505,6 +505,12 @@ h2 {
   border-bottom-left-radius: 4px;
 }
 
+.message.assistant.error {
+  border-color: var(--danger-border, var(--danger));
+  color: var(--danger);
+  background: var(--danger-soft, rgba(220, 38, 38, 0.08));
+}
+
 .message.activity {
   align-self: center;
   max-width: 90%;
