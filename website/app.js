@@ -1,3 +1,56 @@
+const THEME_STORAGE_KEY = 'alicerealm.theme';
+const themeCycle = ['system', 'light', 'dark'];
+const themeLabels = {
+  system: '主题：跟随系统（点击切换为浅色）',
+  light: '主题：浅色（点击切换为深色）',
+  dark: '主题：深色（点击切换为跟随系统）',
+};
+const themeMediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)') || null;
+const themeToggleButton = document.querySelector('#theme-toggle');
+
+function readThemePreference() {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return themeCycle.includes(stored) ? stored : 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+function applyTheme(preference, { persist = false } = {}) {
+  const mode = themeCycle.includes(preference) ? preference : 'system';
+  const resolved = mode === 'system'
+    ? (themeMediaQuery?.matches ? 'dark' : 'light')
+    : mode;
+  document.documentElement.dataset.theme = resolved;
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', resolved === 'dark' ? '#080d1a' : '#f8fafc');
+  }
+  if (themeToggleButton) {
+    themeToggleButton.dataset.themeState = mode;
+    themeToggleButton.setAttribute('title', themeLabels[mode]);
+    themeToggleButton.setAttribute('aria-label', themeLabels[mode]);
+  }
+  if (persist) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+    } catch {
+      /* Ignore storage failures in private browsing. */
+    }
+  }
+}
+
+applyTheme(readThemePreference());
+themeMediaQuery?.addEventListener?.('change', () => {
+  if (readThemePreference() === 'system') applyTheme('system');
+});
+themeToggleButton?.addEventListener('click', () => {
+  const current = readThemePreference();
+  const next = themeCycle[(themeCycle.indexOf(current) + 1) % themeCycle.length];
+  applyTheme(next, { persist: true });
+});
+
 const menuButton = document.querySelector('.menu-button');
 const navigation = document.querySelector('.site-nav');
 

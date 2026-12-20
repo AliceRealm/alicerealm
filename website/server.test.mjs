@@ -61,6 +61,10 @@ test('serves static assets and rejects traversal-like paths', async () => {
   assert.equal(css.status, 200);
   assert.match(css.headers.get('content-type'), /^text\/css/);
 
+  const icon = await fetch(`http://127.0.0.1:${port}/app-icon.png`);
+  assert.equal(icon.status, 200);
+  assert.match(icon.headers.get('content-type'), /^image\/png/);
+
   const missing = await fetch(`http://127.0.0.1:${port}/not-present`);
   assert.equal(missing.status, 404);
 });
