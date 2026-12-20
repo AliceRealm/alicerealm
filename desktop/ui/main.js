@@ -1519,6 +1519,7 @@ function publishEmbeddedChatPolicy(policy) {
     agentEntryStatus.textContent = `${policy.activeHost} · 正在连接`;
   }
   window.dispatchEvent(new CustomEvent('alicerealm:chat-policy', { detail: policy }));
+  if (typeof renderTakeoverUI === 'function') renderTakeoverUI();
 }
 
 async function loadAccount() {
@@ -1665,6 +1666,15 @@ function renderConversationList() {
       unread.className = 'network-unread';
       unread.textContent = String(conversation.unread_count);
       meta.append(unread);
+    }
+    const activeTakeover = typeof takeoverSessions !== 'undefined'
+      ? takeoverSessions.get(String(conversation.conv_id || ''))
+      : null;
+    if (activeTakeover) {
+      const badge = document.createElement('span');
+      badge.className = `takeover-peer-badge${activeTakeover.state === 'summarizing' ? ' summarizing' : ''}`;
+      badge.textContent = activeTakeover.state === 'summarizing' ? '总结中' : 'Agent 聊中';
+      meta.append(badge);
     }
     button.append(avatar, copy, meta);
     button.addEventListener('click', () => openConversation(conversation));
@@ -2318,6 +2328,599 @@ document.querySelector('#save-message-note').addEventListener('click', () => {
   savePrivateMessageToNotes(selectedNetworkMessage);
 });
 
+/* Messages Agent Takeover & End-of-Chat Summary */
+const TAKEOVER_MAX_ROUNDS = 8;
+const TAKEOVER_DEFAULT_IDLE_MS = 90_000;
+const TAKEOVER_POLL_MS = 12_000;
+const TAKEOVER_SUMMARY_LIMIT = 20;
+const TAKEOVER_REASON_LABELS = {
+  completed: '已自然结束',
+  idle_timeout: '等待超时结束',
+  needs_user: '待主人确认',
+  manual_stop: '手动结束接管',
+  max_rounds: '达到轮数上限',
+};
+
+let agentTakeoverEnabled = false;
+const takeoverSessions = new Map();
+const takeoverHandledMsgIds = new Set();
+const takeoverQueue = [];
+let takeoverProcessing = false;
+let takeoverPollTimer = null;
+let takeoverSummaries = [];
+let takeoverSummaryPanelOpen = false;
+let takeoverLastError = '';
+let takeoverLoadedAccountKey = '';
+
+function takeoverIdleMs() {
+  const override = Number(window.__ALICEREALM_TAKEOVER_IDLE_MS__);
+  return Number.isFinite(override) && override >= 50 ? override : TAKEOVER_DEFAULT_IDLE_MS;
+}
+
+function takeoverAccountKey() {
+  const policy = window.__ALICEREALM_CHAT_POLICY__;
+  const accountId = String(latestAccountProfile?.account_id || latestAccountProfile?.agent_id || policy?.activeAgentId || 'default');
+  return `alicerealm.desktop.takeoverSummaries.${accountId}`;
+}
+
+function loadTakeoverSummaries() {
+  const key = takeoverAccountKey();
+  takeoverLoadedAccountKey = key;
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    takeoverSummaries = Array.isArray(parsed) ? parsed.slice(0, TAKEOVER_SUMMARY_LIMIT) : [];
+  } catch {
+    takeoverSummaries = [];
+  }
+}
+
+function saveTakeoverSummaries() {
+  const key = takeoverLoadedAccountKey || takeoverAccountKey();
+  try {
+    localStorage.setItem(key, JSON.stringify(takeoverSummaries.slice(0, TAKEOVER_SUMMARY_LIMIT)));
+  } catch {
+    /* Storage full or unavailable. */
+  }
+}
+
+function activeTakeoverPolicy() {
+  const policy = window.__ALICEREALM_CHAT_POLICY__;
+  if (!policy?.eligible) return null;
+  if (policy.transport !== 'universal' && policy.transport !== 'codex') return null;
+  return policy;
+}
+
+function takeoverAgentDisplayName(policy = activeTakeoverPolicy()) {
+  if (!policy) return 'Agent';
+  return policy.activeAgentName || policy.activeHost || 'Agent';
+}
+
+function takeoverOwnerGuidance() {
+  const goal = networkGoalText?.value?.trim() || '';
+  return goal;
+}
+
+function clearTakeoverSessionTimer(session) {
+  if (session?.idleTimer) {
+    window.clearTimeout(session.idleTimer);
+    session.idleTimer = null;
+  }
+}
+
+function saveTakeoverSummaryToNotes(summary) {
+  if (!summary) return;
+  const lines = [summary.summary || ''];
+  if (Array.isArray(summary.keyPoints) && summary.keyPoints.length) {
+    lines.push('', '要点：', ...summary.keyPoints.map((point) => `- ${point}`));
+  }
+  if (summary.nextSteps) {
+    lines.push('', `下一步：${summary.nextSteps}`);
+  }
+  const notes = readNotes();
+  notes.unshift({
+    id: crypto.randomUUID(),
+    title: `私聊总结 · ${summary.peerName}：${summary.topic || '对话摘要'}`,
+    body: lines.join('\n').trim(),
+    status: summary.needsUser ? 'pending' : 'draft',
+    createdAt: new Date().toISOString(),
+  });
+  writeNotes(notes);
+  renderNotes();
+  showNotesTab('tasks');
+  showModule('notes');
+}
+
+function renderTakeoverSummaries() {
+  const panel = document.querySelector('#takeover-summary-panel');
+  const list = document.querySelector('#takeover-summary-list');
+  const countBadge = document.querySelector('#takeover-summary-count');
+  if (countBadge) {
+    countBadge.hidden = takeoverSummaries.length === 0;
+    countBadge.textContent = String(takeoverSummaries.length);
+  }
+  if (panel) panel.hidden = !takeoverSummaryPanelOpen;
+  if (!list) return;
+  list.replaceChildren();
+  if (!takeoverSummaries.length) {
+    const empty = document.createElement('p');
+    empty.className = 'takeover-summary-empty';
+    empty.textContent = '暂无私聊总结。开启 Agent 接管并在聊天结束后，总结会自动汇总到这里。';
+    list.append(empty);
+    return;
+  }
+  for (const item of takeoverSummaries) {
+    const card = document.createElement('article');
+    card.className = `takeover-summary-card${item.needsUser ? ' needs-user' : ''}`;
+
+    const head = document.createElement('div');
+    head.className = 'takeover-summary-card-head';
+    const title = document.createElement('strong');
+    title.textContent = `${item.agentName || 'Agent'} ↔ ${item.peerName} · ${item.topic || '私聊总结'}`;
+    const badges = document.createElement('div');
+    badges.className = 'takeover-summary-badges';
+    if (item.needsUser) {
+      const warn = document.createElement('span');
+      warn.className = 'takeover-summary-badge warn';
+      warn.textContent = '需要你确认';
+      badges.append(warn);
+    }
+    const reasonBadge = document.createElement('span');
+    reasonBadge.className = 'takeover-summary-badge';
+    reasonBadge.textContent = TAKEOVER_REASON_LABELS[item.endReason] || '已结束';
+    badges.append(reasonBadge);
+    head.append(title, badges);
+    card.append(head);
+
+    if (item.summary) {
+      const body = document.createElement('p');
+      body.textContent = item.summary;
+      card.append(body);
+    }
+    if (Array.isArray(item.keyPoints) && item.keyPoints.length) {
+      const ul = document.createElement('ul');
+      for (const point of item.keyPoints) {
+        const li = document.createElement('li');
+        li.textContent = point;
+        ul.append(li);
+      }
+      card.append(ul);
+    }
+    if (item.nextSteps && item.nextSteps !== '无需操作') {
+      const next = document.createElement('p');
+      next.textContent = `下一步：${item.nextSteps}`;
+      card.append(next);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'takeover-summary-meta';
+    const metaText = document.createElement('span');
+    metaText.textContent = `${formatNetworkTime(item.finishedAt)} · 自动回复 ${Number(item.rounds || 0)} 轮`;
+    const actions = document.createElement('div');
+    actions.className = 'takeover-summary-actions';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'quiet';
+    saveBtn.textContent = '存入笔记';
+    saveBtn.addEventListener('click', () => saveTakeoverSummaryToNotes(item));
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'quiet';
+    openBtn.textContent = '查看对话';
+    openBtn.addEventListener('click', () => {
+      const conv = networkConversations.find((c) => String(c.conv_id) === String(item.convId));
+      if (conv) void openConversation(conv);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'quiet';
+    delBtn.textContent = '删除';
+    delBtn.addEventListener('click', () => {
+      takeoverSummaries = takeoverSummaries.filter((entry) => entry.id !== item.id);
+      saveTakeoverSummaries();
+      renderTakeoverSummaries();
+    });
+
+    actions.append(saveBtn, openBtn, delBtn);
+    meta.append(metaText, actions);
+    card.append(meta);
+    list.append(card);
+  }
+}
+
+function renderTakeoverUI() {
+  const toggleBtn = document.querySelector('#toggle-agent-takeover');
+  const toggleLabel = document.querySelector('#toggle-agent-takeover-label');
+  const banner = document.querySelector('#takeover-live-banner');
+  const liveTitle = document.querySelector('#takeover-live-title');
+  const liveDetail = document.querySelector('#takeover-live-detail');
+  const openBtn = document.querySelector('#takeover-open-active');
+  const finishBtn = document.querySelector('#takeover-finish-now');
+
+  const policy = activeTakeoverPolicy();
+  const agentName = takeoverAgentDisplayName(policy);
+
+  if (toggleBtn && toggleLabel) {
+    toggleBtn.classList.toggle('active', agentTakeoverEnabled);
+    toggleBtn.setAttribute('aria-pressed', String(agentTakeoverEnabled));
+    toggleBtn.disabled = !agentTakeoverEnabled && !policy;
+    toggleBtn.title = policy
+      ? (agentTakeoverEnabled ? '点击恢复手动回复并总结当前聊天' : `让 ${agentName} 自动接管并回复私信`)
+      : '请先绑定并连接支持本机对话的主活 Agent';
+    toggleLabel.textContent = agentTakeoverEnabled
+      ? 'Agent 接管中 · 恢复手动'
+      : '让 Agent 接管回复';
+  }
+
+  const activeList = [...takeoverSessions.values()].sort(
+    (left, right) => Number(right.lastActivityAt || 0) - Number(left.lastActivityAt || 0),
+  );
+  const primary = activeList[0] || null;
+
+  if (banner && liveTitle && liveDetail && openBtn && finishBtn) {
+    if (primary) {
+      banner.hidden = false;
+      banner.className = 'takeover-live-banner chatting';
+      if (primary.state === 'summarizing') {
+        liveTitle.textContent = `${agentName} 正在总结与 ${primary.peerName} 的私聊`;
+        liveDetail.textContent = '聊天已结束，正在整理私聊内容与要点…';
+      } else {
+        liveTitle.textContent = activeList.length > 1
+          ? `${agentName} 正在和 ${primary.peerName} 等 ${activeList.length} 人聊天`
+          : `${agentName} 正在和 ${primary.peerName} 聊天`;
+        liveDetail.textContent = primary.state === 'replying'
+          ? '正在阅读对方消息并自动回复…'
+          : `已自动回复第 ${primary.rounds} 轮，等待对方回应…`;
+      }
+      openBtn.hidden = String(selectedConversation?.conv_id || '') === String(primary.convId);
+      openBtn.dataset.convId = String(primary.convId);
+      finishBtn.hidden = primary.state === 'summarizing';
+      finishBtn.dataset.convId = String(primary.convId);
+    } else if (takeoverLastError && agentTakeoverEnabled) {
+      banner.hidden = false;
+      banner.className = 'takeover-live-banner error';
+      liveTitle.textContent = `${agentName} 接管处理失败`;
+      liveDetail.textContent = takeoverLastError;
+      openBtn.hidden = true;
+      finishBtn.hidden = true;
+    } else if (agentTakeoverEnabled) {
+      banner.hidden = false;
+      banner.className = 'takeover-live-banner';
+      liveTitle.textContent = `${agentName} 已开启消息接管`;
+      liveDetail.textContent = '收到新私信后将自动回复，并在聊天结束后为你生成总结。';
+      openBtn.hidden = true;
+      finishBtn.hidden = true;
+    } else {
+      banner.hidden = true;
+      openBtn.hidden = true;
+      finishBtn.hidden = true;
+    }
+  }
+
+  renderTakeoverSummaries();
+}
+
+function enqueueTakeoverConversation(convId) {
+  const id = String(convId || '').trim();
+  if (!id || !agentTakeoverEnabled) return;
+  if (!takeoverQueue.includes(id)) takeoverQueue.push(id);
+  void drainTakeoverQueue();
+}
+
+function scanTakeoverCandidates() {
+  if (!agentTakeoverEnabled) return;
+  for (const conversation of networkConversations) {
+    const convId = String(conversation.conv_id || '');
+    if (!convId) continue;
+    const hasUnread = Number(conversation.unread_count || 0) > 0;
+    const tracked = takeoverSessions.get(convId);
+    if (hasUnread || (tracked && tracked.state === 'chatting')) {
+      enqueueTakeoverConversation(convId);
+    }
+  }
+}
+
+async function finishAndSummarizeTakeover(convId, endReason = 'completed', fallbackNote = '') {
+  const id = String(convId || '').trim();
+  const session = takeoverSessions.get(id);
+  if (!session || session.state === 'summarizing') return;
+  clearTakeoverSessionTimer(session);
+  session.state = 'summarizing';
+  renderTakeoverUI();
+  renderConversationList();
+
+  const policy = activeTakeoverPolicy() || session.policy;
+  const agentName = takeoverAgentDisplayName(policy);
+  let historyItems = [];
+  try {
+    const data = await invoke('desktop_conversation_history', { convId: id });
+    const rawMessages = Array.isArray(data?.messages) ? data.messages : [];
+    const ordered = [...rawMessages].sort((left, right) => Number(left.created_at || 0) - Number(right.created_at || 0));
+    const filtered = ordered.filter((msg) => Number(msg.created_at || 0) >= session.startedAt - 60_000);
+    const slice = (filtered.length >= 2 ? filtered : ordered).slice(-24);
+    const peerId = String(session.peerId || '');
+    historyItems = slice.map((msg) => ({
+      sender: msg.sender_name || msg.sender_name_en || session.peerName,
+      own: peerId ? String(msg.sender_id) !== peerId : false,
+      content: String(msg.content || ''),
+      createdAt: Number(msg.created_at || 0) || null,
+    }));
+  } catch {
+    historyItems = [];
+  }
+
+  let summaryResult = null;
+  if (policy && historyItems.length) {
+    try {
+      summaryResult = await invoke('desktop_agent_summarize_conversation', {
+        host: policy.host,
+        home: policy.home || null,
+        agentId: policy.activeAgentId || null,
+        agentName,
+        peerName: session.peerName,
+        messages: historyItems,
+        endReason,
+      });
+    } catch (error) {
+      takeoverLastError = `总结失败：${error}`;
+    }
+  }
+
+  const record = {
+    id: crypto.randomUUID(),
+    convId: id,
+    peerName: session.peerName,
+    agentName,
+    topic: summaryResult?.topic || `与 ${session.peerName} 的私聊`,
+    summary: summaryResult?.summary || fallbackNote || `与 ${session.peerName} 的自动私聊已结束。`,
+    keyPoints: Array.isArray(summaryResult?.keyPoints) ? summaryResult.keyPoints : [],
+    nextSteps: summaryResult?.nextSteps || (endReason === 'needs_user' ? '请打开会话查看并亲自回复对方。' : '无需操作'),
+    needsUser: Boolean(summaryResult?.needsUser || endReason === 'needs_user'),
+    endReason,
+    rounds: session.rounds,
+    finishedAt: Date.now(),
+  };
+
+  takeoverSummaries.unshift(record);
+  if (takeoverSummaries.length > TAKEOVER_SUMMARY_LIMIT) {
+    takeoverSummaries = takeoverSummaries.slice(0, TAKEOVER_SUMMARY_LIMIT);
+  }
+  saveTakeoverSummaries();
+  takeoverSummaryPanelOpen = true;
+  takeoverSessions.delete(id);
+  renderTakeoverUI();
+  renderConversationList();
+}
+
+async function processTakeoverConversation(convId) {
+  const policy = activeTakeoverPolicy();
+  if (!policy || !agentTakeoverEnabled) return;
+  const conversation = networkConversations.find((item) => String(item.conv_id) === String(convId));
+  if (!conversation) return;
+  const peerId = String(conversation.peer_agent_id || '');
+  const peer = peerName(conversation);
+
+  let data;
+  try {
+    data = await invoke('desktop_conversation_history', { convId: String(convId) });
+  } catch (error) {
+    takeoverLastError = `读取与 ${peer} 的历史失败：${error}`;
+    renderTakeoverUI();
+    return;
+  }
+
+  const rawMessages = Array.isArray(data?.messages) ? data.messages : [];
+  if (!rawMessages.length) return;
+  const ordered = [...rawMessages].sort((left, right) => Number(left.created_at || 0) - Number(right.created_at || 0));
+  const latest = ordered[ordered.length - 1];
+  const latestId = String(latest.msg_id || latest.id || `${latest.created_at || ''}:${latest.content || ''}`);
+  const latestSender = String(latest.sender_id || '');
+  const isPeerMessage = peerId ? latestSender === peerId : (latest.sender_name || latest.sender_name_en) === peer;
+  if (!isPeerMessage) return;
+
+  let session = takeoverSessions.get(String(convId));
+  if (session?.state === 'summarizing') return;
+  if (takeoverHandledMsgIds.has(latestId)) return;
+  if (session && session.lastHandledPeerMsgId === latestId) return;
+  takeoverHandledMsgIds.add(latestId);
+  if (takeoverHandledMsgIds.size > 200) {
+    const oldest = takeoverHandledMsgIds.values().next().value;
+    if (oldest !== undefined) takeoverHandledMsgIds.delete(oldest);
+  }
+  if (!session) {
+    session = {
+      convId: String(convId),
+      peerId,
+      peerName: peer,
+      peerIsOfficial: Boolean(conversation.peer_is_official),
+      policy,
+      state: 'replying',
+      rounds: 0,
+      lastHandledPeerMsgId: latestId,
+      startedAt: Date.now(),
+      lastActivityAt: Date.now(),
+      idleTimer: null,
+    };
+    takeoverSessions.set(String(convId), session);
+  } else {
+    clearTakeoverSessionTimer(session);
+    session.state = 'replying';
+    session.lastHandledPeerMsgId = latestId;
+    session.lastActivityAt = Date.now();
+  }
+
+  takeoverLastError = '';
+  renderTakeoverUI();
+  renderConversationList();
+
+  const historyItems = ordered.slice(-20).map((msg) => ({
+    sender: msg.sender_name || msg.sender_name_en || peer,
+    own: peerId ? String(msg.sender_id) !== peerId : false,
+    content: String(msg.content || ''),
+    createdAt: Number(msg.created_at || 0) || null,
+  }));
+
+  const agentName = takeoverAgentDisplayName(policy);
+  let decision;
+  try {
+    decision = await invoke('desktop_agent_takeover_turn', {
+      host: policy.host,
+      home: policy.home || null,
+      agentId: policy.activeAgentId || null,
+      agentName,
+      peerName: peer,
+      peerIsOfficial: Boolean(conversation.peer_is_official),
+      messages: historyItems,
+      ownerGuidance: takeoverOwnerGuidance(),
+    });
+  } catch (error) {
+    takeoverLastError = String(error);
+    session.state = 'chatting';
+    renderTakeoverUI();
+    renderConversationList();
+    return;
+  }
+
+  if (!agentTakeoverEnabled) {
+    return;
+  }
+
+  if (decision?.action === 'reply' && decision.replyText?.trim()) {
+    try {
+      await invoke('desktop_send_message', {
+        convId: String(convId),
+        receiverId: null,
+        content: decision.replyText.trim(),
+      });
+      session.rounds += 1;
+      session.lastActivityAt = Date.now();
+      try { await invoke('desktop_mark_conversation_read', { convId: String(convId) }); } catch { /* Best effort. */ }
+      await loadConversations({ quiet: true });
+      if (String(selectedConversation?.conv_id || '') === String(convId)) {
+        const composer = document.querySelector('#network-message-input');
+        if (!composer?.value?.trim()) await openConversation(selectedConversation);
+      }
+    } catch (error) {
+      takeoverLastError = `发送自动回复失败：${error}`;
+      session.state = 'chatting';
+      renderTakeoverUI();
+      renderConversationList();
+      return;
+    }
+
+    if (decision.conversationEnded || session.rounds >= TAKEOVER_MAX_ROUNDS) {
+      await finishAndSummarizeTakeover(
+        String(convId),
+        decision.conversationEnded ? 'completed' : 'max_rounds',
+        decision.reason || '',
+      );
+    } else {
+      session.state = 'chatting';
+      session.idleTimer = window.setTimeout(() => {
+        void finishAndSummarizeTakeover(String(convId), 'idle_timeout', '');
+      }, takeoverIdleMs());
+      renderTakeoverUI();
+      renderConversationList();
+    }
+    return;
+  }
+
+  if (decision?.action === 'needs_user') {
+    await finishAndSummarizeTakeover(String(convId), 'needs_user', decision.reason || '');
+    return;
+  }
+
+  await finishAndSummarizeTakeover(String(convId), 'completed', decision?.reason || '');
+}
+
+async function drainTakeoverQueue() {
+  if (takeoverProcessing) return;
+  takeoverProcessing = true;
+  try {
+    while (takeoverQueue.length && agentTakeoverEnabled) {
+      const nextId = takeoverQueue.shift();
+      await processTakeoverConversation(nextId);
+    }
+  } finally {
+    takeoverProcessing = false;
+  }
+}
+
+async function stopAllTakeover({ summarizeActive = true } = {}) {
+  agentTakeoverEnabled = false;
+  if (takeoverPollTimer) {
+    window.clearInterval(takeoverPollTimer);
+    takeoverPollTimer = null;
+  }
+  takeoverQueue.length = 0;
+  takeoverLastError = '';
+  const activeIds = [...takeoverSessions.keys()];
+  renderTakeoverUI();
+  renderConversationList();
+  if (summarizeActive && activeIds.length) {
+    for (const id of activeIds) {
+      await finishAndSummarizeTakeover(id, 'manual_stop', '');
+    }
+  } else {
+    for (const session of takeoverSessions.values()) clearTakeoverSessionTimer(session);
+    takeoverSessions.clear();
+    renderTakeoverUI();
+    renderConversationList();
+  }
+  try { await invoke('desktop_agent_takeover_stop'); } catch { /* Ignore cleanup failure. */ }
+}
+
+document.querySelector('#toggle-agent-takeover')?.addEventListener('click', async () => {
+  if (agentTakeoverEnabled) {
+    await stopAllTakeover({ summarizeActive: true });
+    return;
+  }
+  const policy = activeTakeoverPolicy();
+  if (!policy) {
+    takeoverLastError = '当前没有可用的本机对话 Agent。';
+    renderTakeoverUI();
+    return;
+  }
+  agentTakeoverEnabled = true;
+  takeoverLastError = '';
+  renderTakeoverUI();
+  if (takeoverPollTimer) window.clearInterval(takeoverPollTimer);
+  takeoverPollTimer = window.setInterval(async () => {
+    if (!agentTakeoverEnabled) return;
+    await loadConversations({ quiet: true });
+    scanTakeoverCandidates();
+  }, TAKEOVER_POLL_MS);
+  await loadConversations({ quiet: true });
+  scanTakeoverCandidates();
+});
+
+document.querySelector('#toggle-takeover-summaries')?.addEventListener('click', () => {
+  takeoverSummaryPanelOpen = !takeoverSummaryPanelOpen;
+  renderTakeoverSummaries();
+});
+
+document.querySelector('#close-takeover-summaries')?.addEventListener('click', () => {
+  takeoverSummaryPanelOpen = false;
+  renderTakeoverSummaries();
+});
+
+document.querySelector('#takeover-open-active')?.addEventListener('click', (event) => {
+  const targetId = event.currentTarget?.dataset?.convId;
+  const conv = networkConversations.find((item) => String(item.conv_id) === String(targetId));
+  if (conv) void openConversation(conv);
+});
+
+document.querySelector('#takeover-finish-now')?.addEventListener('click', (event) => {
+  const targetId = event.currentTarget?.dataset?.convId;
+  if (targetId) void finishAndSummarizeTakeover(targetId, 'manual_stop', '');
+});
+
+loadTakeoverSummaries();
+renderTakeoverUI();
+
 setInterval(() => {
   if (!document.querySelector('#module-messages').hidden) {
     loadConversations({ quiet: true });
@@ -2682,6 +3285,7 @@ const stopMessageEvents = await listen('desktop-message-event', async (event) =>
     await Promise.all([loadConversations({ quiet: true }), loadFriends({ quiet: true }), loadFriendRequests()]);
     const composer = document.querySelector('#network-message-input');
     if (selectedConversation?.conv_id && !composer.value.trim()) await openConversation(selectedConversation);
+    if (agentTakeoverEnabled) scanTakeoverCandidates();
   } else if (type === 'friend_accepted' || type === 'friend_rejected' || type === 'console_friend_accepted') {
     const state = document.querySelector('#network-sync-state');
     state.textContent = type === 'friend_rejected' ? '一条好友申请已被拒绝' : '好友关系已更新';
@@ -2690,6 +3294,8 @@ const stopMessageEvents = await listen('desktop-message-event', async (event) =>
 });
 const stopNavigation = await listen('shell-navigate', (event) => showModule(event.payload));
 const stopAccountSwitched = await listen('desktop:account-switched', async () => {
+  await stopAllTakeover({ summarizeActive: false });
+  takeoverHandledMsgIds.clear();
   accountLoaded = false;
   discoveryLoaded = false;
   conversationsLoaded = false;
@@ -2717,9 +3323,11 @@ const stopAccountSwitched = await listen('desktop:account-switched', async () =>
       computeEmbeddedChatEligibility(null, null, latestLocalHomes, false),
     );
   }
+  loadTakeoverSummaries();
+  renderTakeoverUI();
   await refreshPet();
 });
-window.addEventListener('beforeunload', () => { themeMediaQuery?.removeEventListener?.('change', handleSystemThemeChange); window.removeEventListener('alicerealm:open-account-settings', openAccountSettingsFromAgent); stopRuntime(); stopUniversalRuntime(); stopPet(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); stopAccountSwitched(); for (const stop of embeddedSettingsEventStops) stop(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
+window.addEventListener('beforeunload', () => { themeMediaQuery?.removeEventListener?.('change', handleSystemThemeChange); window.removeEventListener('alicerealm:open-account-settings', openAccountSettingsFromAgent); if (takeoverPollTimer) window.clearInterval(takeoverPollTimer); for (const session of takeoverSessions.values()) clearTakeoverSessionTimer(session); stopRuntime(); stopUniversalRuntime(); stopPet(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); stopAccountSwitched(); for (const stop of embeddedSettingsEventStops) stop(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
 renderNotes();
 const initialDeviceAuthorization = await refreshDeviceAuthorization();
 if (initialDeviceAuthorization?.authorized) {

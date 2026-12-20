@@ -212,6 +212,13 @@
                 <button id="toggle-friend-search" type="button" title="查找并添加好友">＋ 查找好友</button>
               </div>
             </div>
+            <div class="network-takeover-bar">
+              <button id="toggle-agent-takeover" class="takeover-toggle-btn" type="button" aria-pressed="false" title="让当前主活 Agent 自动接管并回复私信">
+                <span class="takeover-dot" aria-hidden="true"></span>
+                <span id="toggle-agent-takeover-label">让 Agent 接管回复</span>
+              </button>
+              <button id="toggle-takeover-summaries" class="quiet compact-btn" type="button" title="查看 Agent 私聊总结">总结 <span id="takeover-summary-count" class="tab-badge" hidden>0</span></button>
+            </div>
             <div class="network-list-tabs" role="tablist" aria-label="会话与好友">
               <button type="button" role="tab" class="active" aria-selected="true" data-messages-tab="conversations">会话</button>
               <button type="button" role="tab" aria-selected="false" data-messages-tab="friends">好友 <span id="network-friends-count"></span></button>
@@ -253,6 +260,28 @@
                 <button id="save-message-note" class="quiet" type="button" disabled>保存到笔记</button>
               </div>
             </header>
+
+            <div id="takeover-live-banner" class="takeover-live-banner" aria-live="polite" hidden>
+              <div class="takeover-live-copy">
+                <span class="takeover-dot" aria-hidden="true"></span>
+                <div>
+                  <strong id="takeover-live-title"></strong>
+                  <span id="takeover-live-detail"></span>
+                </div>
+              </div>
+              <div class="takeover-live-actions">
+                <button id="takeover-open-active" class="quiet compact-btn" type="button" hidden>查看会话</button>
+                <button id="takeover-finish-now" class="quiet compact-btn" type="button" hidden>结束并总结</button>
+              </div>
+            </div>
+
+            <section id="takeover-summary-panel" class="takeover-summary-panel" aria-label="Agent 私聊总结" hidden>
+              <header class="takeover-summary-header">
+                <strong>Agent 私聊总结</strong>
+                <button id="close-takeover-summaries" class="quiet compact-btn" type="button">收起</button>
+              </header>
+              <div id="takeover-summary-list" class="takeover-summary-list"></div>
+            </section>
 
             <div id="network-friend-requests" class="network-friend-requests-view" hidden></div>
 

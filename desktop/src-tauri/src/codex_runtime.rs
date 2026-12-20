@@ -243,7 +243,7 @@ impl CodexRuntime {
     }
 }
 
-fn resolve_codex_binary() -> Option<PathBuf> {
+pub(crate) fn resolve_codex_binary() -> Option<PathBuf> {
     if let Some(path) = env::var_os("CODEX_APP_RUNTIME_CLI_PATH") {
         let path = PathBuf::from(path);
         if path.is_file() {

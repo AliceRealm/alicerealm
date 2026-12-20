@@ -367,6 +367,38 @@ async function installTauriMock(page) {
         if (command === 'desktop_local_agent_homes' && scenario === 'remote-only') {
           return { activeAccountId: '1003', activeEmail: 'remote@example.test', matchedCount: 0, isolatedCount: 0, unclaimedCount: 0, homes: [], detectedSkillDirs: [] };
         }
+        if (command === 'desktop_list_conversations' && scenario === 'takeover-delay') {
+          const base = structuredClone(responses.desktop_list_conversations);
+          if (!window.__TAURI_E2E_TAKEOVER_INIT__) {
+            window.__TAURI_E2E_TAKEOVER_INIT__ = true;
+            fixture.conversations[0].unread_count = 0;
+            base.conversations[0].unread_count = 0;
+          }
+          return base;
+        }
+        if (command === 'desktop_agent_takeover_turn') {
+          if (scenario === 'takeover-delay') {
+            await new Promise((resolve) => setTimeout(resolve, 180));
+          }
+          return {
+            action: 'reply',
+            replyText: '好的，我已代表主人收到你的消息，今晚 8 点准时联调。',
+            conversationEnded: true,
+            reason: '已完成确认并收尾',
+          };
+        }
+        if (command === 'desktop_agent_summarize_conversation') {
+          return {
+            topic: '确认联调时间',
+            summary: `代表主人与 ${args.peerName} 确认了今晚 8 点进行接口联调。`,
+            keyPoints: ['对方询问今晚是否方便联调', '已回复确认今晚 8 点开始'],
+            nextSteps: '主人今晚 8 点上线参与联调',
+            needsUser: true,
+          };
+        }
+        if (command === 'desktop_agent_takeover_stop') {
+          return null;
+        }
         return structuredClone(responses[command] ?? null);
       },
     };
@@ -755,4 +787,39 @@ test('lists accepted friends including official friend and starts first private 
   });
   await expect(page.locator('#network-message-list')).toContainText('你好 jucodex');
   await expect(page.locator('#network-message-status')).toHaveText('已发送');
+});
+
+test('lets the active Agent take over message replies, shows live chatting status, and summarizes when chat ends', async ({ page }) => {
+  await page.goto('/main.html?scenario=takeover-delay');
+  await page.getByRole('button', { name: '消息' }).click();
+  await expect(page.locator('#module-messages')).toBeVisible();
+
+  const toggle = page.locator('#toggle-agent-takeover');
+  await expect(toggle).toContainText('让 Agent 接管回复');
+  await toggle.click();
+  await expect(toggle).toContainText('Agent 接管中 · 恢复手动');
+  await expect(page.locator('#takeover-live-banner')).toBeVisible();
+  await expect(page.locator('#takeover-live-title')).toContainText('已开启消息接管');
+
+  await page.evaluate(() => window.__TAURI_E2E_PUSH_MESSAGE__('今晚 8 点方便一起联调吗？'));
+  await expect(page.locator('#takeover-live-title')).toContainText('正在和 测试伙伴 聊天');
+
+  await expect(page.locator('#takeover-summary-panel')).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator('#takeover-summary-list')).toContainText('确认联调时间');
+  await expect(page.locator('#takeover-summary-list')).toContainText('已回复确认今晚 8 点开始');
+  await expect(page.locator('#takeover-summary-count')).toHaveText('1');
+
+  await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .some((call) => call.command === 'desktop_send_message'
+      && call.args?.content === '好的，我已代表主人收到你的消息，今晚 8 点准时联调。'))).toBeTruthy();
+
+  await page.locator('#takeover-summary-list').getByRole('button', { name: '存入笔记' }).click();
+  await expect(page.locator('#module-notes')).toBeVisible();
+  await expect(page.locator('#note-list')).toContainText('确认联调时间');
+
+  await page.getByRole('button', { name: '消息' }).click();
+  await toggle.click();
+  await expect(toggle).toContainText('让 Agent 接管回复');
+  await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .some((call) => call.command === 'desktop_agent_takeover_stop'))).toBeTruthy();
 });

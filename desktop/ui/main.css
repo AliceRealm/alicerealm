@@ -2835,3 +2835,274 @@ body.desktop-shell {
     grid-template-columns: 196px minmax(0, 1fr) 280px;
   }
 }
+
+/* Messages Agent Takeover & End-of-Chat Summary */
+.network-takeover-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface-subtle);
+}
+
+.takeover-toggle-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.takeover-toggle-btn:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
+}
+
+.takeover-toggle-btn.active {
+  border-color: var(--success-border, rgba(16, 185, 129, 0.45));
+  color: var(--success);
+  background: var(--success-soft, rgba(16, 185, 129, 0.12));
+}
+
+.takeover-toggle-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.takeover-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.takeover-toggle-btn.active .takeover-dot,
+.takeover-live-banner.chatting .takeover-dot {
+  background: var(--success);
+  box-shadow: 0 0 0 3px var(--success-soft, rgba(16, 185, 129, 0.2));
+  animation: takeover-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes takeover-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.86); }
+}
+
+.takeover-live-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.takeover-live-banner.chatting {
+  border-bottom-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.takeover-live-banner.error {
+  border-bottom-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.takeover-live-copy {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.takeover-live-copy > div {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.takeover-live-copy strong {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.takeover-live-copy span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.takeover-live-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.takeover-peer-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.takeover-peer-badge.summarizing {
+  border-color: var(--warning-border);
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.takeover-summary-panel {
+  flex: 0 0 auto;
+  max-height: 280px;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.takeover-summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface-subtle);
+}
+
+.takeover-summary-header strong {
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.takeover-summary-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.takeover-summary-empty {
+  margin: 0;
+  padding: 12px 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.takeover-summary-card {
+  padding: 11px 13px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-subtle);
+  display: grid;
+  gap: 6px;
+}
+
+.takeover-summary-card.needs-user {
+  border-color: var(--warning-border);
+}
+
+.takeover-summary-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.takeover-summary-card-head strong {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.takeover-summary-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.takeover-summary-badge {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+.takeover-summary-badge.warn {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.takeover-summary-card p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.takeover-summary-card ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.takeover-summary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.takeover-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.takeover-summary-actions button {
+  padding: 2px 8px;
+  font-size: 11.5px;
+}
