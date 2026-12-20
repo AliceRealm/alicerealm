@@ -644,7 +644,7 @@ async function applyChatPolicy(policy) {
     return;
   }
 
-  const nextKey = `${policy.transport}:${policy.host || ''}:${policy.home || ''}`;
+  const nextKey = `${policy.transport}:${policy.host || ''}:${policy.home || ''}:${policy.activeAgentId || ''}`;
   if (chatRuntimeSubtitle) chatRuntimeSubtitle.textContent = protocolDisplayLabel(policy);
   headerNewThreadButton.disabled = false;
   toggleThreadsButton.disabled = false;
@@ -668,6 +668,8 @@ async function applyChatPolicy(policy) {
         host: policy.host,
         home: policy.home || null,
         cwd: pendingProjectPath || null,
+        agentId: policy.activeAgentId || null,
+        agentName: policy.activeAgentName || null,
       }));
     } catch (error) {
       render({
@@ -691,7 +693,12 @@ async function applyChatPolicy(policy) {
     const snapshot = await invoke('codex_runtime_status');
     render(snapshot);
     if (snapshot.status === 'disconnected' || snapshot.status === 'error') {
-      render(await invoke('codex_start_runtime', { cwd: '' }));
+      render(await invoke('codex_start_runtime', {
+        cwd: '',
+        home: policy.home || null,
+        agentId: policy.activeAgentId || null,
+        agentName: policy.activeAgentName || null,
+      }));
     }
   } catch (error) {
     runtimeState.dataset.status = 'error';
@@ -724,7 +731,12 @@ async function retryUniversalIfNeeded({ force = false } = {}) {
     universalReconnectInFlight = true;
     syncReconnectButtons();
     try {
-      render(await invoke('codex_start_runtime', { cwd: '' }));
+      render(await invoke('codex_start_runtime', {
+        cwd: '',
+        home: chatPolicy.home || null,
+        agentId: chatPolicy.activeAgentId || null,
+        agentName: chatPolicy.activeAgentName || null,
+      }));
     } catch (error) {
       runtimeState.dataset.status = 'error';
       runtimeLabel.textContent = 'Codex 连接异常';

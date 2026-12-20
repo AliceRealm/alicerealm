@@ -20,6 +20,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
+use crate::local_homes::{self, PlatformChatContext};
+
 const INITIALIZE_REQUEST_ID: u64 = 1;
 const MAX_MESSAGES: usize = 300;
 const MAX_THREADS: usize = 50;
@@ -219,6 +221,7 @@ fn mark_runtime_stopped(state: &mut RuntimeState, stderr: &str) {
 
 struct CodexShared {
     state: Mutex<RuntimeState>,
+    platform_ctx: Mutex<PlatformChatContext>,
     stderr_tail: Mutex<String>,
     writer: AsyncMutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
@@ -231,6 +234,7 @@ impl CodexRuntime {
     pub fn new() -> Self {
         Self(Arc::new(CodexShared {
             state: Mutex::new(RuntimeState::default()),
+            platform_ctx: Mutex::new(PlatformChatContext::default()),
             stderr_tail: Mutex::new(String::new()),
             writer: AsyncMutex::new(None),
             child: Mutex::new(None),
@@ -1606,18 +1610,67 @@ pub async fn codex_start_runtime(
     app: AppHandle,
     runtime: State<'_, CodexRuntime>,
     cwd: String,
+    home: Option<String>,
+    agent_id: Option<String>,
+    agent_name: Option<String>,
 ) -> Result<CodexSnapshot, String> {
-    let already_running = {
+    let home_path = home
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(std::path::Path::new);
+    let ctx = local_homes::build_platform_context(
+        "codex",
+        home_path,
+        agent_id.as_deref(),
+        agent_name.as_deref(),
+        None,
+    );
+    let (already_running, same_identity) = {
         let state = runtime
             .0
             .state
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        !matches!(state.status.as_str(), "disconnected" | "error")
+        let prev_ctx = runtime
+            .0
+            .platform_ctx
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        (
+            !matches!(state.status.as_str(), "disconnected" | "error"),
+            prev_ctx.home == ctx.home && prev_ctx.agent_id == ctx.agent_id,
+        )
     };
-    if already_running {
+    if already_running && same_identity {
         return Ok(snapshot(&runtime.0));
     }
+    if already_running && !same_identity {
+        stop_now(&app);
+        {
+            let mut writer = runtime.0.writer.lock().await;
+            *writer = None;
+        }
+        {
+            let mut state = runtime
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            state.status = "disconnected".into();
+            state.turn_id = None;
+            state.thread_id = None;
+            state.messages.clear();
+            state.approvals.clear();
+            state.input_requests.clear();
+            state.elicitations.clear();
+        }
+    }
+    *runtime
+        .0
+        .platform_ctx
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = ctx.clone();
     let binary = resolve_codex_binary().ok_or_else(|| {
         "未找到 Codex CLI。请先安装或更新 Codex，并确认 codex 命令可用。".to_string()
     })?;
@@ -1629,6 +1682,7 @@ pub async fn codex_start_runtime(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    local_homes::apply_alicerealm_env(&mut command, &ctx);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1762,7 +1816,13 @@ pub async fn codex_start_turn(
     }
     let turn_cwd = resolve_cwd(&app, cwd.as_deref().unwrap_or_default())?;
     let turn_cwd = turn_cwd.to_string_lossy().into_owned();
-    let thread_id = {
+    let ctx = runtime
+        .0
+        .platform_ctx
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let (thread_id, should_inject_context) = {
         let mut state = runtime
             .0
             .state
@@ -1775,6 +1835,10 @@ pub async fn codex_start_turn(
             .thread_id
             .clone()
             .ok_or_else(|| "Alice 尚未连接，请稍后再试".to_string())?;
+        let inject = !state
+            .messages
+            .iter()
+            .any(|m| m.role == "assistant" && m.status == "completed" && !m.text.trim().is_empty());
         push_message(
             &mut state,
             CodexMessage {
@@ -1788,7 +1852,13 @@ pub async fn codex_start_turn(
         state.cwd = turn_cwd.clone();
         state.status = "working".into();
         state.status_message = "消息已发送，等待 Alice".into();
-        thread_id
+        (thread_id, inject)
+    };
+    let outbound_prompt = if should_inject_context && (ctx.home.is_some() || ctx.agent_id.is_some())
+    {
+        local_homes::wrap_first_turn_prompt(message, &ctx)
+    } else {
+        message.to_string()
     };
     let id = runtime.0.next_id.fetch_add(1, Ordering::SeqCst);
     send_value(
@@ -1798,7 +1868,7 @@ pub async fn codex_start_turn(
             "id":id,
             "params":{
                 "threadId":thread_id,
-                "input":[{"type":"text","text":message}],
+                "input":[{"type":"text","text":outbound_prompt}],
                 "cwd":turn_cwd,
                 "runtimeWorkspaceRoots":[turn_cwd]
             }
