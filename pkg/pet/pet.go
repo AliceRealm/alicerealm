@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -38,6 +40,46 @@ var (
 	allowedEventTypes = map[string]struct{}{
 		"wave": {}, "high_five": {}, "visit_request": {}, "visit_accept": {},
 		"visit_decline": {}, "gift": {}, "emote": {},
+	}
+	allowedPetIDs = map[string]struct{}{
+		"": {}, "alice-orbit": {}, "alice-blue": {}, "realm-night": {},
+	}
+	allowedEyeStyles = map[string]struct{}{
+		"": {}, "normal": {}, "focused": {}, "happy": {}, "sparkle": {},
+		"thinking": {}, "wide": {}, "dizzy": {}, "sleepy": {}, "wink": {},
+	}
+	allowedMouthStyles = map[string]struct{}{
+		"": {}, "smile": {}, "neutral": {}, "talk": {}, "open": {},
+		"hmm": {}, "pout": {}, "grin": {},
+	}
+	allowedHandGestures = map[string]struct{}{
+		"": {}, "idle": {}, "wave": {}, "high_five": {}, "typing": {}, "inspect": {},
+		"read": {}, "carry": {}, "scratch_head": {}, "think_chin": {}, "cheer": {},
+		"knock": {}, "present": {}, "shrug": {}, "rest": {},
+	}
+	allowedPropKinds = map[string]struct{}{
+		"": {}, "none": {}, "magnifier": {}, "book": {}, "keyboard": {}, "terminal": {},
+		"wrench": {}, "globe": {}, "envelope": {}, "headset": {}, "clipboard": {},
+		"gift": {}, "star": {}, "question": {}, "shield": {}, "coffee": {},
+	}
+	allowedFxKinds = map[string]struct{}{
+		"": {}, "none": {}, "bulb": {}, "sweat": {}, "sparkles": {}, "zzz": {},
+		"notes": {}, "alert": {}, "hearts": {}, "orbit_burst": {},
+	}
+	allowedRingTones = map[string]struct{}{
+		"": {}, "default": {}, "cyan": {}, "violet": {}, "amber": {},
+		"gold": {}, "emerald": {}, "rose": {},
+	}
+	allowedSharedProps = map[string]struct{}{
+		"": {}, "none": {}, "envelope": {}, "gift": {}, "star": {},
+		"clipboard": {}, "coffee": {}, "question": {},
+	}
+	allowedPropTravel = map[string]struct{}{
+		"": {}, "none": {}, "host_to_guest": {}, "guest_to_host": {}, "center": {},
+	}
+	allowedCenterFx = map[string]struct{}{
+		"": {}, "none": {}, "high_five_spark": {}, "hearts": {}, "sparkles": {},
+		"chat_pulse": {}, "question": {},
 	}
 	assetIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 )
@@ -114,11 +156,38 @@ type Interaction struct {
 
 func (Interaction) TableName() string { return "pet_interactions" }
 
+type MotionStep struct {
+	DurationMs int     `json:"duration_ms,omitempty"`
+	OffsetX    float64 `json:"offset_x,omitempty"`
+	OffsetY    float64 `json:"offset_y,omitempty"`
+	Tilt       float64 `json:"tilt,omitempty"`
+	Lean       float64 `json:"lean,omitempty"`
+	EyeStyle   string  `json:"eye_style,omitempty"`
+	MouthStyle string  `json:"mouth_style,omitempty"`
+	Gesture    string  `json:"gesture,omitempty"`
+	Prop       string  `json:"prop,omitempty"`
+	Fx         string  `json:"fx,omitempty"`
+	RingTone   string  `json:"ring_tone,omitempty"`
+	Bubble     string  `json:"bubble,omitempty"`
+}
+
+type DuetBeat struct {
+	DurationMs int         `json:"duration_ms,omitempty"`
+	Host       *MotionStep `json:"host,omitempty"`
+	Guest      *MotionStep `json:"guest,omitempty"`
+	SharedProp string      `json:"shared_prop,omitempty"`
+	PropTravel string      `json:"prop_travel,omitempty"`
+	CenterFx   string      `json:"center_fx,omitempty"`
+}
+
 type InteractionPayload struct {
-	Message              string `json:"message,omitempty"`
-	GiftID               string `json:"gift_id,omitempty"`
-	EmoteID              string `json:"emote_id,omitempty"`
-	ReplyToInteractionID string `json:"reply_to_interaction_id,omitempty"`
+	Message              string     `json:"message,omitempty"`
+	GiftID               string     `json:"gift_id,omitempty"`
+	EmoteID              string     `json:"emote_id,omitempty"`
+	ReplyToInteractionID string     `json:"reply_to_interaction_id,omitempty"`
+	SenderName           string     `json:"sender_name,omitempty"`
+	SenderPetID          string     `json:"sender_pet_id,omitempty"`
+	DuetBeats            []DuetBeat `json:"duet_beats,omitempty"`
 }
 
 type CreateInteractionInput struct {
@@ -256,6 +325,99 @@ func ValidateInteraction(input CreateInteractionInput) error {
 	}
 	if input.EventType == "gift" && input.Payload.GiftID == "" || input.EventType == "emote" && input.Payload.EmoteID == "" {
 		return ErrInvalid
+	}
+	if !isSafeSingleLineText(input.Payload.SenderName, 40) {
+		return ErrInvalid
+	}
+	if _, ok := allowedPetIDs[input.Payload.SenderPetID]; !ok {
+		return ErrInvalid
+	}
+	if len(input.Payload.DuetBeats) > 4 {
+		return ErrInvalid
+	}
+	for _, beat := range input.Payload.DuetBeats {
+		if err := validateDuetBeat(beat); err != nil {
+			return err
+		}
+	}
+	raw, err := json.Marshal(input.Payload)
+	if err != nil || len(raw) > 4096 {
+		return ErrInvalid
+	}
+	return nil
+}
+
+func isSafeSingleLineText(s string, maxRunes int) bool {
+	if utf8.RuneCountInString(s) > maxRunes {
+		return false
+	}
+	for _, r := range s {
+		if r == '\r' || r == '\n' || r == 0 || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func inFiniteRange(v, min, max float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= min && v <= max
+}
+
+func validateMotionStep(step *MotionStep) error {
+	if step == nil {
+		return nil
+	}
+	if step.DurationMs != 0 && (step.DurationMs < 250 || step.DurationMs > 6000) {
+		return ErrInvalid
+	}
+	if !inFiniteRange(step.OffsetX, -40, 40) ||
+		!inFiniteRange(step.OffsetY, -28, 18) ||
+		!inFiniteRange(step.Tilt, -28, 28) ||
+		!inFiniteRange(step.Lean, -1, 1) {
+		return ErrInvalid
+	}
+	if _, ok := allowedEyeStyles[step.EyeStyle]; !ok {
+		return ErrInvalid
+	}
+	if _, ok := allowedMouthStyles[step.MouthStyle]; !ok {
+		return ErrInvalid
+	}
+	if _, ok := allowedHandGestures[step.Gesture]; !ok {
+		return ErrInvalid
+	}
+	if _, ok := allowedPropKinds[step.Prop]; !ok {
+		return ErrInvalid
+	}
+	if _, ok := allowedFxKinds[step.Fx]; !ok {
+		return ErrInvalid
+	}
+	if _, ok := allowedRingTones[step.RingTone]; !ok {
+		return ErrInvalid
+	}
+	if !isSafeSingleLineText(step.Bubble, 36) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+func validateDuetBeat(beat DuetBeat) error {
+	if beat.DurationMs != 0 && (beat.DurationMs < 250 || beat.DurationMs > 6000) {
+		return ErrInvalid
+	}
+	if _, ok := allowedSharedProps[beat.SharedProp]; !ok {
+		return ErrInvalid
+	}
+	if _, ok := allowedPropTravel[beat.PropTravel]; !ok {
+		return ErrInvalid
+	}
+	if _, ok := allowedCenterFx[beat.CenterFx]; !ok {
+		return ErrInvalid
+	}
+	if err := validateMotionStep(beat.Host); err != nil {
+		return err
+	}
+	if err := validateMotionStep(beat.Guest); err != nil {
+		return err
 	}
 	return nil
 }

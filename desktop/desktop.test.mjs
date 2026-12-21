@@ -5,9 +5,24 @@ import { AGENT_PET_STATES, PET_INTERACTIONS, PetStateMachine, parsePetEnvelope }
 import {
   PET_CATALOG,
   PET_PACKAGE_VERSION,
+  legacyOrbitSpritePackage,
   normalizePetPreferences,
 } from './ui/pet-catalog.js';
+import {
+  BUILTIN_DUET_SCENES,
+  BUILTIN_PET_SCENES,
+  PetActionSequencer,
+  duetForInteraction,
+  duetForTakeoverPhase,
+  extractAgentPetScript,
+  pickGuestPalette,
+  sanitizeDuetScript,
+  sanitizeMotionScript,
+  synthesizePoseForState,
+} from './ui/pet-director.js';
+import { PetDuetStage } from './ui/pet-duet.js';
 import { PetRenderer } from './ui/pet-renderer.js';
+import { PetRig } from './ui/pet-rig.js';
 
 const config = JSON.parse(await readFile(new URL('./src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
 const petWindow = config.app.windows.find((window) => window.label === 'pet');
@@ -460,7 +475,7 @@ test('pet catalog is a versioned presentation-only package contract', () => {
   assert.equal(PET_PACKAGE_VERSION, 1);
   assert.deepEqual(PET_CATALOG.map((entry) => entry.id), ['alice-orbit', 'alice-blue', 'realm-night']);
   for (const entry of PET_CATALOG) {
-    assert.ok(['sprite-grid-v1', 'css-v1'].includes(entry.renderer));
+    assert.ok(['parametric-rig-v1', 'sprite-grid-v1', 'css-v1'].includes(entry.renderer));
     assert.deepEqual(Object.keys(entry.states), [
       'idle', 'offline', 'wave', 'high_five', 'visit_request', 'visit_accept',
       'visit_decline', 'gift', 'emote',
@@ -497,6 +512,7 @@ test('sprite renderer cycles only local package frames', () => {
   const pet = { dataset: {} };
   const sprite = { style: {} };
   const renderer = new PetRenderer(root, pet, sprite, {
+    packageResolver: () => legacyOrbitSpritePackage(),
     schedule: (task) => { tasks.push(task); return task; },
     cancelSchedule: () => {},
   });
@@ -508,6 +524,91 @@ test('sprite renderer cycles only local package frames', () => {
   tasks.at(-1)();
   assert.equal(sprite.style.backgroundPosition, '0% 50%');
   renderer.dispose();
+});
+
+test('parametric rig interpolates spring physics, tracks gaze, and renders dynamic Agent props', () => {
+  const rig = new PetRig(null, { size: 200 });
+  rig.setTheme('realm-night');
+  const searchPose = synthesizePoseForState('working', {
+    activityKind: 'searching',
+    detail: '正在搜索网络',
+    intensity: 0.8,
+  });
+  assert.equal(searchPose.prop, 'magnifier');
+  assert.equal(searchPose.gesture, 'inspect');
+  assert.equal(searchPose.eyeStyle, 'focused');
+
+  rig.setPose(searchPose);
+  rig.setPointer(0.6, -0.4, true);
+  for (let i = 0; i < 20; i += 1) rig.stepPhysics(0.016);
+  const snap = rig.currentSnapshot();
+  assert.equal(snap.themeId, 'realm-night');
+  assert.equal(snap.activeProp, 'magnifier');
+  assert.ok(snap.propScale > 0.5);
+  assert.ok(snap.lean > 0.15);
+
+  const delegatedPose = synthesizePoseForState('working', { activityKind: 'delegated_chat' });
+  assert.equal(delegatedPose.prop, 'headset');
+  assert.equal(delegatedPose.mouthStyle, 'talk');
+
+  const orderPose = synthesizePoseForState('working', { activityKind: 'commission_order' });
+  assert.equal(orderPose.prop, 'gift');
+  assert.equal(orderPose.eyeStyle, 'sparkle');
+
+  const needsUserPose = synthesizePoseForState('waiting', { activityKind: 'needs_user' });
+  assert.equal(needsUserPose.prop, 'question');
+  assert.equal(needsUserPose.fx, 'alert');
+  rig.dispose();
+});
+
+test('action sequencer plays multi-step motion scripts and sanitizes untrusted choreography', () => {
+  const bad = sanitizeMotionScript({
+    navTarget: 'javascript:alert(1)',
+    steps: [
+      {
+        durationMs: 999999,
+        tilt: 999,
+        eyeStyle: '<img onerror=1>',
+        prop: 'wrench',
+        bubble: '排查中\n第二行',
+      },
+    ],
+  });
+  assert.equal(bad.navTarget, '');
+  assert.equal(bad.steps[0].durationMs, 12000);
+  assert.equal(bad.steps[0].pose.tilt, 28);
+  assert.equal(bad.steps[0].pose.eyeStyle, 'normal');
+  assert.equal(bad.steps[0].pose.prop, 'wrench');
+  assert.equal(bad.steps[0].bubble, '排查中 第二行');
+
+  const extracted = extractAgentPetScript(
+    '问题已经定位并修好了！\n<pet-act>{"steps":[{"durationMs":500,"eyeStyle":"dizzy","fx":"sweat"},{"durationMs":700,"eyeStyle":"sparkle","prop":"star","bubble":"修好啦！"}]}</pet-act>',
+  );
+  assert.equal(extracted.cleanText, '问题已经定位并修好了！');
+  assert.equal(extracted.script.steps.length, 2);
+
+  const timers = [];
+  const emitted = [];
+  const sequencer = new PetActionSequencer((pose, meta) => emitted.push({ pose, meta }), {
+    schedule: (fn) => { timers.push(fn); return fn; },
+    cancelSchedule: () => {},
+    enableIdleMicro: false,
+  });
+  sequencer.setBaseState('idle');
+  assert.equal(emitted.at(-1).pose.eyeStyle, 'normal');
+
+  sequencer.playScript(BUILTIN_PET_SCENES.bugfix_flow.script);
+  assert.equal(emitted.at(-1).pose.eyeStyle, 'dizzy');
+  assert.equal(emitted.at(-1).meta.bubble, '咦？这里返回了异常…');
+  timers.shift()();
+  assert.equal(emitted.at(-1).pose.prop, 'keyboard');
+  timers.shift()();
+  assert.equal(emitted.at(-1).pose.prop, 'star');
+  timers.shift()();
+  // Automatically returns to base idle pose after script finishes
+  assert.equal(emitted.at(-1).pose.prop, 'none');
+  assert.equal(emitted.at(-1).pose.eyeStyle, 'normal');
+  sequencer.dispose();
 });
 
 test('tray owns dashboard, Agent, pet visibility, passthrough, and explicit quit', () => {
@@ -629,4 +730,143 @@ test('friend interactions temporarily override and then restore local Agent stat
   machine.setAgentSnapshot({ enabled: false });
   assert.equal(views.at(-1).state, 'offline');
   assert.throws(() => machine.setAgentSnapshot({ enabled: true, active: { status: 'run_script' } }), /unsupported/);
+});
+
+test('dual-pet duet script sanitizer is idempotent and rejects unsafe inputs', () => {
+  const raw = {
+    duetId: 'duet-test',
+    hostName: '我的\nAgent',
+    guestName: 'jucodex\x00Agent',
+    guestPetId: 'invalid-theme',
+    navTarget: 'javascript:alert(1)',
+    beats: [
+      {
+        durationMs: 99999,
+        host: { offsetX: 99, tilt: -50, eyeStyle: 'sparkle', gesture: 'high_five', bubble: '击掌\n啦' },
+        guest: { offsetX: -120, eyeStyle: 'bad_eye', gesture: 'wave', bubble: '好耶' },
+        sharedProp: 'laser',
+        propTravel: 'invalid',
+        centerFx: 'high_five_spark',
+      },
+    ],
+  };
+  const once = sanitizeDuetScript(raw);
+  const twice = sanitizeDuetScript(once);
+  assert.equal(once.hostName, '我的 Agent');
+  assert.equal(once.guestName, 'jucodex Agent');
+  assert.equal(once.guestPetId, '');
+  assert.equal(once.navTarget, '');
+  assert.equal(once.beats[0].durationMs, 6000);
+  assert.equal(once.beats[0].hostPose.offsetX, 40);
+  assert.equal(once.beats[0].hostPose.tilt, -28);
+  assert.equal(once.beats[0].hostPose.eyeStyle, 'sparkle');
+  assert.equal(once.beats[0].guestPose.offsetX, -40);
+  assert.equal(once.beats[0].guestPose.eyeStyle, 'normal');
+  assert.equal(once.beats[0].sharedProp, 'none');
+  assert.equal(once.beats[0].propTravel, 'none');
+  assert.equal(once.beats[0].centerFx, 'high_five_spark');
+  assert.equal(once.beats[0].hostBubble, '击掌 啦');
+  assert.deepEqual(twice.beats[0].hostPose, once.beats[0].hostPose);
+  assert.deepEqual(twice.beats[0].guestPose, once.beats[0].guestPose);
+  assert.equal(pickGuestPalette('alice-orbit', ''), 'realm-night');
+  assert.equal(pickGuestPalette('realm-night', ''), 'alice-orbit');
+});
+
+test('duet stage plays beats, walks guest in and out, and builds interaction/takeover cues', () => {
+  const timers = [];
+  const metaEvents = [];
+  const stage = new PetDuetStage(null, {
+    width: 440,
+    height: 210,
+    schedule: (fn) => { timers.push(fn); return fn; },
+    cancelSchedule: () => {},
+    onBeatMeta: (meta) => metaEvents.push(meta),
+  });
+  stage.setHostTheme('alice-orbit');
+
+  const highFive = duetForInteraction({
+    interactionId: '501',
+    senderAgentId: '42',
+    senderName: 'jucodex',
+    senderPetId: 'alice-blue',
+    eventType: 'high_five',
+    message: '击掌呀',
+  }, 'WorkBuddy');
+  assert.equal(highFive.guestName, 'jucodex');
+  assert.equal(highFive.guestPetId, 'alice-blue');
+  assert.equal(stage.playDuet(highFive), true);
+  assert.equal(stage.currentSnapshot().active, true);
+  assert.equal(stage.currentSnapshot().guestThemeId, 'alice-blue');
+
+  for (let i = 0; i < 40; i += 1) stage.stepPhysics(0.03);
+  assert.ok(stage.currentSnapshot().guestEnterProgress > 0.85);
+
+  timers.shift()();
+  assert.equal(stage.currentSnapshot().beatIndex, 1);
+  assert.equal(stage.currentSnapshot().centerFx, 'high_five_spark');
+
+  timers.shift()();
+  assert.equal(stage.currentSnapshot().exiting, true);
+  for (let i = 0; i < 40; i += 1) stage.stepPhysics(0.03);
+  assert.ok(stage.currentSnapshot().guestEnterProgress < 0.25);
+
+  timers.shift()();
+  assert.equal(stage.currentSnapshot().active, false);
+  assert.equal(metaEvents.at(-1).active, false);
+
+  const takeover = duetForTakeoverPhase({
+    phase: 'needs_user',
+    hostName: 'WorkBuddy',
+    guestName: '测试伙伴',
+    detail: '需要主人拍板',
+  });
+  assert.equal(takeover.loop, true);
+  assert.equal(takeover.beats[0].centerFx, 'question');
+  stage.dispose();
+});
+
+test('pet and main capabilities expose only scoped duet commands without leaking main into pet.json', () => {
+  assert.ok(capability.permissions.includes('allow-set-desktop-pet-stage-mode'));
+  assert.ok(capability.permissions.includes('allow-reply-pet-interaction'));
+  assert.doesNotMatch(JSON.stringify(capability), /main/i);
+  assert.ok(mainCapability.permissions.includes('allow-play-desktop-pet-duet'));
+  assert.match(rust, /set_desktop_pet_stage_mode/);
+  assert.match(rust, /play_desktop_pet_duet/);
+  assert.match(rust, /reply_pet_interaction/);
+  assert.match(petControlsPermission, /play_desktop_pet_duet/);
+  assert.match(petJS, /duetForInteraction/);
+  assert.doesNotMatch(petJS, /innerHTML/);
+  assert.equal(Object.keys(BUILTIN_DUET_SCENES).length, 4);
+});
+
+test('normalizeInteraction preserves senderPetId and sanitized duetBeats', () => {
+  const parsed = parsePetEnvelope({
+    type: 'pet.interaction',
+    data: {
+      interaction_id: '9001',
+      sender_agent_id: '77',
+      receiver_agent_id: '88',
+      event_type: 'gift',
+      payload: {
+        message: '送你星环礼盒',
+        sender_name: 'Alice · Codex',
+        sender_pet_id: 'realm-night',
+        duet_beats: [
+          {
+            duration_ms: 1200,
+            host: { eye_style: 'sparkle', bubble: '收到礼物啦' },
+            guest: { gesture: 'present', bubble: '送给你！' },
+            shared_prop: 'gift',
+            prop_travel: 'guest_to_host',
+            center_fx: 'hearts',
+          },
+        ],
+      },
+    },
+  });
+  assert.equal(parsed.senderName, 'Alice · Codex');
+  assert.equal(parsed.senderPetId, 'realm-night');
+  assert.equal(parsed.duetBeats.length, 1);
+  assert.equal(parsed.duetBeats[0].sharedProp, 'gift');
+  assert.equal(parsed.duetBeats[0].propTravel, 'guest_to_host');
 });

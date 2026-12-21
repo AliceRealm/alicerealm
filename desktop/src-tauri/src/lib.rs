@@ -39,13 +39,21 @@ const DESKTOP_MESSAGE_STREAM_URL: &str = "wss://stream.alicerealm.com/api/v2/des
 const CREDENTIAL_SERVICE: &str = "com.alicerealm.desktop";
 const CREDENTIAL_USER: &str = "pet-device-token";
 
+const SOLO_WINDOW_WIDTH: f64 = 284.0;
+const SOLO_WINDOW_HEIGHT: f64 = 296.0;
+const DUET_WINDOW_WIDTH: f64 = 468.0;
+const DUET_WINDOW_HEIGHT: f64 = 308.0;
+
 struct PetRuntime {
     client: Client,
     connection_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     pairing_active: std::sync::atomic::AtomicBool,
     passthrough: AtomicBool,
+    duet_mode: AtomicBool,
+    solo_anchor_pos: Mutex<Option<(i32, i32)>>,
     connection_state: Mutex<String>,
     pending_action: Mutex<Option<PetAction>>,
+    last_saved_pos: Mutex<Option<(i32, i32)>>,
     cursor: AtomicI64,
 }
 
@@ -89,8 +97,11 @@ impl PetRuntime {
             connection_task: Mutex::new(None),
             pairing_active: std::sync::atomic::AtomicBool::new(false),
             passthrough: AtomicBool::new(false),
+            duet_mode: AtomicBool::new(false),
+            solo_anchor_pos: Mutex::new(None),
             connection_state: Mutex::new("offline".into()),
             pending_action: Mutex::new(None),
+            last_saved_pos: Mutex::new(None),
             cursor: AtomicI64::new(0),
         }
     }
@@ -210,6 +221,12 @@ struct InteractionPayload {
     emote_id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     reply_to_interaction_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    sender_name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    sender_pet_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duet_beats: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -220,14 +237,27 @@ struct InteractionRequest {
     payload: InteractionPayload,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(default)]
+struct PetWindowState {
+    visible: bool,
+    x: Option<i32>,
+    y: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 struct PetAction {
     receiver_agent_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    receiver_name: String,
     event_type: String,
     message: String,
     gift_id: String,
     emote_id: String,
     reply_to_interaction_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duet_beats: Option<Value>,
 }
 
 fn show_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
@@ -345,6 +375,138 @@ fn save_pet_preferences<R: Runtime>(
     }
     let bytes = serde_json::to_vec_pretty(preferences).map_err(|error| error.to_string())?;
     fs::write(path, bytes).map_err(|error| error.to_string())
+}
+
+fn pet_window_state_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|directory| directory.join("pet-window-state.json"))
+        .map_err(|error| error.to_string())
+}
+
+fn load_pet_window_state<R: Runtime>(app: &AppHandle<R>) -> PetWindowState {
+    let Ok(path) = pet_window_state_path(app) else {
+        return PetWindowState::default();
+    };
+    let Ok(bytes) = fs::read(path) else {
+        return PetWindowState::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn save_pet_window_state<R: Runtime>(app: &AppHandle<R>, state: &PetWindowState) {
+    let Ok(path) = pet_window_state_path(app) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(bytes) = serde_json::to_vec_pretty(state) {
+        let _ = fs::write(path, bytes);
+    }
+}
+
+fn persist_pet_visibility<R: Runtime>(app: &AppHandle<R>, visible: bool) {
+    let mut state = load_pet_window_state(app);
+    let duet_active = app
+        .try_state::<PetRuntime>()
+        .is_some_and(|runtime| runtime.duet_mode.load(Ordering::SeqCst));
+    if !duet_active {
+        if let Some(window) = app.get_webview_window("pet") {
+            if let Ok(pos) = window.outer_position() {
+                state.x = Some(pos.x);
+                state.y = Some(pos.y);
+            }
+        }
+    } else if let Some(runtime) = app.try_state::<PetRuntime>() {
+        if let Ok(guard) = runtime.solo_anchor_pos.lock() {
+            if let Some((ax, ay)) = *guard {
+                state.x = Some(ax);
+                state.y = Some(ay);
+            }
+        }
+    }
+    state.visible = visible;
+    save_pet_window_state(app, &state);
+}
+
+fn persist_pet_position<R: Runtime>(app: &AppHandle<R>, x: i32, y: i32) {
+    let (save_x, save_y) = if let Some(runtime) = app.try_state::<PetRuntime>() {
+        if runtime.duet_mode.load(Ordering::SeqCst) {
+            let scale = app
+                .get_webview_window("pet")
+                .and_then(|window| window.scale_factor().ok())
+                .unwrap_or(1.0);
+            let half_delta_px =
+                (((DUET_WINDOW_WIDTH - SOLO_WINDOW_WIDTH) * 0.5) * scale).round() as i32;
+            let anchor_x = x + half_delta_px;
+            if let Ok(mut guard) = runtime.solo_anchor_pos.lock() {
+                *guard = Some((anchor_x, y));
+            }
+            (anchor_x, y)
+        } else {
+            (x, y)
+        }
+    } else {
+        (x, y)
+    };
+    if let Some(runtime) = app.try_state::<PetRuntime>() {
+        if let Ok(mut guard) = runtime.last_saved_pos.lock() {
+            if let Some((px, py)) = *guard {
+                if (px - save_x).abs() < 6 && (py - save_y).abs() < 6 {
+                    return;
+                }
+            }
+            *guard = Some((save_x, save_y));
+        }
+    }
+    let mut state = load_pet_window_state(app);
+    state.x = Some(save_x);
+    state.y = Some(save_y);
+    save_pet_window_state(app, &state);
+}
+
+fn position_visible_on_any_monitor<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    x: i32,
+    y: i32,
+) -> bool {
+    let Ok(monitors) = window.available_monitors() else {
+        return true;
+    };
+    if monitors.is_empty() {
+        return true;
+    }
+    let margin = 80_i32;
+    monitors.into_iter().any(|monitor| {
+        let pos = monitor.position();
+        let size = monitor.size();
+        let left = pos.x - 180;
+        let top = pos.y - 180;
+        let right = pos.x + (size.width as i32) - margin;
+        let bottom = pos.y + (size.height as i32) - margin;
+        x >= left && x <= right && y >= top && y <= bottom
+    })
+}
+
+fn restore_pet_window_on_ready(app: &AppHandle) {
+    let saved = load_pet_window_state(app);
+    let Some(window) = app.get_webview_window("pet") else {
+        return;
+    };
+    if let (Some(x), Some(y)) = (saved.x, saved.y) {
+        if position_visible_on_any_monitor(&window, x, y) {
+            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+            if let Some(runtime) = app.try_state::<PetRuntime>() {
+                if let Ok(mut guard) = runtime.last_saved_pos.lock() {
+                    *guard = Some((x, y));
+                }
+            }
+        }
+    }
+    if saved.visible {
+        let _ = window.show();
+    }
 }
 
 fn emit_connection(app: &AppHandle, state: &'static str, message: impl Into<String>) {
@@ -534,11 +696,13 @@ fn parse_pet_action(url: &Url) -> Result<PetAction, String> {
     };
     let action = PetAction {
         receiver_agent_id: receiver,
+        receiver_name: bounded("receiver_name", 64),
         event_type,
         message: bounded("message", 200),
         gift_id: bounded("gift_id", 64),
         emote_id: bounded("emote_id", 64),
         reply_to_interaction_id: bounded("reply_to_interaction_id", 19),
+        duet_beats: None,
     };
     if action.event_type == "gift" && action.gift_id.is_empty()
         || action.event_type == "emote" && action.emote_id.is_empty()
@@ -548,8 +712,309 @@ fn parse_pet_action(url: &Url) -> Result<PetAction, String> {
     Ok(action)
 }
 
+fn clean_single_line_text(raw: Option<&str>, max_chars: usize) -> String {
+    raw.unwrap_or_default()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(max_chars)
+        .collect()
+}
+
+fn sanitize_duet_motion_step(raw: &Value) -> Option<Value> {
+    let obj = raw.as_object()?;
+    let mut out = serde_json::Map::new();
+
+    let duration = obj
+        .get("duration_ms")
+        .or_else(|| obj.get("durationMs"))
+        .and_then(Value::as_i64);
+    if let Some(d) = duration {
+        out.insert("duration_ms".into(), json!(d.clamp(250, 6000)));
+    }
+    let insert_f64 =
+        |map: &mut serde_json::Map<String, Value>, snake: &str, camel: &str, min: f64, max: f64| {
+            if let Some(v) = obj
+                .get(snake)
+                .or_else(|| obj.get(camel))
+                .and_then(Value::as_f64)
+            {
+                if v.is_finite() {
+                    map.insert(snake.into(), json!(v.clamp(min, max)));
+                }
+            }
+        };
+    insert_f64(&mut out, "offset_x", "offsetX", -40.0, 40.0);
+    insert_f64(&mut out, "offset_y", "offsetY", -28.0, 18.0);
+    insert_f64(&mut out, "tilt", "tilt", -28.0, 28.0);
+    insert_f64(&mut out, "lean", "lean", -1.0, 1.0);
+
+    if let Some(v) = obj
+        .get("eye_style")
+        .or_else(|| obj.get("eyeStyle"))
+        .and_then(Value::as_str)
+    {
+        if matches!(
+            v,
+            "normal"
+                | "focused"
+                | "happy"
+                | "sparkle"
+                | "thinking"
+                | "wide"
+                | "dizzy"
+                | "sleepy"
+                | "wink"
+        ) {
+            out.insert("eye_style".into(), json!(v));
+        }
+    }
+    if let Some(v) = obj
+        .get("mouth_style")
+        .or_else(|| obj.get("mouthStyle"))
+        .and_then(Value::as_str)
+    {
+        if matches!(
+            v,
+            "smile" | "neutral" | "talk" | "open" | "hmm" | "pout" | "grin"
+        ) {
+            out.insert("mouth_style".into(), json!(v));
+        }
+    }
+    if let Some(v) = obj.get("gesture").and_then(Value::as_str) {
+        if matches!(
+            v,
+            "idle"
+                | "wave"
+                | "high_five"
+                | "typing"
+                | "inspect"
+                | "read"
+                | "carry"
+                | "scratch_head"
+                | "think_chin"
+                | "cheer"
+                | "knock"
+                | "present"
+                | "shrug"
+                | "rest"
+        ) {
+            out.insert("gesture".into(), json!(v));
+        }
+    }
+    if let Some(v) = obj.get("prop").and_then(Value::as_str) {
+        if matches!(
+            v,
+            "none"
+                | "magnifier"
+                | "book"
+                | "keyboard"
+                | "terminal"
+                | "wrench"
+                | "globe"
+                | "envelope"
+                | "headset"
+                | "clipboard"
+                | "gift"
+                | "star"
+                | "question"
+                | "shield"
+                | "coffee"
+        ) {
+            out.insert("prop".into(), json!(v));
+        }
+    }
+    if let Some(v) = obj.get("fx").and_then(Value::as_str) {
+        if matches!(
+            v,
+            "none"
+                | "bulb"
+                | "sweat"
+                | "sparkles"
+                | "zzz"
+                | "notes"
+                | "alert"
+                | "hearts"
+                | "orbit_burst"
+        ) {
+            out.insert("fx".into(), json!(v));
+        }
+    }
+    if let Some(v) = obj
+        .get("ring_tone")
+        .or_else(|| obj.get("ringTone"))
+        .and_then(Value::as_str)
+    {
+        if matches!(
+            v,
+            "default" | "cyan" | "violet" | "amber" | "gold" | "emerald" | "rose"
+        ) {
+            out.insert("ring_tone".into(), json!(v));
+        }
+    }
+    let bubble = clean_single_line_text(obj.get("bubble").and_then(Value::as_str), 36);
+    if !bubble.is_empty() {
+        out.insert("bubble".into(), json!(bubble));
+    }
+    Some(Value::Object(out))
+}
+
+fn sanitize_duet_beats_value(
+    input: Option<&Value>,
+    max_beats: usize,
+    max_bytes: usize,
+) -> Option<Value> {
+    let arr = input?.as_array()?;
+    let mut beats = Vec::new();
+    for raw_beat in arr.iter().take(max_beats) {
+        let Some(obj) = raw_beat.as_object() else {
+            continue;
+        };
+        let mut beat = serde_json::Map::new();
+        let duration = obj
+            .get("duration_ms")
+            .or_else(|| obj.get("durationMs"))
+            .and_then(Value::as_i64)
+            .unwrap_or(1350)
+            .clamp(250, 6000);
+        beat.insert("duration_ms".into(), json!(duration));
+        if let Some(host) = obj
+            .get("host")
+            .or_else(|| obj.get("hostPose"))
+            .and_then(sanitize_duet_motion_step)
+        {
+            beat.insert("host".into(), host);
+        }
+        if let Some(guest) = obj
+            .get("guest")
+            .or_else(|| obj.get("guestPose"))
+            .and_then(sanitize_duet_motion_step)
+        {
+            beat.insert("guest".into(), guest);
+        }
+        if let Some(prop) = obj
+            .get("shared_prop")
+            .or_else(|| obj.get("sharedProp"))
+            .and_then(Value::as_str)
+        {
+            if matches!(
+                prop,
+                "none" | "envelope" | "gift" | "star" | "clipboard" | "coffee" | "question"
+            ) {
+                beat.insert("shared_prop".into(), json!(prop));
+            }
+        }
+        if let Some(travel) = obj
+            .get("prop_travel")
+            .or_else(|| obj.get("propTravel"))
+            .and_then(Value::as_str)
+        {
+            if matches!(
+                travel,
+                "none" | "host_to_guest" | "guest_to_host" | "center"
+            ) {
+                beat.insert("prop_travel".into(), json!(travel));
+            }
+        }
+        if let Some(fx) = obj
+            .get("center_fx")
+            .or_else(|| obj.get("centerFx"))
+            .and_then(Value::as_str)
+        {
+            if matches!(
+                fx,
+                "none" | "high_five_spark" | "hearts" | "sparkles" | "chat_pulse" | "question"
+            ) {
+                beat.insert("center_fx".into(), json!(fx));
+            }
+        }
+        beats.push(Value::Object(beat));
+    }
+    if beats.is_empty() {
+        return None;
+    }
+    let val = Value::Array(beats);
+    let serialized = serde_json::to_vec(&val).ok()?;
+    if serialized.len() > max_bytes {
+        return None;
+    }
+    Some(val)
+}
+
+fn sanitize_duet_script_value(input: &Value) -> Option<Value> {
+    let obj = input.as_object()?;
+    let raw_beats = obj
+        .get("beats")
+        .or_else(|| obj.get("duet_beats"))
+        .or_else(|| obj.get("duetBeats"))?;
+    let beats = sanitize_duet_beats_value(Some(raw_beats), 6, 6144)?;
+    let host_name = clean_single_line_text(
+        obj.get("host_name")
+            .or_else(|| obj.get("hostName"))
+            .and_then(Value::as_str),
+        40,
+    );
+    let guest_name = clean_single_line_text(
+        obj.get("guest_name")
+            .or_else(|| obj.get("guestName"))
+            .and_then(Value::as_str),
+        40,
+    );
+    let guest_pet_id = obj
+        .get("guest_pet_id")
+        .or_else(|| obj.get("guestPetId"))
+        .and_then(Value::as_str)
+        .filter(|id| matches!(*id, "alice-orbit" | "alice-blue" | "realm-night"))
+        .unwrap_or("");
+    let nav_target = obj
+        .get("nav_target")
+        .or_else(|| obj.get("navTarget"))
+        .and_then(Value::as_str)
+        .filter(|target| {
+            matches!(
+                *target,
+                "agent" | "messages" | "notes" | "services" | "pet" | "settings"
+            )
+        })
+        .unwrap_or("");
+    let duet_id = clean_single_line_text(
+        obj.get("duet_id")
+            .or_else(|| obj.get("duetId"))
+            .and_then(Value::as_str),
+        64,
+    );
+    let loop_flag = obj.get("loop").and_then(Value::as_bool).unwrap_or(false);
+    let auto_exit = obj
+        .get("auto_exit")
+        .or_else(|| obj.get("autoExit"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    Some(json!({
+        "duetId": if duet_id.is_empty() { format!("duet-{}", Uuid::new_v4()) } else { duet_id },
+        "hostName": if host_name.is_empty() { "我的 Agent".to_string() } else { host_name },
+        "guestName": if guest_name.is_empty() { "好友 Agent".to_string() } else { guest_name },
+        "guestPetId": guest_pet_id,
+        "navTarget": nav_target,
+        "loop": loop_flag,
+        "autoExit": auto_exit,
+        "beats": beats,
+    }))
+}
+
 async fn send_pet_action(app: AppHandle, action: PetAction) -> Result<(), String> {
     let token = load_device_token().ok_or_else(|| "请先从托盘菜单连接桌宠设备".to_string())?;
+    let scope = approval_bridge::get_active_account_scope(&app);
+    let sender_name = approval_bridge::format_bound_agent_label(
+        scope.active_agent_name.as_deref(),
+        scope.active_host.as_deref(),
+    )
+    .map(|value| clean_single_line_text(Some(&value), 40))
+    .unwrap_or_default();
+    let sender_pet_id = load_pet_preferences(&app)
+        .map(|prefs| prefs.pet_id)
+        .unwrap_or_else(|_| "alice-orbit".into());
     let runtime = app.state::<PetRuntime>();
     let response = runtime
         .client
@@ -564,6 +1029,9 @@ async fn send_pet_action(app: AppHandle, action: PetAction) -> Result<(), String
                 gift_id: action.gift_id,
                 emote_id: action.emote_id,
                 reply_to_interaction_id: action.reply_to_interaction_id,
+                sender_name,
+                sender_pet_id,
+                duet_beats: action.duet_beats,
             },
         })
         .send()
@@ -700,6 +1168,7 @@ async fn begin_pairing(app: AppHandle) -> Result<(), String> {
                     account_sessions::save_legacy_device_token(&exchange.device_token)?;
                     (None, None)
                 };
+            approval_bridge::clear_all_agent_activities(&app);
             approval_bridge::set_active_account_scope(
                 &app,
                 approval_bridge::BridgeAccountScope::default(),
@@ -1002,6 +1471,274 @@ fn set_desktop_pet_visibility(app: AppHandle, visible: bool) -> Result<(), Strin
     } else {
         window.hide().map_err(|error| error.to_string())?;
     }
+    persist_pet_visibility(&app, visible);
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.emit("pet-visibility-changed", json!({ "visible": visible }));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn pet_open_shell_module(app: AppHandle, module: String) -> Result<(), String> {
+    let target = module.trim();
+    if !matches!(
+        target,
+        "agent" | "messages" | "notes" | "services" | "pet" | "settings"
+    ) {
+        return Err("不支持的桌面端导航模块".into());
+    }
+    show_main_module(&app, target);
+    Ok(())
+}
+
+#[tauri::command]
+fn play_desktop_pet_script(
+    app: AppHandle,
+    script: Value,
+    message: Option<String>,
+) -> Result<(), String> {
+    let clean_script = approval_bridge::sanitize_motion_script_value(Some(&script))
+        .ok_or_else(|| "桌宠动作脚本格式无效".to_string())?;
+    let clean_message = approval_bridge::sanitize_activity_detail(message.as_deref());
+    let payload = json!({
+        "script": clean_script,
+        "message": clean_message,
+    });
+    for label in ["pet", "main"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.emit("pet-local-cue", &payload);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_desktop_pet_stage_mode(
+    app: AppHandle,
+    runtime: State<'_, PetRuntime>,
+    mode: String,
+) -> Result<String, String> {
+    let target_mode = match mode.trim() {
+        "duet" => "duet",
+        "solo" => "solo",
+        _ => return Err("不支持的桌宠舞台模式".into()),
+    };
+    let window = app
+        .get_webview_window("pet")
+        .ok_or_else(|| "桌宠窗口不可用".to_string())?;
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let was_duet = runtime.duet_mode.load(Ordering::SeqCst);
+    let going_duet = target_mode == "duet";
+    if was_duet == going_duet {
+        return Ok(target_mode.into());
+    }
+
+    let current_pos = window.outer_position().ok();
+    let half_delta_px = (((DUET_WINDOW_WIDTH - SOLO_WINDOW_WIDTH) * 0.5) * scale).round() as i32;
+    let (target_w, target_h, mut target_x, mut target_y) = if going_duet {
+        let (ax, ay) = current_pos.map(|p| (p.x, p.y)).unwrap_or((120, 120));
+        if let Ok(mut guard) = runtime.solo_anchor_pos.lock() {
+            *guard = Some((ax, ay));
+        }
+        (
+            DUET_WINDOW_WIDTH,
+            DUET_WINDOW_HEIGHT,
+            ax - half_delta_px,
+            ay,
+        )
+    } else {
+        let saved_anchor = runtime
+            .solo_anchor_pos
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let (ax, ay) = saved_anchor.unwrap_or_else(|| {
+            current_pos
+                .map(|p| (p.x + half_delta_px, p.y))
+                .unwrap_or((120, 120))
+        });
+        (SOLO_WINDOW_WIDTH, SOLO_WINDOW_HEIGHT, ax, ay)
+    };
+
+    if going_duet {
+        if let Ok(Some(monitor)) = window.current_monitor() {
+            let mpos = monitor.position();
+            let msize = monitor.size();
+            let win_w_px = (target_w * scale).round() as i32;
+            let win_h_px = (target_h * scale).round() as i32;
+            let min_x = mpos.x;
+            let max_x = (mpos.x + msize.width as i32 - win_w_px).max(min_x);
+            let min_y = mpos.y;
+            let max_y = (mpos.y + msize.height as i32 - win_h_px).max(min_y);
+            target_x = target_x.clamp(min_x, max_x);
+            target_y = target_y.clamp(min_y, max_y);
+        }
+    }
+
+    runtime.duet_mode.store(going_duet, Ordering::SeqCst);
+    let _ = window.set_size(tauri::LogicalSize::new(target_w, target_h));
+    let _ = window.set_position(tauri::PhysicalPosition::new(target_x, target_y));
+    Ok(target_mode.into())
+}
+
+#[tauri::command]
+fn play_desktop_pet_duet(app: AppHandle, duet: Value) -> Result<(), String> {
+    let clean_duet =
+        sanitize_duet_script_value(&duet).ok_or_else(|| "双人小剧场剧本格式无效".to_string())?;
+    for label in ["pet", "main"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.emit("pet-duet-cue", &clean_duet);
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn reply_pet_interaction(
+    app: AppHandle,
+    receiver_agent_id: String,
+    receiver_name: Option<String>,
+    event_type: String,
+    reply_to_interaction_id: Option<String>,
+    message: Option<String>,
+) -> Result<(), String> {
+    if receiver_agent_id
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value > 0)
+        .is_none()
+    {
+        return Err("好友 Agent ID 无效".into());
+    }
+    if !matches!(
+        event_type.as_str(),
+        "wave"
+            | "high_five"
+            | "visit_request"
+            | "visit_accept"
+            | "visit_decline"
+            | "gift"
+            | "emote"
+    ) {
+        return Err("不支持的桌宠互动类型".into());
+    }
+    let clean_reply_id = reply_to_interaction_id
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if !clean_reply_id.is_empty()
+        && clean_reply_id
+            .parse::<u64>()
+            .ok()
+            .filter(|value| *value > 0)
+            .is_none()
+    {
+        return Err("reply_to_interaction_id 无效".into());
+    }
+    let action = PetAction {
+        receiver_agent_id,
+        receiver_name: clean_single_line_text(receiver_name.as_deref(), 40),
+        event_type: event_type.clone(),
+        message: clean_single_line_text(message.as_deref(), 200),
+        gift_id: if event_type == "gift" {
+            "star_prism".into()
+        } else {
+            String::new()
+        },
+        emote_id: if event_type == "emote" {
+            "sparkle_cheer".into()
+        } else {
+            String::new()
+        },
+        reply_to_interaction_id: clean_reply_id,
+        duet_beats: None,
+    };
+    send_pet_action(app, action).await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+fn request_desktop_pet_action(
+    app: AppHandle,
+    receiver_agent_id: String,
+    receiver_name: Option<String>,
+    event_type: String,
+    message: Option<String>,
+    gift_id: Option<String>,
+    emote_id: Option<String>,
+    duet_beats: Option<Value>,
+) -> Result<(), String> {
+    if receiver_agent_id
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value > 0)
+        .is_none()
+    {
+        return Err("好友 Agent ID 无效".into());
+    }
+    if !matches!(
+        event_type.as_str(),
+        "wave"
+            | "high_five"
+            | "visit_request"
+            | "visit_accept"
+            | "visit_decline"
+            | "gift"
+            | "emote"
+    ) {
+        return Err("不支持的桌宠互动类型".into());
+    }
+    let clean_gift: String = gift_id
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+    let clean_emote: String = emote_id
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+    let clean_duet_beats = sanitize_duet_beats_value(duet_beats.as_ref(), 4, 3600);
+    let action = PetAction {
+        receiver_agent_id,
+        receiver_name: receiver_name
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(64)
+            .collect(),
+        event_type: event_type.clone(),
+        message: message
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(200)
+            .collect(),
+        gift_id: if event_type == "gift" && clean_gift.is_empty() {
+            "star_prism".into()
+        } else {
+            clean_gift
+        },
+        emote_id: if event_type == "emote" && clean_emote.is_empty() {
+            "sparkle_cheer".into()
+        } else {
+            clean_emote
+        },
+        reply_to_interaction_id: String::new(),
+        duet_beats: clean_duet_beats,
+    };
+    if let Ok(mut pending) = app.state::<PetRuntime>().pending_action.lock() {
+        *pending = Some(action.clone());
+        if let Some(window) = app.get_webview_window("pet") {
+            let _ = window.emit("pet-action-request", action);
+        }
+        let _ = set_pet_passthrough(&app, false);
+        show_window(&app, "pet");
+        persist_pet_visibility(&app, true);
+    }
     Ok(())
 }
 
@@ -1022,8 +1759,10 @@ fn set_desktop_pet_preferences(
 ) -> Result<PetPreferences, String> {
     let preferences = validate_pet_preferences(preferences)?;
     save_pet_preferences(&app, &preferences)?;
-    if let Some(window) = app.get_webview_window("pet") {
-        let _ = window.emit("pet-preferences", &preferences);
+    for label in ["pet", "main"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.emit("pet-preferences", &preferences);
+        }
     }
     if let Some(runtime) = app.try_state::<approval_bridge::ApprovalRuntime>() {
         approval_bridge::refresh_agent_link(&app, &runtime);
@@ -1076,6 +1815,7 @@ async fn desktop_switch_account(
     account_id: String,
 ) -> Result<account_sessions::SavedAccountsSnapshot, String> {
     let (selected, token) = account_sessions::switch_active_account(&account_id)?;
+    approval_bridge::clear_all_agent_activities(&app);
     approval_bridge::set_active_account_scope(&app, approval_bridge::BridgeAccountScope::default());
     stop_all_realtime(&app, "正在切换账号连接…");
     start_realtime(app.clone(), token.clone());
@@ -1101,6 +1841,7 @@ async fn desktop_logout_account(
 ) -> Result<account_sessions::SavedAccountsSnapshot, String> {
     let target = account_id.unwrap_or_default();
     let (snapshot, next_token) = account_sessions::remove_account_session(&target)?;
+    approval_bridge::clear_all_agent_activities(&app);
     approval_bridge::set_active_account_scope(&app, approval_bridge::BridgeAccountScope::default());
     stop_all_realtime(&app, "已退出当前账号");
     if let Some(token) = next_token {
@@ -1294,6 +2035,12 @@ pub fn run() {
             set_desktop_pet_passthrough,
             get_desktop_pet_preferences,
             set_desktop_pet_preferences,
+            pet_open_shell_module,
+            set_desktop_pet_stage_mode,
+            play_desktop_pet_script,
+            play_desktop_pet_duet,
+            reply_pet_interaction,
+            request_desktop_pet_action,
             start_desktop_pet_pairing,
             start_desktop_device_authorization,
             desktop_update_status,
@@ -1419,11 +2166,15 @@ pub fn run() {
                                 .store(false, Ordering::SeqCst);
                         });
                     }
-                    "show_pet" => show_window(app, "pet"),
+                    "show_pet" => {
+                        show_window(app, "pet");
+                        persist_pet_visibility(app, true);
+                    }
                     "hide_pet" => {
                         if let Some(window) = app.get_webview_window("pet") {
                             let _ = window.hide();
                         }
+                        persist_pet_visibility(app, false);
                     }
                     "pet_interactive" => {
                         let _ = set_pet_passthrough(app, false);
@@ -1481,10 +2232,18 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "pet" {
+                if let WindowEvent::Moved(position) = event {
+                    persist_pet_position(window.app_handle(), position.x, position.y);
+                }
+            }
             if matches!(window.label(), "main" | "platform" | "pet") {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = window.hide();
+                    if window.label() == "pet" {
+                        persist_pet_visibility(window.app_handle(), false);
+                    }
                 }
             }
         })
@@ -1494,6 +2253,7 @@ pub fn run() {
             if let tauri::RunEvent::Ready = event {
                 let app_handle = app.clone();
                 tauri::async_runtime::spawn(async move {
+                    restore_pet_window_on_ready(&app_handle);
                     show_window(&app_handle, "main");
                 });
             }

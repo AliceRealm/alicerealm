@@ -47,3 +47,18 @@ commands.allow = ["desktop_agent_link_status"]
 identifier = "allow-desktop-agent-hook-status"
 description = "Allows the packaged settings window to inspect whether the fixed AliceRealm Codex pet hooks are configured and currently reporting."
 commands.allow = ["desktop_agent_hook_status"]
+
+[[permission]]
+identifier = "allow-play-desktop-pet-script"
+description = "Allows packaged local AliceRealm windows to play a sanitized parametric motion script on the desktop pet."
+commands.allow = ["play_desktop_pet_script"]
+
+[[permission]]
+identifier = "allow-request-desktop-pet-action"
+description = "Allows the packaged main shell to stage an owner-confirmed pet interaction to a friend."
+commands.allow = ["request_desktop_pet_action"]
+
+[[permission]]
+identifier = "allow-play-desktop-pet-duet"
+description = "Allows packaged local AliceRealm windows to play a sanitized dual-pet co-screen duet cue."
+commands.allow = ["play_desktop_pet_duet"]

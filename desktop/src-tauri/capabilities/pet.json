@@ -12,6 +12,12 @@
     "allow-confirm-pet-action",
     "allow-cancel-pet-action",
     "allow-get-desktop-pet-preferences",
-    "allow-desktop-agent-link-status"
+    "allow-desktop-agent-link-status",
+    "allow-desktop-pet-status",
+    "allow-set-desktop-pet-visibility",
+    "allow-set-desktop-pet-passthrough",
+    "allow-pet-open-shell-module",
+    "allow-set-desktop-pet-stage-mode",
+    "allow-reply-pet-interaction"
   ]
 }

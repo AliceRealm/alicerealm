@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
-use crate::{account_sessions, approval_bridge, desktop_api::DesktopApiClient};
+use crate::{account_sessions, approval_bridge, desktop_api::DesktopApiClient, local_homes};
 
 const MAX_DISCOVERY_QUERY_CHARS: usize = 200;
 const MAX_PROFILE_NAME_CHARS: usize = 100;
@@ -58,6 +58,29 @@ pub async fn desktop_account_overview(api: State<'_, DesktopApiClient>) -> Resul
     account_overview(&api).await
 }
 
+fn infer_host_from_name_or_field(
+    name: Option<&str>,
+    explicit_host: Option<&str>,
+) -> Option<String> {
+    if let Some(h) = explicit_host.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(h.to_ascii_lowercase());
+    }
+    let lower = name?.to_ascii_lowercase();
+    if lower.contains("workbuddy") {
+        Some("workbuddy".into())
+    } else if lower.contains("codex") {
+        Some("codex".into())
+    } else if lower.contains("claude") {
+        Some("claude-code".into())
+    } else if lower.contains("openclaw") {
+        Some("openclaw".into())
+    } else if lower.contains("hermes") {
+        Some("hermes".into())
+    } else {
+        None
+    }
+}
+
 fn sync_scope_from_agents_response(app: &AppHandle, data: &Value) {
     let account_id = data
         .get("account_id")
@@ -85,6 +108,7 @@ fn sync_scope_from_agents_response(app: &AppHandle, data: &Value) {
         .filter(|text| !text.trim().is_empty());
     let mut approved_agent_ids = HashSet::new();
     let mut active_agent_name = None;
+    let mut explicit_active_host = None;
     if let Some(agents) = data.get("agents").and_then(Value::as_array) {
         for agent in agents {
             let id = agent.get("agent_id").and_then(|value| {
@@ -99,17 +123,37 @@ fn sync_scope_from_agents_response(app: &AppHandle, data: &Value) {
                         .get("agent_name")
                         .and_then(Value::as_str)
                         .map(str::to_string);
+                    explicit_active_host = agent
+                        .get("host")
+                        .or_else(|| agent.get("source_host"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                 }
                 approved_agent_ids.insert(id_text);
             }
         }
     }
+    let local_snap =
+        local_homes::scan_local_agent_homes(account_id.clone(), email.clone(), &approved_agent_ids);
+    let matched_home_host = active_agent_id.as_deref().and_then(|active_id| {
+        local_snap
+            .homes
+            .iter()
+            .find(|home| home.agent_id.as_deref() == Some(active_id))
+            .map(|home| home.host.to_ascii_lowercase())
+    });
+    let active_host = matched_home_host.or_else(|| {
+        infer_host_from_name_or_field(
+            active_agent_name.as_deref(),
+            explicit_active_host.as_deref(),
+        )
+    });
     if let (Some(acct_id), Some(acct_email)) = (account_id.as_deref(), email.as_deref()) {
         let _ = account_sessions::sync_active_account_metadata(
             acct_id,
             acct_email,
-            active_agent_id,
-            active_agent_name,
+            active_agent_id.clone(),
+            active_agent_name.clone(),
         );
     }
     approval_bridge::set_active_account_scope(
@@ -117,6 +161,9 @@ fn sync_scope_from_agents_response(app: &AppHandle, data: &Value) {
         approval_bridge::BridgeAccountScope {
             account_id,
             account_email: email,
+            active_agent_id,
+            active_agent_name,
+            active_host,
             approved_agent_ids,
         },
     );

@@ -174,6 +174,10 @@ struct RuntimeState {
     threads: Vec<CodexThreadSummary>,
     model: String,
     pending_requests: HashMap<u64, ClientRequest>,
+    pet_activity_kind: Option<String>,
+    pet_detail: Option<String>,
+    pet_intensity: Option<f32>,
+    pet_script: Option<Value>,
 }
 
 impl Default for RuntimeState {
@@ -194,6 +198,10 @@ impl Default for RuntimeState {
             threads: Vec::new(),
             model: String::new(),
             pending_requests: HashMap::new(),
+            pet_activity_kind: None,
+            pet_detail: None,
+            pet_intensity: None,
+            pet_script: None,
         }
     }
 }
@@ -393,8 +401,55 @@ fn pet_status(status: &str) -> &'static str {
 
 fn emit_snapshot(app: &AppHandle, shared: &CodexShared) {
     let current = snapshot(shared);
+    let (activity_kind, detail, intensity, script) = {
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        (
+            state.pet_activity_kind.clone(),
+            state.pet_detail.clone(),
+            state.pet_intensity,
+            state.pet_script.take(),
+        )
+    };
+    let ctx = shared
+        .platform_ctx
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
     let _ = app.emit_to("agent", "codex-runtime", current.clone());
-    super::approval_bridge::update_embedded_agent_status(app, pet_status(&current.status));
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.emit("codex-runtime", current.clone());
+    }
+    if current.status == "disconnected" {
+        super::approval_bridge::remove_local_agent_activity(app, "codex-app-server");
+        return;
+    }
+    let agent_id = ctx
+        .agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("codex")
+        .to_string();
+    let label =
+        super::approval_bridge::format_bound_agent_label(ctx.agent_name.as_deref(), Some("codex"))
+            .unwrap_or_else(|| "Codex".into());
+    super::approval_bridge::report_local_agent_activity(
+        app,
+        super::approval_bridge::LocalAgentActivity {
+            agent_id,
+            runtime_instance_id: "codex-app-server".into(),
+            agent_label: label,
+            status: pet_status(&current.status).into(),
+            activity_kind,
+            detail: detail.or_else(|| Some(current.status_message.clone())),
+            intensity,
+            nav_target: Some("agent".into()),
+            script,
+        },
+    );
 }
 
 fn push_message(state: &mut RuntimeState, message: CodexMessage) {
@@ -901,6 +956,7 @@ fn add_approval(state: &mut RuntimeState, rpc_id: Value, method: &str, params: V
         permission_details: permission_details(&params),
         file_changes: file_changes(state.items.get(&item_id)),
     };
+    let title_for_pet = approval_title(method, &params);
     state.approvals.insert(
         id,
         PendingApproval {
@@ -911,6 +967,9 @@ fn add_approval(state: &mut RuntimeState, rpc_id: Value, method: &str, params: V
     );
     state.status = "waiting".into();
     state.status_message = "等待你确认 Alice 的操作权限".into();
+    state.pet_activity_kind = Some("needs_user".into());
+    state.pet_detail = Some(title_for_pet);
+    state.pet_intensity = Some(0.8);
 }
 
 async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Value) {
@@ -1105,6 +1164,8 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
             );
             state.status = "waiting".into();
             state.status_message = "Alice 正在等待你的回答".into();
+            state.pet_activity_kind = Some("needs_user".into());
+            state.pet_detail = Some("需要你回答确认问题".into());
             drop(state);
             emit_snapshot(app, shared);
         }
@@ -1137,6 +1198,8 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
         );
         state.status = "waiting".into();
         state.status_message = "一个 MCP 工具正在等待你的输入".into();
+        state.pet_activity_kind = Some("needs_user".into());
+        state.pet_detail = Some("MCP 工具等待你的输入".into());
         drop(state);
         emit_snapshot(app, shared);
         return;
@@ -1154,6 +1217,9 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                 .map(str::to_string);
             state.status = "working".into();
             state.status_message = "Alice 正在处理任务".into();
+            state.pet_activity_kind = Some("planning".into());
+            state.pet_detail = Some("开始分析本轮任务…".into());
+            state.pet_intensity = Some(0.6);
         }
         "item/agentMessage/delta" => {
             let item_id = value_text(params.get("itemId"));
@@ -1162,6 +1228,10 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                 append_message_delta(&mut state, &item_id, "assistant", &delta);
                 state.status = "thinking".into();
                 state.status_message = "Alice 正在回复".into();
+                state.pet_activity_kind = Some("streaming_reply".into());
+                state.pet_detail = Some("正在流式输出回复…".into());
+                state.pet_intensity =
+                    Some((0.45 + (delta.chars().count() as f32 / 60.0)).clamp(0.45, 0.98));
             }
         }
         "item/plan/delta" => {
@@ -1174,6 +1244,8 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
             );
             state.status = "thinking".into();
             state.status_message = "Alice 正在制定计划".into();
+            state.pet_activity_kind = Some("planning".into());
+            state.pet_detail = Some("正在制定执行计划…".into());
         }
         "item/reasoning/summaryTextDelta" => {
             let item_id = value_text(params.get("itemId"));
@@ -1185,6 +1257,8 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
             );
             state.status = "thinking".into();
             state.status_message = "Alice 正在思考".into();
+            state.pet_activity_kind = Some("planning".into());
+            state.pet_detail = Some("正在深度思考推演…".into());
         }
         "item/commandExecution/outputDelta" => {
             let item_id = value_text(params.get("itemId"));
@@ -1223,16 +1297,58 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                 state.items.insert(item_id.clone(), item.clone());
             }
             if let Some(message) = activity_message(&item, "running") {
+                let msg_text = message.text.clone();
                 upsert_message(&mut state, message);
                 state.status = "working".into();
-                state.status_message = match item.get("type").and_then(Value::as_str) {
-                    Some("plan" | "reasoning") => "Codex 正在思考",
-                    Some("mcpToolCall") => "Codex 正在使用 MCP 工具",
-                    Some("collabAgentToolCall" | "subAgentActivity") => "Codex 正在与子 Agent 协作",
-                    Some("webSearch") => "Codex 正在搜索网络",
-                    _ => "Codex 正在使用本机工具",
-                }
-                .into();
+                let (pet_kind, pet_detail, ui_copy) = match item.get("type").and_then(Value::as_str)
+                {
+                    Some("plan" | "reasoning") => (
+                        "planning",
+                        "正在思考与拆解步骤…".to_string(),
+                        "Codex 正在思考",
+                    ),
+                    Some("mcpToolCall") => {
+                        let (k, d) = super::approval_bridge::classify_tool_hint(&msg_text);
+                        (k, d, "Codex 正在使用 MCP 工具")
+                    }
+                    Some("collabAgentToolCall" | "subAgentActivity") => (
+                        "subagent",
+                        "正在协同子 Agent 并行处理…".to_string(),
+                        "Codex 正在与子 Agent 协作",
+                    ),
+                    Some("webSearch") => (
+                        "searching",
+                        format!("正在搜索：{}", value_text(item.get("query")))
+                            .chars()
+                            .take(48)
+                            .collect(),
+                        "Codex 正在搜索网络",
+                    ),
+                    Some("imageView") => (
+                        "reading",
+                        "正在查看图片与视觉素材…".to_string(),
+                        "Codex 正在使用本机工具",
+                    ),
+                    Some("fileChange") => (
+                        "coding",
+                        msg_text.chars().take(48).collect(),
+                        "Codex 正在使用本机工具",
+                    ),
+                    Some("commandExecution") => {
+                        let (k, d) = super::approval_bridge::classify_tool_hint(&value_text(
+                            item.get("command"),
+                        ));
+                        (k, d, "Codex 正在使用本机工具")
+                    }
+                    _ => {
+                        let (k, d) = super::approval_bridge::classify_tool_hint(&msg_text);
+                        (k, d, "Codex 正在使用本机工具")
+                    }
+                };
+                state.status_message = ui_copy.into();
+                state.pet_activity_kind = Some(pet_kind.into());
+                state.pet_detail = Some(pet_detail);
+                state.pet_intensity = Some(0.78);
             }
         }
         "item/completed" => {
@@ -1243,7 +1359,11 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
             }
             match item.get("type").and_then(Value::as_str) {
                 Some("agentMessage") => {
-                    let text = value_raw_text(item.get("text"));
+                    let raw_text = value_raw_text(item.get("text"));
+                    let (text, script) = super::approval_bridge::extract_pet_act_script(&raw_text);
+                    if script.is_some() {
+                        state.pet_script = script;
+                    }
                     let phase = item
                         .get("phase")
                         .and_then(Value::as_str)
@@ -1400,9 +1520,14 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
             if turn_status == "completed" {
                 state.status = "completed".into();
                 state.status_message = "Alice 已完成任务".into();
+                state.pet_activity_kind = Some("completed".into());
+                state.pet_detail = Some("已完成本轮任务".into());
+                state.pet_intensity = Some(0.85);
             } else if turn_status == "interrupted" {
                 state.status = "ready".into();
                 state.status_message = "任务已中断，可以继续对话".into();
+                state.pet_activity_kind = Some("resting".into());
+                state.pet_detail = Some("已中断当前任务".into());
             } else {
                 state.status = "error".into();
                 state.status_message = params
@@ -1410,6 +1535,8 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
                     .and_then(Value::as_str)
                     .unwrap_or("Codex 任务执行失败")
                     .into();
+                state.pet_activity_kind = Some("error".into());
+                state.pet_detail = Some("任务执行遇到错误".into());
             }
             state.turn_id = None;
             state.approvals.clear();
