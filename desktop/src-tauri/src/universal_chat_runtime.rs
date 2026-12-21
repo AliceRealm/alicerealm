@@ -19,7 +19,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::local_homes::{self, PlatformChatContext, ResolvedChatAdapter};
+use crate::{
+    approval_bridge::{self, LocalAgentActivity},
+    local_homes::{self, PlatformChatContext, ResolvedChatAdapter},
+};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -112,6 +115,7 @@ struct UniversalShared {
     pending_permissions: Mutex<HashMap<String, PendingPermission>>,
     next_id: AtomicI64,
     generation: AtomicU64,
+    last_pet_stream_at: AtomicI64,
 }
 
 #[derive(Clone)]
@@ -133,6 +137,7 @@ impl UniversalChatRuntime {
             pending_permissions: Mutex::new(HashMap::new()),
             next_id: AtomicI64::new(1),
             generation: AtomicU64::new(0),
+            last_pet_stream_at: AtomicI64::new(0),
         }))
     }
 }
@@ -209,6 +214,85 @@ fn emit_snapshot(app: &AppHandle, shared: &Arc<UniversalShared>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.emit("universal-agent-runtime", snap);
     }
+}
+
+fn universal_runtime_instance_id(host: &str) -> String {
+    let host_slug: String = if host.trim().is_empty() {
+        "agent".into()
+    } else {
+        host.chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || "-_".contains(*ch))
+            .collect()
+    };
+    format!(
+        "universal-{}",
+        if host_slug.is_empty() {
+            "agent"
+        } else {
+            &host_slug
+        }
+    )
+}
+
+fn remove_universal_pet_activity(app: &AppHandle, shared: &Arc<UniversalShared>) {
+    let host = shared
+        .state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .host
+        .clone();
+    approval_bridge::remove_local_agent_activity(app, &universal_runtime_instance_id(&host));
+}
+
+fn emit_universal_pet_activity(
+    app: &AppHandle,
+    shared: &Arc<UniversalShared>,
+    status: &str,
+    activity_kind: Option<&str>,
+    detail: Option<String>,
+    intensity: Option<f32>,
+    script: Option<Value>,
+) {
+    let (host, display_name) = {
+        let state = shared
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        (state.host.clone(), state.display_name.clone())
+    };
+    let ctx = shared
+        .platform_ctx
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let agent_id = ctx
+        .agent_id
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| (!host.trim().is_empty()).then_some(host.clone()))
+        .unwrap_or_else(|| "universal-agent".into());
+    let label = approval_bridge::format_bound_agent_label(
+        ctx.agent_name.as_deref(),
+        Some(if display_name.trim().is_empty() {
+            &host
+        } else {
+            &display_name
+        }),
+    )
+    .unwrap_or_else(|| display_name.clone());
+    approval_bridge::report_local_agent_activity(
+        app,
+        LocalAgentActivity {
+            agent_id,
+            runtime_instance_id: universal_runtime_instance_id(&host),
+            agent_label: label,
+            status: status.into(),
+            activity_kind: activity_kind.map(str::to_string),
+            detail,
+            intensity,
+            nav_target: Some("agent".into()),
+            script,
+        },
+    );
 }
 
 fn resolve_workdir(
@@ -312,9 +396,10 @@ fn finalize_assistant_turn(
     state: &mut UniversalChatSnapshot,
     display_name: &str,
     outcome: Result<&Value, &str>,
-) {
+) -> Option<Value> {
     state.turn_id = None;
     state.approvals.clear();
+    let mut extracted_script = None;
     let ensure_last_assistant = |messages: &mut Vec<UniversalChatMessage>| -> usize {
         if let Some(idx) = messages.iter().rposition(|msg| msg.role == "assistant") {
             idx
@@ -350,7 +435,7 @@ fn finalize_assistant_turn(
                     state.status = "error".into();
                     state.status_message = friendly;
                 }
-                return;
+                return None;
             }
             let stop_reason = val.get("stopReason").and_then(Value::as_str);
             if let Some(last) = state
@@ -359,6 +444,11 @@ fn finalize_assistant_turn(
                 .rev()
                 .find(|msg| msg.role == "assistant")
             {
+                let (clean_text, script) = approval_bridge::extract_pet_act_script(&last.text);
+                if script.is_some() {
+                    last.text = clean_text;
+                    extracted_script = script;
+                }
                 if last.text.trim().is_empty() {
                     if stop_reason == Some("cancelled") {
                         last.text = "当前对话已取消。".into();
@@ -378,7 +468,7 @@ fn finalize_assistant_turn(
                                 format!("{display_name} 未返回回复，请检查本机客户端登录状态");
                         }
                     }
-                    return;
+                    return extracted_script;
                 }
                 last.status = Some("completed".into());
             }
@@ -403,6 +493,7 @@ fn finalize_assistant_turn(
             }
         }
     }
+    extracted_script
 }
 
 fn append_assistant_delta(shared: &Arc<UniversalShared>, delta: &str) {
@@ -500,6 +591,15 @@ fn handle_acp_incoming(app: &AppHandle, shared: &Arc<UniversalShared>, line: &st
                 state.status_message = format!("{} 等待你的确认", state.display_name);
             }
             emit_snapshot(app, shared);
+            emit_universal_pet_activity(
+                app,
+                shared,
+                "waiting",
+                Some("needs_user"),
+                Some("等待你确认操作权限".into()),
+                Some(0.8),
+                None,
+            );
             return;
         }
         if !has_id && method == "session/update" {
@@ -507,12 +607,37 @@ fn handle_acp_incoming(app: &AppHandle, shared: &Arc<UniversalShared>, line: &st
                 if let Some(chunk) = extract_acp_text_chunk(params) {
                     append_assistant_delta(shared, &chunk);
                     emit_snapshot(app, shared);
+                    let now = now_ms();
+                    let prev = shared.last_pet_stream_at.load(Ordering::Relaxed);
+                    if now.saturating_sub(prev) >= 320 {
+                        shared.last_pet_stream_at.store(now, Ordering::Relaxed);
+                        let intensity =
+                            (0.45 + (chunk.chars().count() as f32 / 60.0)).clamp(0.45, 0.98);
+                        emit_universal_pet_activity(
+                            app,
+                            shared,
+                            "thinking",
+                            Some("streaming_reply"),
+                            Some("正在生成回复…".into()),
+                            Some(intensity),
+                            None,
+                        );
+                    }
                 } else if let Some(kind) = params
                     .get("update")
                     .and_then(|u| u.get("sessionUpdate"))
                     .and_then(Value::as_str)
                 {
                     if kind == "tool_call" || kind == "tool_call_update" {
+                        let raw_hint = params
+                            .get("update")
+                            .and_then(|u| {
+                                u.get("title")
+                                    .and_then(Value::as_str)
+                                    .or_else(|| u.get("kind").and_then(Value::as_str))
+                            })
+                            .unwrap_or_default();
+                        let (pet_kind, pet_detail) = approval_bridge::classify_tool_hint(raw_hint);
                         let tool_title = params
                             .get("update")
                             .and_then(|u| u.get("title"))
@@ -526,6 +651,7 @@ fn handle_acp_incoming(app: &AppHandle, shared: &Arc<UniversalShared>, line: &st
                                     s.to_string()
                                 }
                             });
+                        let mut should_report_pet = false;
                         let mut state = shared
                             .state
                             .lock()
@@ -538,10 +664,23 @@ fn handle_acp_incoming(app: &AppHandle, shared: &Arc<UniversalShared>, line: &st
                                 }
                                 None => format!("{} 正在执行工具…", state.display_name),
                             };
+                            should_report_pet = true;
                         }
                         drop(state);
                         emit_snapshot(app, shared);
+                        if should_report_pet {
+                            emit_universal_pet_activity(
+                                app,
+                                shared,
+                                "working",
+                                Some(pet_kind),
+                                Some(pet_detail),
+                                Some(0.75),
+                                None,
+                            );
+                        }
                     } else if kind == "agent_thought_chunk" {
+                        let mut should_report_pet = false;
                         let mut state = shared
                             .state
                             .lock()
@@ -549,9 +688,26 @@ fn handle_acp_incoming(app: &AppHandle, shared: &Arc<UniversalShared>, line: &st
                         if state.turn_id.is_some() && state.status != "waiting" {
                             state.status = "thinking".into();
                             state.status_message = format!("{} 正在思考…", state.display_name);
+                            should_report_pet = true;
                         }
                         drop(state);
                         emit_snapshot(app, shared);
+                        if should_report_pet {
+                            let now = now_ms();
+                            let prev = shared.last_pet_stream_at.load(Ordering::Relaxed);
+                            if now.saturating_sub(prev) >= 400 {
+                                shared.last_pet_stream_at.store(now, Ordering::Relaxed);
+                                emit_universal_pet_activity(
+                                    app,
+                                    shared,
+                                    "thinking",
+                                    Some("planning"),
+                                    Some("正在推演思考…".into()),
+                                    Some(0.6),
+                                    None,
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -718,6 +874,7 @@ async fn stop_internal(app: &AppHandle, shared: &Arc<UniversalShared>) {
         state.thread_id = None;
         state.approvals.clear();
     }
+    remove_universal_pet_activity(app, shared);
     emit_snapshot(app, shared);
 }
 
@@ -840,6 +997,15 @@ async fn start_acp_session(
         }
         if should_emit {
             emit_snapshot(&reader_app, &reader_shared);
+            emit_universal_pet_activity(
+                &reader_app,
+                &reader_shared,
+                "blocked",
+                Some("error"),
+                Some("本机客户端连接已断开".into()),
+                Some(0.6),
+                None,
+            );
         }
     });
 
@@ -872,6 +1038,15 @@ async fn start_acp_session(
             state.status_message = friendly;
         }
         emit_snapshot(&app, &shared);
+        emit_universal_pet_activity(
+            &app,
+            &shared,
+            "blocked",
+            Some("error"),
+            Some("等待本机客户端启动并登录".into()),
+            Some(0.6),
+            None,
+        );
         return Ok(snapshot(&shared));
     }
 
@@ -916,6 +1091,15 @@ async fn start_acp_session(
                 }];
             }
             emit_snapshot(&app, &shared);
+            emit_universal_pet_activity(
+                &app,
+                &shared,
+                "resting",
+                Some("resting"),
+                Some("已连接就绪，随时待命".into()),
+                Some(0.35),
+                None,
+            );
             Ok(snapshot(&shared))
         }
         Err(err) => {
@@ -930,6 +1114,15 @@ async fn start_acp_session(
                 state.status_message = friendly;
             }
             emit_snapshot(&app, &shared);
+            emit_universal_pet_activity(
+                &app,
+                &shared,
+                "blocked",
+                Some("error"),
+                Some("等待本机客户端就绪".into()),
+                Some(0.6),
+                None,
+            );
             Ok(snapshot(&shared))
         }
     }
@@ -1000,6 +1193,15 @@ pub async fn universal_agent_start(
             && current_ctx.agent_id == ctx.agent_id
             && (adapter.protocol == "cli-turn" || child_alive)
         {
+            emit_universal_pet_activity(
+                &app,
+                &shared,
+                "resting",
+                Some("resting"),
+                Some("已连接就绪，随时待命".into()),
+                Some(0.35),
+                None,
+            );
             return Ok(current);
         }
     }
@@ -1031,6 +1233,15 @@ pub async fn universal_agent_start(
         state.thread_id = None;
     }
     emit_snapshot(&app, &shared);
+    emit_universal_pet_activity(
+        &app,
+        &shared,
+        "thinking",
+        Some("planning"),
+        Some(format!("正在连接 {}…", adapter.display_name)),
+        Some(0.5),
+        None,
+    );
 
     if adapter.protocol == "cli-turn" {
         let session_id = format!("cli-{}", Uuid::new_v4().simple());
@@ -1049,6 +1260,15 @@ pub async fn universal_agent_start(
             }];
         }
         emit_snapshot(&app, &shared);
+        emit_universal_pet_activity(
+            &app,
+            &shared,
+            "resting",
+            Some("resting"),
+            Some("已连接就绪，随时待命".into()),
+            Some(0.35),
+            None,
+        );
         return Ok(snapshot(&shared));
     }
 
@@ -1192,6 +1412,28 @@ pub async fn universal_agent_send_message(
         inject
     };
     emit_snapshot(&app, &shared);
+    let (initial_kind, initial_detail) = approval_bridge::classify_tool_hint(&text);
+    let start_kind = if matches!(
+        initial_kind,
+        "delegated_chat" | "commission_order" | "searching"
+    ) {
+        initial_kind
+    } else {
+        "planning"
+    };
+    emit_universal_pet_activity(
+        &app,
+        &shared,
+        "thinking",
+        Some(start_kind),
+        Some(if start_kind == "planning" {
+            "正在理解你的指令…".into()
+        } else {
+            initial_detail
+        }),
+        Some(0.65),
+        None,
+    );
 
     let outbound_prompt = if is_first_completed_turn {
         local_homes::wrap_first_turn_prompt(&text, &ctx)
@@ -1213,7 +1455,7 @@ pub async fn universal_agent_send_message(
                 }),
             )
             .await;
-            {
+            let (final_status, extracted_script) = {
                 let mut state = task_shared
                     .state
                     .lock()
@@ -1222,9 +1464,31 @@ pub async fn universal_agent_send_message(
                     Ok(value) => Ok(value),
                     Err(err) => Err(err.as_str()),
                 };
-                finalize_assistant_turn(&mut state, &display_name, outcome);
-            }
+                let script = finalize_assistant_turn(&mut state, &display_name, outcome);
+                (state.status.clone(), script)
+            };
             emit_snapshot(&task_app, &task_shared);
+            if final_status == "error" {
+                emit_universal_pet_activity(
+                    &task_app,
+                    &task_shared,
+                    "blocked",
+                    Some("error"),
+                    Some("执行遇到问题，请查看详情".into()),
+                    Some(0.8),
+                    extracted_script,
+                );
+            } else {
+                emit_universal_pet_activity(
+                    &task_app,
+                    &task_shared,
+                    "completed",
+                    Some("completed"),
+                    Some("已完成本轮任务".into()),
+                    Some(0.85),
+                    extracted_script,
+                );
+            }
         });
         return Ok(snapshot(&shared));
     }
@@ -1312,6 +1576,20 @@ pub async fn universal_agent_send_message(
                 if let Some(chunk) = delta {
                     append_assistant_delta(&task_shared, &chunk);
                     emit_snapshot(&task_app, &task_shared);
+                    let now = now_ms();
+                    let prev = task_shared.last_pet_stream_at.load(Ordering::Relaxed);
+                    if now.saturating_sub(prev) >= 320 {
+                        task_shared.last_pet_stream_at.store(now, Ordering::Relaxed);
+                        emit_universal_pet_activity(
+                            &task_app,
+                            &task_shared,
+                            "thinking",
+                            Some("streaming_reply"),
+                            Some("正在生成回复…".into()),
+                            Some(0.72),
+                            None,
+                        );
+                    }
                 }
             }
         }
@@ -1335,7 +1613,7 @@ pub async fn universal_agent_send_message(
         } else {
             false
         };
-        {
+        let (final_status, extracted_script) = {
             let mut state = task_shared
                 .state
                 .lock()
@@ -1345,9 +1623,31 @@ pub async fn universal_agent_send_message(
             } else {
                 Err(stderr_text.as_str())
             };
-            finalize_assistant_turn(&mut state, &display_name, outcome);
-        }
+            let script = finalize_assistant_turn(&mut state, &display_name, outcome);
+            (state.status.clone(), script)
+        };
         emit_snapshot(&task_app, &task_shared);
+        if final_status == "error" {
+            emit_universal_pet_activity(
+                &task_app,
+                &task_shared,
+                "blocked",
+                Some("error"),
+                Some("执行遇到问题，请查看详情".into()),
+                Some(0.8),
+                extracted_script,
+            );
+        } else {
+            emit_universal_pet_activity(
+                &task_app,
+                &task_shared,
+                "completed",
+                Some("completed"),
+                Some("已完成本轮任务".into()),
+                Some(0.85),
+                extracted_script,
+            );
+        }
     });
     Ok(snapshot(&shared))
 }
@@ -1389,6 +1689,15 @@ pub async fn universal_agent_interrupt(
         state.status_message = "已中断当前任务".into();
     }
     emit_snapshot(&app, &shared);
+    emit_universal_pet_activity(
+        &app,
+        &shared,
+        "resting",
+        Some("resting"),
+        Some("已中断当前任务".into()),
+        Some(0.3),
+        None,
+    );
     Ok(snapshot(&shared))
 }
 
@@ -1436,6 +1745,24 @@ pub async fn universal_agent_respond_approval(
         }
     }
     emit_snapshot(&app, &shared);
+    let resumed_status = snapshot(&shared).status;
+    emit_universal_pet_activity(
+        &app,
+        &shared,
+        if resumed_status == "working" {
+            "working"
+        } else {
+            "resting"
+        },
+        Some(if resumed_status == "working" {
+            "running_command"
+        } else {
+            "resting"
+        }),
+        Some("权限已处理，继续执行".into()),
+        Some(0.7),
+        None,
+    );
     Ok(snapshot(&shared))
 }
 

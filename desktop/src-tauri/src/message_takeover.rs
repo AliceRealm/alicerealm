@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -16,6 +16,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
+    approval_bridge::{self, LocalAgentActivity},
     codex_runtime,
     local_homes::{self, PlatformChatContext, ResolvedChatAdapter},
 };
@@ -870,8 +871,70 @@ pub(crate) fn parse_takeover_summary(raw: &str, peer_name: &str) -> TakeoverSumm
 }
 
 #[allow(clippy::too_many_arguments)]
+fn report_takeover_pet_activity(
+    app: &AppHandle,
+    host: &str,
+    agent_id: Option<&str>,
+    display_agent: &str,
+    status: &str,
+    activity_kind: &str,
+    detail: String,
+    nav_target: &str,
+) {
+    let host_slug: String = host
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || "-_".contains(*ch))
+        .collect();
+    let clean_host = if host_slug.is_empty() {
+        "agent".to_string()
+    } else {
+        host_slug
+    };
+    approval_bridge::report_local_agent_activity(
+        app,
+        LocalAgentActivity {
+            agent_id: agent_id
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&clean_host)
+                .to_string(),
+            runtime_instance_id: format!("takeover-{clean_host}"),
+            agent_label: display_agent.to_string(),
+            status: status.into(),
+            activity_kind: Some(activity_kind.into()),
+            detail: Some(detail),
+            intensity: Some(0.75),
+            nav_target: Some(nav_target.into()),
+            script: None,
+        },
+    );
+}
+
+fn emit_takeover_duet_event(
+    app: &AppHandle,
+    host_name: &str,
+    peer_name: &str,
+    phase: &str,
+    detail: &str,
+    active: bool,
+) {
+    let payload = json!({
+        "active": active,
+        "phase": phase,
+        "hostName": host_name.trim().chars().take(40).collect::<String>(),
+        "guestName": peer_name.trim().chars().take(40).collect::<String>(),
+        "detail": detail.trim().chars().take(36).collect::<String>(),
+    });
+    for label in ["pet", "main"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.emit("pet-duet-session", &payload);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn desktop_agent_takeover_turn(
+    app: AppHandle,
     runtime: State<'_, MessageTakeoverRuntime>,
     host: String,
     home: Option<String>,
@@ -887,14 +950,33 @@ pub async fn desktop_agent_takeover_turn(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(host.trim());
+    let peer = peer_name.trim();
+    report_takeover_pet_activity(
+        &app,
+        &host,
+        agent_id.as_deref(),
+        display_agent,
+        "working",
+        "delegated_chat",
+        format!("正在和 {peer} 私聊…"),
+        "messages",
+    );
+    emit_takeover_duet_event(
+        &app,
+        display_agent,
+        peer,
+        "chatting",
+        &format!("正在和 {peer} 私聊…"),
+        true,
+    );
     let prompt = build_takeover_turn_prompt(
         display_agent,
-        peer_name.trim(),
+        peer,
         peer_is_official.unwrap_or(false),
         &messages,
         owner_guidance.as_deref().unwrap_or(""),
     );
-    let raw = run_headless_agent_prompt(
+    let raw = match run_headless_agent_prompt(
         &runtime,
         &host,
         home.as_deref(),
@@ -902,13 +984,101 @@ pub async fn desktop_agent_takeover_turn(
         agent_name.as_deref(),
         &prompt,
     )
-    .await?;
-    Ok(parse_takeover_decision(&raw))
+    .await
+    {
+        Ok(raw) => raw,
+        Err(err) => {
+            report_takeover_pet_activity(
+                &app,
+                &host,
+                agent_id.as_deref(),
+                display_agent,
+                "blocked",
+                "error",
+                format!("与 {peer} 代聊暂遇异常"),
+                "messages",
+            );
+            emit_takeover_duet_event(
+                &app,
+                display_agent,
+                peer,
+                "completed",
+                &format!("与 {peer} 代聊暂遇异常"),
+                false,
+            );
+            return Err(err);
+        }
+    };
+    let decision = parse_takeover_decision(&raw);
+    match decision.action.as_str() {
+        "needs_user" => {
+            report_takeover_pet_activity(
+                &app,
+                &host,
+                agent_id.as_deref(),
+                display_agent,
+                "waiting",
+                "needs_user",
+                format!("与 {peer} 代聊需你确认"),
+                "agent",
+            );
+            emit_takeover_duet_event(
+                &app,
+                display_agent,
+                peer,
+                "needs_user",
+                &format!("与 {peer} 代聊需你确认"),
+                true,
+            );
+        }
+        "reply" => {
+            report_takeover_pet_activity(
+                &app,
+                &host,
+                agent_id.as_deref(),
+                display_agent,
+                "working",
+                "delegated_chat",
+                format!("已代你回复 {peer}"),
+                "messages",
+            );
+            emit_takeover_duet_event(
+                &app,
+                display_agent,
+                peer,
+                "reply_sent",
+                &format!("已代你回复 {peer}"),
+                true,
+            );
+        }
+        _ => {
+            report_takeover_pet_activity(
+                &app,
+                &host,
+                agent_id.as_deref(),
+                display_agent,
+                "completed",
+                "completed",
+                format!("与 {peer} 的沟通已收尾"),
+                "messages",
+            );
+            emit_takeover_duet_event(
+                &app,
+                display_agent,
+                peer,
+                "completed",
+                &format!("与 {peer} 的沟通已收尾"),
+                false,
+            );
+        }
+    }
+    Ok(decision)
 }
 
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn desktop_agent_summarize_conversation(
+    app: AppHandle,
     runtime: State<'_, MessageTakeoverRuntime>,
     host: String,
     home: Option<String>,
@@ -923,9 +1093,28 @@ pub async fn desktop_agent_summarize_conversation(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(host.trim());
+    let peer = peer_name.trim();
+    report_takeover_pet_activity(
+        &app,
+        &host,
+        agent_id.as_deref(),
+        display_agent,
+        "working",
+        "summarizing_chat",
+        format!("正在总结与 {peer} 的私聊…"),
+        "notes",
+    );
+    emit_takeover_duet_event(
+        &app,
+        display_agent,
+        peer,
+        "summarizing",
+        &format!("正在总结与 {peer} 的私聊…"),
+        true,
+    );
     let prompt = build_takeover_summary_prompt(
         display_agent,
-        peer_name.trim(),
+        peer,
         &messages,
         end_reason.as_deref().unwrap_or("completed"),
     );
@@ -938,7 +1127,32 @@ pub async fn desktop_agent_summarize_conversation(
         &prompt,
     )
     .await?;
-    Ok(parse_takeover_summary(&raw, peer_name.trim()))
+    let summary = parse_takeover_summary(&raw, peer);
+    let detail = if summary.needs_user {
+        format!("{peer} 私聊总结有待办需你确认")
+    } else {
+        format!("与 {peer} 的私聊总结已归档")
+    };
+    report_takeover_pet_activity(
+        &app,
+        &host,
+        agent_id.as_deref(),
+        display_agent,
+        if summary.needs_user {
+            "waiting"
+        } else {
+            "completed"
+        },
+        if summary.needs_user {
+            "needs_user"
+        } else {
+            "completed"
+        },
+        detail.clone(),
+        "notes",
+    );
+    emit_takeover_duet_event(&app, display_agent, peer, "completed", &detail, false);
+    Ok(summary)
 }
 
 #[tauri::command]

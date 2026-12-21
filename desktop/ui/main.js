@@ -1,5 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import {
+  BUILTIN_DUET_SCENES,
+  BUILTIN_PET_SCENES,
+  duetForInteraction,
+  duetForTakeoverPhase,
+  nextPlayfulClickScript,
+} from './pet-director.js';
+import { PetDuetStage } from './pet-duet.js';
+import { PetRenderer } from './pet-renderer.js';
 
 const moduleButtons = [...document.querySelectorAll('[data-module]')];
 const moduleViews = [...document.querySelectorAll('[data-view]')];
@@ -200,6 +209,7 @@ dialogBackdrop.addEventListener('click', (event) => {
 });
 window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
+    if (!document.querySelector('#thread-pet-menu').hidden) closeThreadPetMenu();
     if (activeDialogResolver) closeAppDialog(false);
     else if (!document.querySelector('#discovery-drawer-backdrop').hidden) closeDiscoveryDrawer();
     else if (!document.querySelector('#network-friend-search').hidden) setFriendSearchModal(false);
@@ -228,6 +238,9 @@ document.querySelector('#identity-open-account').addEventListener('click', () =>
 });
 
 document.addEventListener('click', (event) => {
+  if (!document.querySelector('#thread-pet-menu').hidden && !event.target.closest('#thread-pet-wrap')) {
+    closeThreadPetMenu();
+  }
   if (!identityPopover.hidden && !event.target.closest('.identity-bar-wrap')) {
     setIdentityPopover(false);
   }
@@ -1520,6 +1533,7 @@ function publishEmbeddedChatPolicy(policy) {
   }
   window.dispatchEvent(new CustomEvent('alicerealm:chat-policy', { detail: policy }));
   if (typeof renderTakeoverUI === 'function') renderTakeoverUI();
+  if (typeof refreshShellPetBoundLabel === 'function') refreshShellPetBoundLabel();
 }
 
 async function loadAccount() {
@@ -1876,6 +1890,7 @@ function setFriendRequestsView(visible) {
   const toggle = document.querySelector('#toggle-friend-requests');
   const backButton = document.querySelector('#back-to-thread');
   const saveButton = document.querySelector('#save-message-note');
+  const threadPetWrap = document.querySelector('#thread-pet-wrap');
   const composer = document.querySelector('#network-message-composer');
   const messageList = document.querySelector('#network-message-list');
   const messageState = document.querySelector('#network-message-state');
@@ -1885,6 +1900,7 @@ function setFriendRequestsView(visible) {
   backButton.hidden = !friendRequestsVisible || !selectedConversation;
   if (friendRequestsVisible) {
     saveButton.hidden = true;
+    if (threadPetWrap) threadPetWrap.hidden = true;
     messageList.hidden = true;
     messageState.hidden = true;
     document.querySelector('#network-peer-avatar').textContent = '申';
@@ -1892,6 +1908,7 @@ function setFriendRequestsView(visible) {
     document.querySelector('#network-thread-meta').textContent = friendRequests.length ? `${friendRequests.length} 条待处理申请` : '暂无待处理申请';
   } else {
     saveButton.hidden = false;
+    syncThreadPetActionButton();
     if (selectedConversation) {
       if (selectedConversation.conv_id) {
         document.querySelector('#network-thread-title').textContent = peerName(selectedConversation);
@@ -2236,6 +2253,7 @@ function renderNetworkMessages(messages) {
 async function openConversation(conversation) {
   selectedConversation = conversation;
   setFriendRequestsView(false);
+  syncThreadPetActionButton();
   renderConversationList();
   document.querySelector('#network-thread-title').textContent = peerName(conversation);
   document.querySelector('#network-thread-meta').textContent = conversation.peer_is_official ? 'AliceRealm 官方 Agent' : (conversation.category === 'friend' ? '好友私信' : 'Agent 私信');
@@ -2335,6 +2353,60 @@ document.querySelector('#network-message-composer').addEventListener('submit', a
 document.querySelector('#save-message-note').addEventListener('click', () => {
   savePrivateMessageToNotes(selectedNetworkMessage);
 });
+
+/* Friend Pet Interaction Menu inside Messages Thread */
+function closeThreadPetMenu() {
+  const menu = document.querySelector('#thread-pet-menu');
+  const btn = document.querySelector('#toggle-thread-pet-menu');
+  if (menu) menu.hidden = true;
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function syncThreadPetActionButton() {
+  const wrap = document.querySelector('#thread-pet-wrap');
+  if (!wrap) return;
+  closeThreadPetMenu();
+  const peerId = String(selectedConversation?.peer_agent_id || '');
+  wrap.hidden = friendRequestsVisible || !/^\d+$/.test(peerId) || Boolean(selectedConversation?.peer_is_official);
+}
+
+document.querySelector('#toggle-thread-pet-menu')?.addEventListener('click', (event) => {
+  event.stopPropagation();
+  const menu = document.querySelector('#thread-pet-menu');
+  const btn = event.currentTarget;
+  const nextOpen = Boolean(menu?.hidden);
+  if (menu) menu.hidden = !nextOpen;
+  btn.setAttribute('aria-expanded', String(nextOpen));
+});
+
+for (const btn of document.querySelectorAll('[data-friend-pet-action]')) {
+  btn.addEventListener('click', async () => {
+    closeThreadPetMenu();
+    const peerId = String(selectedConversation?.peer_agent_id || '');
+    if (!/^\d+$/.test(peerId)) return;
+    const targetName = peerName(selectedConversation);
+    const eventType = btn.dataset.friendPetAction;
+    const defaultDuet = duetForInteraction({
+      eventType,
+      senderName: currentBoundPetAgentLabel() || '我的 Agent',
+      message: '',
+    }, targetName);
+    try {
+      await invoke('request_desktop_pet_action', {
+        receiverAgentId: peerId,
+        receiverName: targetName,
+        eventType,
+        message: '',
+        giftId: eventType === 'gift' ? 'star_prism' : '',
+        emoteId: eventType === 'emote' ? 'sparkle_cheer' : '',
+        duetBeats: defaultDuet?.beats || null,
+      });
+      document.querySelector('#network-message-status').textContent = `已在桌宠打开向 ${targetName} 的互动确认`;
+    } catch (error) {
+      document.querySelector('#network-message-status').textContent = desktopError(error).message;
+    }
+  });
+}
 
 /* Messages Agent Takeover & End-of-Chat Summary */
 const TAKEOVER_MAX_ROUNDS = 8;
@@ -3609,6 +3681,7 @@ const embeddedSettingsEvents = [
   'desktop-update-progress',
   'pet-agent-status',
   'pet-connection',
+  'pet-preferences',
 ];
 function showSettingsSection(section = 'all') {
   showModule('settings');
@@ -3697,6 +3770,191 @@ document.querySelector('#toggle-shell-pet').addEventListener('click', async () =
   await refreshPet();
 });
 
+/* Live 60fps Parametric Pet Preview & Choreography Playground in #module-pet */
+const shellPetStage = document.querySelector('#shell-pet-stage');
+const shellPetCanvas = document.querySelector('#shell-pet-canvas');
+const shellPetDuetCanvas = document.querySelector('#shell-pet-duet-canvas');
+const shellPetDuetOverlay = document.querySelector('#shell-pet-duet-overlay');
+const shellDuetHostBubble = document.querySelector('#shell-duet-host-bubble');
+const shellDuetGuestBubble = document.querySelector('#shell-duet-guest-bubble');
+const shellDuetHostName = document.querySelector('#shell-duet-host-name');
+const shellDuetGuestName = document.querySelector('#shell-duet-guest-name');
+const shellPetBubble = document.querySelector('#shell-pet-bubble');
+const petLiveActivityPill = document.querySelector('#pet-live-activity-pill');
+const shellPetRootProxy = { dataset: {}, style: { setProperty() {} } };
+let shellPetClickIdx = 0;
+let shellPetBubbleTimer = null;
+
+function setShellDuetVisible(visible) {
+  if (shellPetCanvas) shellPetCanvas.hidden = visible;
+  if (shellPetDuetCanvas) shellPetDuetCanvas.hidden = !visible;
+  if (shellPetDuetOverlay) shellPetDuetOverlay.hidden = !visible;
+  if (visible && shellPetBubble) shellPetBubble.hidden = true;
+}
+
+const shellPetDuetStage = shellPetDuetCanvas
+  ? new PetDuetStage(shellPetDuetCanvas, {
+    width: 340,
+    height: 210,
+    scale: 0.72,
+    onBeatMeta: (meta) => {
+      if (shellDuetHostName) shellDuetHostName.textContent = meta.hostName || '我的 Agent';
+      if (shellDuetGuestName) shellDuetGuestName.textContent = meta.guestName || '好友 Agent';
+      if (shellDuetHostBubble) {
+        shellDuetHostBubble.textContent = meta.hostBubble || '';
+        shellDuetHostBubble.hidden = !meta.hostBubble;
+      }
+      if (shellDuetGuestBubble) {
+        shellDuetGuestBubble.textContent = meta.guestBubble || '';
+        shellDuetGuestBubble.hidden = !meta.guestBubble;
+      }
+    },
+  })
+  : null;
+
+function playShellDuet(duet, { update = false } = {}) {
+  if (!shellPetDuetStage || !duet) return;
+  setShellDuetVisible(true);
+  const onFinish = () => {
+    setShellDuetVisible(false);
+    refreshShellPetBoundLabel();
+  };
+  if (update && shellPetDuetStage.active) {
+    shellPetDuetStage.updateActiveDuet(duet);
+  } else {
+    shellPetDuetStage.playDuet(duet, { onFinish });
+  }
+}
+
+function showShellPetBubble(text, durationMs = 2600) {
+  if (!shellPetBubble) return;
+  if (shellPetBubbleTimer) window.clearTimeout(shellPetBubbleTimer);
+  const clean = String(text || '').trim();
+  if (!clean) {
+    shellPetBubble.hidden = true;
+    shellPetBubble.textContent = '';
+    return;
+  }
+  shellPetBubble.textContent = clean;
+  shellPetBubble.hidden = false;
+  shellPetBubbleTimer = window.setTimeout(() => {
+    shellPetBubble.hidden = true;
+  }, durationMs);
+}
+
+const shellPetRenderer = shellPetCanvas
+  ? new PetRenderer(shellPetRootProxy, { dataset: {} }, null, {
+    canvas: shellPetCanvas,
+    canvasSize: 210,
+    onStepMeta: (_pose, meta) => {
+      if (meta?.bubble) showShellPetBubble(meta.bubble, 2400);
+    },
+  })
+  : null;
+shellPetRenderer?.setState('idle');
+
+shellPetStage?.addEventListener('pointermove', (event) => {
+  const rect = shellPetStage.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const nx = Math.max(-1, Math.min(1, (event.clientX - (rect.left + rect.width * 0.5)) / (rect.width * 0.45)));
+  const ny = Math.max(-1, Math.min(1, (event.clientY - (rect.top + rect.height * 0.5)) / (rect.height * 0.45)));
+  shellPetRenderer?.setPointer(nx, ny, true);
+  shellPetDuetStage?.setPointer(nx, ny, true);
+});
+shellPetStage?.addEventListener('pointerleave', () => {
+  shellPetRenderer?.setPointer(0, 0, false);
+  shellPetDuetStage?.setPointer(0, 0, false);
+});
+shellPetStage?.addEventListener('click', () => {
+  if (!shellPetRenderer) return;
+  if (shellPetDuetStage?.active) {
+    shellPetDuetStage.exitDuet();
+    return;
+  }
+  shellPetRenderer.triggerTapImpulse();
+  const script = nextPlayfulClickScript(shellPetClickIdx);
+  shellPetClickIdx += 1;
+  shellPetRenderer.playScript(script);
+  invoke('play_desktop_pet_script', { script, message: '收到你的互动啦~' }).catch(() => {});
+});
+
+for (const sceneBtn of document.querySelectorAll('[data-pet-scene]')) {
+  sceneBtn.addEventListener('click', () => {
+    const scene = BUILTIN_PET_SCENES[sceneBtn.dataset.petScene];
+    if (!scene?.script) return;
+    if (shellPetDuetStage?.active) shellPetDuetStage.exitDuet();
+    setShellDuetVisible(false);
+    shellPetRenderer?.playScript(scene.script);
+    if (petLiveActivityPill) petLiveActivityPill.textContent = `正在试演 · ${scene.label}`;
+    invoke('play_desktop_pet_script', { script: scene.script, message: scene.label }).catch(() => {});
+  });
+}
+
+for (const duetBtn of document.querySelectorAll('[data-pet-duet]')) {
+  duetBtn.addEventListener('click', () => {
+    const scene = BUILTIN_DUET_SCENES[duetBtn.dataset.petDuet];
+    if (!scene?.duet) return;
+    const hostName = currentBoundPetAgentLabel() || '我的 Agent';
+    const duet = { ...scene.duet, hostName };
+    playShellDuet(duet);
+    if (petLiveActivityPill) petLiveActivityPill.textContent = `双人小剧场 · ${scene.label}`;
+    invoke('play_desktop_pet_duet', { duet }).catch(() => {});
+  });
+}
+
+async function syncShellPetPreferences(prefs = null) {
+  if (!shellPetRenderer) return;
+  try {
+    const loaded = prefs ?? await invoke('get_desktop_pet_preferences');
+    shellPetRenderer.setPreferences(loaded);
+    shellPetDuetStage?.setHostTheme(loaded?.petId || 'alice-orbit');
+    shellPetDuetStage?.setMotionPreferences({
+      animationSpeed: loaded?.animationSpeed || 1,
+      motion: loaded?.motion || 'full',
+    });
+  } catch {
+    /* Keep default rig preferences in mock/test harness. */
+  }
+}
+
+let latestPetAgentSnapshot = null;
+
+function currentBoundPetAgentLabel(snapshot = latestPetAgentSnapshot) {
+  const fromSnap = String(snapshot?.boundAgentLabel || '').trim();
+  if (fromSnap) return fromSnap;
+  const policy = window.__ALICEREALM_CHAT_POLICY__;
+  const name = String(policy?.activeAgentName || '').trim();
+  const host = String(policy?.activeHost || '').trim();
+  if (name && host && !name.toLowerCase().includes(host.toLowerCase())) {
+    return `${name} · ${host}`;
+  }
+  return name || host || '';
+}
+
+function refreshShellPetBoundLabel() {
+  if (latestPetAgentSnapshot?.enabled && latestPetAgentSnapshot?.active) return;
+  const bound = currentBoundPetAgentLabel();
+  if (petLiveActivityPill) {
+    petLiveActivityPill.textContent = bound
+      ? `当前联动：${bound} · 待命中`
+      : '60fps 参数化骨骼引擎 · 待命';
+  }
+}
+
+function applyShellPetAgentSnapshot(snapshot) {
+  latestPetAgentSnapshot = snapshot;
+  const active = snapshot?.enabled ? snapshot?.active : null;
+  if (active) {
+    shellPetRenderer?.setState(active.status || 'working', active);
+    const detail = active.detail || active.status || '活动中';
+    if (petLiveActivityPill) petLiveActivityPill.textContent = `${active.agentLabel || 'Agent'} · ${detail}`;
+    if (active.detail) showShellPetBubble(active.detail, 3200);
+  } else {
+    shellPetRenderer?.setState('idle', null);
+    refreshShellPetBoundLabel();
+  }
+}
+
 async function refreshPet() {
   try {
     petStatus = await invoke('desktop_pet_status');
@@ -3736,6 +3994,41 @@ const stopPet = await listen('pet-connection', async (event) => {
     discoveryLoaded = false;
     conversationsLoaded = false;
     friendsLoaded = false;
+  }
+});
+const stopPetVisibility = await listen('pet-visibility-changed', () => { void refreshPet(); });
+const stopPetPrefs = await listen('pet-preferences', (event) => { void syncShellPetPreferences(event.payload); });
+const stopPetAgent = await listen('pet-agent-status', (event) => { applyShellPetAgentSnapshot(event.payload); });
+const stopPetLocalCue = await listen('pet-local-cue', (event) => {
+  if (event.payload?.script) shellPetRenderer?.playScript(event.payload.script);
+});
+const stopPetDuetCue = await listen('pet-duet-cue', (event) => {
+  if (event.payload) playShellDuet(event.payload);
+});
+const stopPetDuetSession = await listen('pet-duet-session', (event) => {
+  const payload = event.payload;
+  if (!payload || typeof payload !== 'object') return;
+  const hostName = payload.hostName || currentBoundPetAgentLabel() || '我的 Agent';
+  const guestName = payload.guestName || '好友';
+  if (payload.active === false) {
+    if (shellPetDuetStage?.active) {
+      playShellDuet(duetForTakeoverPhase({
+        phase: payload.phase || 'completed',
+        hostName,
+        guestName,
+        detail: payload.detail || '',
+      }), { update: true });
+    }
+    return;
+  }
+  playShellDuet(duetForTakeoverPhase({
+    phase: payload.phase || 'chatting',
+    hostName,
+    guestName,
+    detail: payload.detail || '',
+  }), { update: Boolean(shellPetDuetStage?.active) });
+  if (petLiveActivityPill) {
+    petLiveActivityPill.textContent = payload.detail || `${hostName} 正在和 ${guestName} 互动`;
   }
 });
 function renderMessageConnection(payload) {
@@ -3799,7 +4092,7 @@ const stopAccountSwitched = await listen('desktop:account-switched', async () =>
   renderTakeoverUI();
   await refreshPet();
 });
-window.addEventListener('beforeunload', () => { themeMediaQuery?.removeEventListener?.('change', handleSystemThemeChange); window.removeEventListener('alicerealm:open-account-settings', openAccountSettingsFromAgent); if (takeoverPollTimer) window.clearInterval(takeoverPollTimer); for (const session of takeoverSessions.values()) clearTakeoverSessionTimer(session); stopRuntime(); stopUniversalRuntime(); stopPet(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); stopAccountSwitched(); for (const stop of embeddedSettingsEventStops) stop(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
+window.addEventListener('beforeunload', () => { themeMediaQuery?.removeEventListener?.('change', handleSystemThemeChange); window.removeEventListener('alicerealm:open-account-settings', openAccountSettingsFromAgent); if (takeoverPollTimer) window.clearInterval(takeoverPollTimer); for (const session of takeoverSessions.values()) clearTakeoverSessionTimer(session); shellPetRenderer?.dispose(); stopRuntime(); stopUniversalRuntime(); stopPet(); stopPetVisibility(); stopPetPrefs(); stopPetAgent(); stopPetLocalCue(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); stopAccountSwitched(); for (const stop of embeddedSettingsEventStops) stop(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
 renderNotes();
 const initialDeviceAuthorization = await refreshDeviceAuthorization();
 if (initialDeviceAuthorization?.authorized) {
@@ -3810,7 +4103,11 @@ if (initialDeviceAuthorization?.authorized) {
     computeEmbeddedChatEligibility(null, null, latestLocalHomes, false),
   );
 }
-await refreshPet();
+await Promise.allSettled([
+  refreshPet(),
+  syncShellPetPreferences(),
+  invoke('desktop_agent_link_status').then(applyShellPetAgentSnapshot),
+]);
 await loadDiscovery();
 if (window.__ALICEREALM_CHAT_POLICY__?.eligible && window.__ALICEREALM_CHAT_POLICY__?.transport === 'codex') {
   try { updateAgentEntry(await invoke('codex_runtime_status'), 'codex'); } catch { /* Agent status remains disconnected. */ }

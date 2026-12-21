@@ -1,6 +1,7 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import { PET_CATALOG, normalizePetPreferences } from './pet-catalog.js';
+import { PetRig } from './pet-rig.js';
 
 const settingsParams = new URLSearchParams(window.location.search);
 const embedded = settingsParams.get('embedded') === '1';
@@ -141,6 +142,7 @@ const agentCompletionAlerts = document.querySelector('#agent-completion-alerts')
 const agentDoNotDisturb = document.querySelector('#agent-do-not-disturb');
 const agentLinkState = document.querySelector('#agent-link-state');
 const agentLinkCopy = document.querySelector('#agent-link-copy');
+const codexHookDisclosure = document.querySelector('#codex-hook-disclosure');
 const codexHookState = document.querySelector('#codex-hook-state');
 const codexHookCopy = document.querySelector('#codex-hook-copy');
 const codexHookCommand = document.querySelector('#codex-hook-command');
@@ -256,7 +258,18 @@ function renderPetLibrary() {
     const swatch = element('span', 'pet-option-swatch');
     swatch.style.setProperty('--pet-primary', entry.colors[0]);
     swatch.style.setProperty('--pet-secondary', entry.colors[1]);
-    if (entry.renderer === 'sprite-grid-v1') {
+    if (entry.renderer === 'parametric-rig-v1') {
+      const miniCanvas = document.createElement('canvas');
+      miniCanvas.width = 76;
+      miniCanvas.height = 76;
+      miniCanvas.style.width = '100%';
+      miniCanvas.style.height = '100%';
+      swatch.append(miniCanvas);
+      const miniRig = new PetRig(miniCanvas, { size: 76 });
+      miniRig.setTheme(entry.id);
+      miniRig.setMotionPreferences({ motion: 'reduced', animationSpeed: 1 });
+      miniRig.setPose({ eyeStyle: 'happy', mouthStyle: 'smile', blush: 0.35, ringGlow: 0.8 });
+    } else if (entry.renderer === 'sprite-grid-v1') {
       swatch.classList.add('sprite-preview');
       swatch.style.backgroundImage = `url("${entry.asset}")`;
       swatch.style.backgroundSize = `${entry.grid.columns * 100}% ${entry.grid.rows * 100}%`;
@@ -283,24 +296,39 @@ function agentStateLabel(state) {
 function renderAgentLinkStatus(snapshot, preferredController = agentController.value || 'auto') {
   latestAgentSnapshot = snapshot;
   const selected = preferredController || 'auto';
-  agentController.replaceChildren(element('option', '', '自动选择最近活动的 Agent'));
+  const boundLabel = String(snapshot?.boundAgentLabel || '').trim();
+  const boundHost = String(snapshot?.boundHost || '').trim().toLowerCase();
+  if (codexHookDisclosure) {
+    codexHookDisclosure.hidden = Boolean(boundHost && boundHost !== 'codex');
+  }
+  const autoOptionText = boundLabel
+    ? `自动跟随当前 App Agent（${boundLabel}）`
+    : '自动跟随当前 App 使用的 Agent';
+  agentController.replaceChildren(element('option', '', autoOptionText));
   agentController.firstElementChild.value = 'auto';
   for (const agent of snapshot?.agents || []) {
-    const option = element('option', '', `${agent.agentLabel} · ${agentStateLabel(agent.status)}`);
+    const detail = agent.detail || agentStateLabel(agent.status);
+    const option = element('option', '', `${agent.agentLabel} · ${detail}`);
     option.value = agent.runtimeInstanceId;
     agentController.append(option);
   }
   if (selected !== 'auto' && !(snapshot?.agents || []).some((agent) => agent.runtimeInstanceId === selected)) {
-    const unavailable = element('option', '', `指定 Agent（当前无活动）`);
-    unavailable.value = selected;
-    agentController.append(unavailable);
+    agentController.value = 'auto';
+  } else {
+    agentController.value = selected;
   }
-  agentController.value = selected;
   const active = snapshot?.active;
-  agentLinkState.textContent = active ? `${active.agentLabel} · ${agentStateLabel(active.status)}` : '等待 Agent 状态';
-  agentLinkCopy.textContent = active
-    ? `当前由 ${active.agentLabel}（${active.runtimeInstanceId}）驱动。状态只在本机 App 内处理，不会发送到 AliceRealm 服务器。`
-    : '尚未收到本机 Agent 状态。状态只在本机 App 内处理，不会发送到 AliceRealm 服务器。';
+  if (active) {
+    const detail = active.detail || agentStateLabel(active.status);
+    agentLinkState.textContent = `${active.agentLabel} · ${detail}`;
+    agentLinkCopy.textContent = `当前由 ${active.agentLabel} 驱动桌宠。当你切换右上角账号或主活 Agent 时，桌宠会自动同步切换；状态只在本机处理。`;
+  } else if (boundLabel) {
+    agentLinkState.textContent = `${boundLabel} · 待命中`;
+    agentLinkCopy.textContent = `当前桌宠已自动绑定到 App 正在使用的 ${boundLabel}（空闲待命中）。发起对话、私信代聊或服务任务时将实时联动。`;
+  } else {
+    agentLinkState.textContent = '等待识别当前 Agent';
+    agentLinkCopy.textContent = '登录并选择账号主活 Agent 后，桌宠会自动跟随该 Agent。状态只在本机处理，不会发送到服务器。';
+  }
 }
 
 function renderAgentHookStatus(status) {

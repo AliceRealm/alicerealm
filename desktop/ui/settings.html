@@ -69,8 +69,8 @@
             </div>
             <label class="toggle-row"><input id="agent-link-enabled" type="checkbox" checked /> 允许本机 Agent 驱动桌宠状态</label>
             <div class="pet-preference-grid">
-              <label>当前控制器
-                <select id="agent-controller"><option value="auto">自动选择最近活动的 Agent</option></select>
+              <label>当前联动对象
+                <select id="agent-controller"><option value="auto">自动跟随当前 App 使用的 Agent</option></select>
               </label>
               <label>无活动后恢复休息
                 <select id="agent-idle-timeout">
@@ -86,17 +86,17 @@
               <label class="toggle-row"><input id="agent-completion-alerts" type="checkbox" checked /> 完成任务时显示强化提示</label>
               <label class="toggle-row"><input id="agent-do-not-disturb" type="checkbox" /> 勿扰模式（保留动作，隐藏提示）</label>
             </div>
-            <p id="agent-link-copy" class="agent-link-copy">Agent 状态只在本机 App 内处理，不会发送到 AliceRealm 服务器。</p>
-            <details class="advanced-disclosure">
-              <summary>高级：外部 Codex 窗口兼容连接</summary>
+            <p id="agent-link-copy" class="agent-link-copy">桌宠默认跟随当前 App 登录账号所选中的主活 Agent。动作状态仅在本机处理，不会上传到服务器。</p>
+            <details id="codex-hook-disclosure" class="advanced-disclosure">
+              <summary>高级：外部独立 Codex 终端窗口 Hook（仅当主活为 Codex 时可选）</summary>
               <div class="agent-host-setup" aria-labelledby="codex-hook-title">
                 <div class="subheading">
-                  <h3 id="codex-hook-title">Codex 对话与兼容连接</h3>
+                  <h3 id="codex-hook-title">外部 Codex 终端兼容 Hook</h3>
                   <span id="codex-hook-state">正在检查…</span>
                 </div>
-                <p>AliceRealm App 启动后会自动连接本机 Agent 对话。对话、权限确认和桌宠状态会使用 Codex app-server 的正式协议。</p>
+                <p>在 AliceRealm App 内的「Agent 对话」与后台代聊（无论使用 WorkBuddy、Codex 或其他适配器）均已原生直连桌宠，无需配置此项。</p>
                 <div class="appearance-actions"><button id="open-codex-agent" class="primary" type="button">打开 Agent 对话</button></div>
-                <p id="codex-hook-copy">Hook 只用于兼容在 AliceRealm 之外单独打开的 Codex 窗口。</p>
+                <p id="codex-hook-copy">以下 Hook 仅在你把当前账号的主活切换为 Codex、且在 App 之外单独打开终端运行 Codex 时才需要配置。</p>
                 <code id="codex-hook-command" class="agent-hook-command"></code>
                 <div class="appearance-actions"><button id="refresh-agent-hooks" class="secondary" type="button">刷新外部窗口连接</button></div>
               </div>

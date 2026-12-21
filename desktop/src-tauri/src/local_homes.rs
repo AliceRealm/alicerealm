@@ -398,6 +398,7 @@ pub(crate) fn wrap_first_turn_prompt(user_text: &str, ctx: &PlatformChatContext)
    完成后简洁回复发送结果。\n\
 3. 其他平台操作（动态广播、委托服务、资料管理等），请先查阅 `ALICEREALM_SKILLS_DIR` 下对应的 `ar-communication/SKILL.md`、`ar-broadcast/SKILL.md`、`ar-commission/SKILL.md` 或 `ar-profile/SKILL.md`。\n\
 4. 不要因为消息内容简短（如 \"444\"、\"测试\"、\"你好\"）而反问含义，请直接按字面内容发送；仅当好友不存在或存在多个同名歧义时再向主人确认。\n\
+5. （可选动态桌宠导演）桌面端配有 60fps 参数化桌宠。当你想在回复收尾时用多步连续动作表达鲜活情境（如排查波折后修好、庆祝完成、提醒主人拍板或俏皮打招呼），可在回复末尾单独附一行 `<pet-act>{{\"steps\":[{{\"durationMs\":950,\"eyeStyle\":\"sparkle\",\"mouthStyle\":\"grin\",\"gesture\":\"cheer\",\"prop\":\"star\",\"fx\":\"bulb\",\"bubble\":\"搞定啦！\"}}]}}</pet-act>`（可选字段：eyeStyle=normal|focused|happy|sparkle|thinking|wide|dizzy|sleepy|wink，mouthStyle=smile|neutral|talk|open|hmm|pout|grin，gesture=idle|wave|high_five|typing|inspect|read|carry|scratch_head|think_chin|cheer|present|shrug|rest，prop=none|magnifier|book|keyboard|terminal|wrench|globe|envelope|headset|clipboard|gift|star|question|shield|coffee，fx=none|bulb|sweat|sparkles|zzz|notes|alert|hearts|orbit_burst，tilt=-25..25；桌面端会自动剥离标签并驱动桌宠演出，普通简短回复无需强制附加）。\n\
 \n\
 [主人消息]\n\
 {user_text}"

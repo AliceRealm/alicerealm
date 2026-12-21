@@ -1,6 +1,7 @@
 package pet
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -33,6 +34,137 @@ func TestValidateInteractionWhitelistAndBounds(t *testing.T) {
 	for _, input := range invalid {
 		if err := ValidateInteraction(input); err == nil {
 			t.Fatalf("invalid interaction accepted: %#v", input)
+		}
+	}
+}
+
+func TestValidateInteractionDuetPayload(t *testing.T) {
+	valid := CreateInteractionInput{
+		RequestID:       "req-duet-1",
+		ReceiverAgentID: 2,
+		EventType:       "high_five",
+		Payload: InteractionPayload{
+			Message:     "击掌！",
+			SenderName:  "Alice · Codex",
+			SenderPetID: "alice-blue",
+			DuetBeats: []DuetBeat{
+				{
+					DurationMs: 1100,
+					Host: &MotionStep{
+						OffsetX:    14,
+						OffsetY:    -8,
+						Tilt:       8,
+						Lean:       0.3,
+						EyeStyle:   "sparkle",
+						MouthStyle: "grin",
+						Gesture:    "high_five",
+						Prop:       "star",
+						Fx:         "sparkles",
+						RingTone:   "gold",
+						Bubble:     "击掌啦！",
+					},
+					Guest: &MotionStep{
+						OffsetX:    12,
+						OffsetY:    -6,
+						EyeStyle:   "happy",
+						MouthStyle: "smile",
+						Gesture:    "high_five",
+						Bubble:     "好耶~",
+					},
+					SharedProp: "star",
+					PropTravel: "center",
+					CenterFx:   "high_five_spark",
+				},
+			},
+		},
+	}
+	if err := ValidateInteraction(valid); err != nil {
+		t.Fatalf("valid duet interaction rejected: %v", err)
+	}
+
+	invalid := []CreateInteractionInput{
+		{
+			RequestID:       "req-duet-bad-sender",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{SenderName: "bad\nname"},
+		},
+		{
+			RequestID:       "req-duet-long-sender",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{SenderName: strings.Repeat("名", 41)},
+		},
+		{
+			RequestID:       "req-duet-bad-pet",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{SenderPetID: "unknown-pet"},
+		},
+		{
+			RequestID:       "req-duet-too-many-beats",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: make([]DuetBeat, 5)},
+		},
+		{
+			RequestID:       "req-duet-bad-duration",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{DurationMs: 100}}},
+		},
+		{
+			RequestID:       "req-duet-bad-shared-prop",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{SharedProp: "sword"}}},
+		},
+		{
+			RequestID:       "req-duet-bad-travel",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{PropTravel: "orbit_all"}}},
+		},
+		{
+			RequestID:       "req-duet-bad-center-fx",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{CenterFx: "fireworks"}}},
+		},
+		{
+			RequestID:       "req-duet-bad-eye",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Host: &MotionStep{EyeStyle: "laser"}}}},
+		},
+		{
+			RequestID:       "req-duet-bad-offset",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Host: &MotionStep{OffsetX: 41}}}},
+		},
+		{
+			RequestID:       "req-duet-nan-tilt",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Guest: &MotionStep{Tilt: math.NaN()}}}},
+		},
+		{
+			RequestID:       "req-duet-bad-bubble",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Host: &MotionStep{Bubble: "hi\x00there"}}}},
+		},
+		{
+			RequestID:       "req-duet-long-bubble",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Host: &MotionStep{Bubble: strings.Repeat("泡", 37)}}}},
+		},
+	}
+	for _, input := range invalid {
+		if err := ValidateInteraction(input); err == nil {
+			t.Fatalf("invalid duet interaction accepted: %#v", input)
 		}
 	}
 }

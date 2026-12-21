@@ -18,24 +18,25 @@ const INTERACTION_STATES = Object.freeze([
   'resting',
 ]);
 
-function cssPackage(id, name, description, colors) {
+function parametricPackage(id, name, description, colors, extra = {}) {
   return Object.freeze({
     manifestVersion: PET_PACKAGE_VERSION,
     id,
     name,
     description,
-    renderer: 'css-v1',
+    renderer: 'parametric-rig-v1',
     colors: Object.freeze(colors),
     states: Object.freeze(Object.fromEntries(INTERACTION_STATES.map((state) => [state, state]))),
+    ...extra,
   });
 }
 
-function spritePackage() {
+export function legacyOrbitSpritePackage() {
   return Object.freeze({
     manifestVersion: PET_PACKAGE_VERSION,
-    id: 'alice-orbit',
-    name: 'Alice 星环',
-    description: 'AliceRealm 原创蓝白星环桌宠。',
+    id: 'alice-orbit-sprite',
+    name: 'Alice 星环（经典贴图）',
+    description: '兼容 12 帧静态贴图序列渲染。',
     renderer: 'sprite-grid-v1',
     colors: Object.freeze(['#1769e0', '#e2f0ff']),
     asset: new URL('./pets/alice-orbit/sprites.png', import.meta.url).href,
@@ -61,10 +62,26 @@ function spritePackage() {
   });
 }
 
+function orbitParametricPackage() {
+  const legacy = legacyOrbitSpritePackage();
+  return parametricPackage(
+    'alice-orbit',
+    'Alice 星环',
+    '60fps 参数化星环骨骼形象，随 Agent 行为实时变化姿态与道具。',
+    ['#1769e0', '#e2f0ff'],
+    {
+      asset: legacy.asset,
+      grid: legacy.grid,
+      frameDurationMs: legacy.frameDurationMs,
+      states: legacy.states,
+    },
+  );
+}
+
 export const PET_CATALOG = Object.freeze([
-  spritePackage(),
-  cssPackage('alice-blue', 'Alice 蓝', '明亮的 AliceRealm 蓝白默认形象。', ['#1769e0', '#e2f0ff']),
-  cssPackage('realm-night', 'Realm 夜色', '深蓝星光形象，适合深色桌面。', ['#132a62', '#7aa9ff']),
+  orbitParametricPackage(),
+  parametricPackage('alice-blue', 'Alice 蓝', '明亮通透的晴空蓝参数化骨骼形象。', ['#0e5cd0', '#bde1ff']),
+  parametricPackage('realm-night', 'Realm 夜色', '深蓝星光参数化骨骼形象，适合深色桌面。', ['#132a62', '#7aa9ff']),
 ]);
 
 export const DEFAULT_PET_PREFERENCES = Object.freeze({

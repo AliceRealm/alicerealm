@@ -12,3 +12,18 @@ commands.allow = ["confirm_pet_action"]
 identifier = "allow-cancel-pet-action"
 description = "Allows the packaged pet renderer to cancel a pending friend action."
 commands.allow = ["cancel_pet_action"]
+
+[[permission]]
+identifier = "allow-pet-open-shell-module"
+description = "Allows the packaged pet renderer to focus a specific local module in the desktop shell."
+commands.allow = ["pet_open_shell_module"]
+
+[[permission]]
+identifier = "allow-set-desktop-pet-stage-mode"
+description = "Allows the packaged pet renderer to switch its own transparent window between solo and duet stage sizes."
+commands.allow = ["set_desktop_pet_stage_mode"]
+
+[[permission]]
+identifier = "allow-reply-pet-interaction"
+description = "Allows the packaged pet renderer to send a quick protocol-filtered reply to an incoming friend interaction."
+commands.allow = ["reply_pet_interaction"]

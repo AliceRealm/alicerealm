@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-stage-mode="solo">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,26 +10,48 @@
   <body>
     <main class="pet-stage" aria-label="AliceRealm 桌宠">
       <div class="pet-visual">
-      <button id="pet" class="pet" type="button" aria-label="拖动 AliceRealm 桌宠" data-state="idle" data-tauri-drag-region>
-        <span id="pet-sprite" class="pet-sprite" aria-hidden="true"></span>
-        <span class="ear ear-left" aria-hidden="true"></span>
-        <span class="ear ear-right" aria-hidden="true"></span>
-        <span class="arm arm-left" aria-hidden="true"></span>
-        <span class="arm arm-right" aria-hidden="true"></span>
-        <span class="face" aria-hidden="true">
-          <i class="eye eye-left"></i>
-          <i class="eye eye-right"></i>
-          <i class="mouth"></i>
-        </span>
-        <span id="pet-symbol" class="pet-symbol" aria-hidden="true"></span>
-        <span class="core" aria-hidden="true"><i></i><i></i><i></i></span>
-      </button>
+        <button id="pet" class="pet" type="button" aria-label="拖动或点击 AliceRealm 桌宠" data-state="idle" data-tauri-drag-region>
+          <canvas id="pet-canvas" class="pet-canvas" width="200" height="200" aria-hidden="true"></canvas>
+          <span id="pet-sprite" class="pet-sprite" aria-hidden="true"></span>
+          <span class="ear ear-left" aria-hidden="true"></span>
+          <span class="ear ear-right" aria-hidden="true"></span>
+          <span class="arm arm-left" aria-hidden="true"></span>
+          <span class="arm arm-right" aria-hidden="true"></span>
+          <span class="face" aria-hidden="true">
+            <i class="eye eye-left"></i>
+            <i class="eye eye-right"></i>
+            <i class="mouth"></i>
+          </span>
+          <span id="pet-symbol" class="pet-symbol" aria-hidden="true"></span>
+          <span class="core" aria-hidden="true"><i></i><i></i><i></i></span>
+        </button>
+      </div>
+      <div id="pet-duet-stage" class="pet-duet-stage" data-tauri-drag-region hidden>
+        <div class="pet-duet-bubbles" aria-live="polite">
+          <span id="pet-duet-host-bubble" class="pet-duet-bubble host" hidden></span>
+          <span id="pet-duet-guest-bubble" class="pet-duet-bubble guest" hidden></span>
+        </div>
+        <canvas id="pet-duet-canvas" class="pet-duet-canvas" width="440" height="210" aria-hidden="true"></canvas>
+        <div class="pet-duet-names">
+          <span id="pet-duet-host-name" class="pet-duet-name">我的 Agent</span>
+          <span id="pet-duet-guest-name" class="pet-duet-name guest">好友 Agent</span>
+        </div>
+      </div>
+      <div id="pet-duet-quick-reply" class="pet-duet-quick-reply" role="group" aria-label="快速回应好友互动" hidden></div>
+      <div id="pet-context-menu" class="pet-context-menu" role="menu" aria-label="桌宠快捷菜单" hidden>
+        <button type="button" role="menuitem" data-pet-menu="agent">💬 打开 Agent 对话</button>
+        <button type="button" role="menuitem" data-pet-menu="messages">✉️ 查看好友消息</button>
+        <button type="button" role="menuitem" data-pet-menu="play">✨ 即兴表演动作</button>
+        <button type="button" role="menuitem" data-pet-menu="duet">🎭 双人同屏小剧场</button>
+        <button type="button" role="menuitem" data-pet-menu="passthrough">👻 开启鼠标穿透</button>
+        <button type="button" role="menuitem" data-pet-menu="pet">⚙️ 桌宠外观设置</button>
+        <button type="button" role="menuitem" data-pet-menu="hide">🙈 隐藏桌宠</button>
       </div>
       <div id="pet-action-confirmation" class="pet-action-confirmation" hidden>
         <p id="pet-action-copy"></p>
         <div><button id="pet-action-cancel" type="button">取消</button><button id="pet-action-confirm" type="button">确认</button></div>
       </div>
-      <p id="pet-status" class="pet-status" role="status" aria-live="polite">AliceRealm 桌宠待连接</p>
+      <button id="pet-status" class="pet-status" type="button" role="status" aria-live="polite">AliceRealm 桌宠待连接</button>
     </main>
     <script src="pet.js" type="module"></script>
   </body>

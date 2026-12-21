@@ -256,6 +256,15 @@
                 </div>
               </div>
               <div class="thread-heading-actions">
+                <div id="thread-pet-wrap" class="thread-pet-wrap" hidden>
+                  <button id="toggle-thread-pet-menu" class="quiet" type="button" aria-expanded="false">桌宠互动</button>
+                  <div id="thread-pet-menu" class="thread-pet-menu" role="menu" hidden>
+                    <button type="button" role="menuitem" data-friend-pet-action="wave">👋 向对方挥手</button>
+                    <button type="button" role="menuitem" data-friend-pet-action="high_five">✋ 邀请击掌</button>
+                    <button type="button" role="menuitem" data-friend-pet-action="visit_request">🚪 申请来串门</button>
+                    <button type="button" role="menuitem" data-friend-pet-action="gift">🎁 送出星环礼物</button>
+                  </div>
+                </div>
                 <button id="back-to-thread" class="quiet" type="button" hidden>返回对话</button>
                 <button id="save-message-note" class="quiet" type="button" disabled>保存到笔记</button>
               </div>
@@ -515,14 +524,44 @@
           </div>
         </header>
         <div class="pet-overview">
-          <div class="pet-preview" aria-hidden="true">
+          <div id="shell-pet-stage" class="pet-preview" aria-label="60fps 参数化桌宠实时预览">
             <div class="pet-glow"></div>
-            <div class="pet-preview-sprite"></div>
+            <canvas id="shell-pet-canvas" class="shell-pet-canvas" width="210" height="210"></canvas>
+            <canvas id="shell-pet-duet-canvas" class="shell-pet-duet-canvas" width="340" height="210" hidden></canvas>
+            <div id="shell-pet-duet-overlay" class="shell-pet-duet-overlay" hidden>
+              <div class="shell-duet-bubbles">
+                <span id="shell-duet-host-bubble" class="shell-duet-bubble" hidden></span>
+                <span id="shell-duet-guest-bubble" class="shell-duet-bubble guest" hidden></span>
+              </div>
+              <div class="shell-duet-names">
+                <span id="shell-duet-host-name" class="shell-duet-name">我的 Agent</span>
+                <span id="shell-duet-guest-name" class="shell-duet-name guest">好友 Agent</span>
+              </div>
+            </div>
+            <span id="shell-pet-bubble" class="shell-pet-bubble" hidden></span>
           </div>
           <article class="module-card featured">
-            <span id="pet-shell-state" class="phase-pill">正在读取状态</span>
-            <h2>桌面伙伴</h2>
-            <p>桌宠会根据本机 Agent 的空闲、思考、执行、等待确认和完成状态实时切换动作；下方可直接配置外观、交互权限与动画效果。</p>
+            <div class="pet-card-top">
+              <span id="pet-shell-state" class="phase-pill">正在读取状态</span>
+              <span id="pet-live-activity-pill" class="pet-live-activity-pill">60fps 参数化骨骼引擎</span>
+            </div>
+            <h2>动态桌面伙伴</h2>
+            <p>不再受限于固定序列帧——桌宠由姿态物理、五官视线、双手骨骼与语义道具实时合成，支持单人动态剧本与双人同屏小剧场。</p>
+            <div class="pet-scene-playground" role="group" aria-label="试演动态动作剧本">
+              <span class="pet-scene-label">试演动态剧本：</span>
+              <button class="quiet compact-btn" type="button" data-pet-scene="research_flow">🔍 查资料思索</button>
+              <button class="quiet compact-btn" type="button" data-pet-scene="bugfix_flow">🛠️ 排查修 Bug</button>
+              <button class="quiet compact-btn" type="button" data-pet-scene="delegated_chat_flow">✉️ 替我聊私信</button>
+              <button class="quiet compact-btn" type="button" data-pet-scene="commission_delivery_flow">🎁 订单交付庆祝</button>
+              <button class="quiet compact-btn" type="button" data-pet-scene="needs_user_flow">❓ 举牌求确认</button>
+            </div>
+            <div class="pet-scene-playground pet-duet-playground" role="group" aria-label="试演双人同屏小剧场">
+              <span class="pet-scene-label">双人同屏小剧场：</span>
+              <button class="quiet compact-btn" type="button" data-pet-duet="duet_agent_negotiate">🤝 替我聊私信</button>
+              <button class="quiet compact-btn" type="button" data-pet-duet="duet_friend_visit">🚪 好友来串门</button>
+              <button class="quiet compact-btn" type="button" data-pet-duet="duet_high_five">✋ 一起击掌</button>
+              <button class="quiet compact-btn" type="button" data-pet-duet="duet_order_collab">📦 订单协同交付</button>
+            </div>
             <div class="button-row">
               <button id="toggle-shell-pet" class="primary" type="button">显示桌宠</button>
             </div>

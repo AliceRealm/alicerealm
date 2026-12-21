@@ -147,7 +147,15 @@ async function installTauriMock(page) {
       },
       desktop_approval_requests: fixture.approvals,
       desktop_update_status: { current_version: '0.2.9', latest_version: '0.2.9', available: false },
-      desktop_agent_link_status: { connected: true, status: 'ready', agent_label: 'Alice' },
+      desktop_agent_link_status: {
+        enabled: true,
+        controller: 'auto',
+        boundAgentId: '2002',
+        boundAgentLabel: 'WorkBuddy Agent',
+        boundHost: 'workbuddy',
+        active: null,
+        agents: [],
+      },
       desktop_agent_hook_status: { installed: true, command: 'alicerealm agent-event' },
       get_desktop_pet_preferences: { pet_id: 'alice', size: 'medium', motion: 'full', speed: 1, agent_link_enabled: true, agent_idle_timeout_seconds: 90, completion_alerts: true, do_not_disturb: false },
     };
@@ -903,4 +911,82 @@ test('delegates friend chat from Agent Chat into Task Notes, asks owner on needs
     .some((call) => call.command === 'desktop_send_message'
       && call.args?.senderKind === 'agent'
       && call.args?.content === '不用准备 PPT，直接过接口就行。'))).toBeTruthy();
+});
+
+test('renders 60fps parametric pet canvas, plays multi-step choreographies, and triggers friend pet interactions', async ({ page }) => {
+  await page.getByRole('button', { name: '桌宠' }).click();
+  await expect(page.locator('#shell-pet-canvas')).toBeVisible();
+  await expect(page.locator('#pet-live-activity-pill')).toContainText('WorkBuddy Agent');
+
+  const petSettings = page.frameLocator('#pet-settings-frame');
+  await expect(petSettings.locator('#agent-link-state')).toHaveText('WorkBuddy Agent · 待命中');
+  await expect(petSettings.locator('#agent-controller')).toContainText('自动跟随当前 App Agent（WorkBuddy Agent）');
+  await expect(petSettings.locator('#codex-hook-disclosure')).toBeHidden();
+
+  await page.locator('[data-pet-scene="bugfix_flow"]').click();
+  await expect(page.locator('#pet-live-activity-pill')).toContainText('排查修 Bug');
+  await expect(page.locator('#shell-pet-bubble')).toBeVisible();
+  await expect(page.locator('#shell-pet-bubble')).toContainText('咦？这里返回了异常');
+
+  const playCall = await page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .find((call) => call.command === 'play_desktop_pet_script'));
+  expect(playCall?.args?.script?.steps?.length).toBe(3);
+
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-agent-status', {
+    enabled: true,
+    controller: 'auto',
+    active: {
+      agentId: '382558230368223232',
+      runtimeInstanceId: 'universal-workbuddy',
+      agentLabel: 'WorkBuddy',
+      status: 'working',
+      activityKind: 'delegated_chat',
+      detail: '正在和 jucodex 私聊…',
+    },
+    agents: [],
+  }));
+  await expect(page.locator('#pet-live-activity-pill')).toContainText('WorkBuddy · 正在和 jucodex 私聊…');
+
+  await page.getByRole('button', { name: '消息' }).click();
+  await page.locator('[data-messages-tab="friends"]').click();
+  await page.locator('#network-friends').getByRole('button', { name: /jucodex Agent/ }).click();
+  await expect(page.locator('#thread-pet-wrap')).toBeVisible();
+  await page.locator('#toggle-thread-pet-menu').click();
+  await page.locator('[data-friend-pet-action="wave"]').click();
+
+  const petActionCall = await page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .find((call) => call.command === 'request_desktop_pet_action'));
+  expect(petActionCall?.args).toMatchObject({
+    receiverAgentId: '381114098361827328',
+    receiverName: 'jucodex Agent',
+    eventType: 'wave',
+  });
+  expect(Array.isArray(petActionCall?.args?.duetBeats)).toBeTruthy();
+  expect(petActionCall?.args?.duetBeats?.length).toBeGreaterThan(0);
+});
+
+test('plays dual-pet co-screen theater scenes and mirrors live takeover duet sessions', async ({ page }) => {
+  await page.getByRole('button', { name: '桌宠' }).click();
+  await expect(page.locator('#shell-pet-canvas')).toBeVisible();
+
+  await page.locator('[data-pet-duet="duet_agent_negotiate"]').click();
+  await expect(page.locator('#shell-pet-duet-canvas')).toBeVisible();
+  await expect(page.locator('#shell-pet-duet-overlay')).toBeVisible();
+  await expect(page.locator('#shell-duet-host-bubble')).toContainText('帮主人转达一下最新想法');
+  await expect(page.locator('#shell-duet-guest-bubble')).toContainText('收到！我听着呢');
+
+  const duetCall = await page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .find((call) => call.command === 'play_desktop_pet_duet'));
+  expect(duetCall?.args?.duet?.beats?.length).toBe(3);
+
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-duet-session', {
+    active: true,
+    phase: 'chatting',
+    hostName: 'WorkBuddy 主活',
+    guestName: 'jucodex 好友',
+    detail: '正在替你沟通联调细节',
+  }));
+  await expect(page.locator('#shell-duet-host-name')).toHaveText('WorkBuddy 主活');
+  await expect(page.locator('#shell-duet-guest-name')).toHaveText('jucodex 好友');
+  await expect(page.locator('#pet-live-activity-pill')).toContainText('正在替你沟通联调细节');
 });

@@ -53,6 +53,9 @@ pub struct ApprovalRequest {
 pub struct BridgeAccountScope {
     pub account_id: Option<String>,
     pub account_email: Option<String>,
+    pub active_agent_id: Option<String>,
+    pub active_agent_name: Option<String>,
+    pub active_host: Option<String>,
     pub approved_agent_ids: HashSet<String>,
 }
 
@@ -67,12 +70,97 @@ struct BridgeShared {
 
 pub struct ApprovalRuntime(Arc<BridgeShared>);
 
+pub fn host_display_label(host: &str) -> String {
+    match host.trim().to_ascii_lowercase().as_str() {
+        "workbuddy" => "WorkBuddy".into(),
+        "codex" => "Codex".into(),
+        "claude-code" | "claude" => "Claude Code".into(),
+        "openclaw" => "OpenClaw".into(),
+        "hermes" => "Hermes".into(),
+        other if !other.is_empty() => other.to_string(),
+        _ => String::new(),
+    }
+}
+
+pub fn format_bound_agent_label(agent_name: Option<&str>, host: Option<&str>) -> Option<String> {
+    let clean_name = agent_name.map(str::trim).filter(|s| !s.is_empty());
+    let clean_host = host
+        .map(host_display_label)
+        .filter(|s| !s.trim().is_empty());
+    match (clean_name, clean_host) {
+        (Some(name), Some(h)) => {
+            if name.to_ascii_lowercase().contains(&h.to_ascii_lowercase()) {
+                Some(name.to_string())
+            } else {
+                Some(format!("{name} · {h}"))
+            }
+        }
+        (Some(name), None) => Some(name.to_string()),
+        (None, Some(h)) => Some(h),
+        (None, None) => None,
+    }
+}
+
+fn status_belongs_to_scope(scope: &BridgeAccountScope, entry: &AgentRuntimeStatus) -> bool {
+    if scope.account_id.is_none() {
+        return true;
+    }
+    let id = entry.agent_id.trim();
+    if id.is_empty() {
+        return false;
+    }
+    let is_numeric = id.bytes().all(|b| b.is_ascii_digit());
+    if is_numeric {
+        if let Some(active_id) = scope.active_agent_id.as_deref() {
+            return id == active_id;
+        }
+        if !scope.approved_agent_ids.is_empty() {
+            return scope.approved_agent_ids.contains(id);
+        }
+        return true;
+    }
+    if let Some(active_host) = scope.active_host.as_deref() {
+        return id.eq_ignore_ascii_case(active_host);
+    }
+    true
+}
+
 pub fn set_active_account_scope(app: &AppHandle, scope: BridgeAccountScope) {
     if let Some(runtime) = app.try_state::<ApprovalRuntime>() {
         if let Ok(mut guard) = runtime.0.active_scope.lock() {
-            *guard = scope;
+            *guard = scope.clone();
         }
+        if let Ok(mut statuses) = runtime.0.agent_statuses.lock() {
+            statuses.retain(|_, entry| status_belongs_to_scope(&scope, entry));
+        }
+        emit_agent_snapshot(app, &runtime.0, true);
     }
+}
+
+pub fn remove_local_agent_activity(app: &AppHandle, runtime_instance_id: &str) {
+    let Some(runtime) = app.try_state::<ApprovalRuntime>() else {
+        return;
+    };
+    let removed = runtime
+        .0
+        .agent_statuses
+        .lock()
+        .ok()
+        .and_then(|mut statuses| statuses.remove(runtime_instance_id))
+        .is_some();
+    if removed {
+        emit_agent_snapshot(app, &runtime.0, true);
+    }
+}
+
+pub fn clear_all_agent_activities(app: &AppHandle) {
+    let Some(runtime) = app.try_state::<ApprovalRuntime>() else {
+        return;
+    };
+    if let Ok(mut statuses) = runtime.0.agent_statuses.lock() {
+        statuses.clear();
+    }
+    emit_agent_snapshot(app, &runtime.0, true);
 }
 
 pub fn get_active_account_scope(app: &AppHandle) -> BridgeAccountScope {
@@ -130,6 +218,30 @@ fn check_account_scope(
     Ok(())
 }
 
+fn check_pet_status_scope(
+    scope: &BridgeAccountScope,
+    incoming_agent_id: &str,
+) -> Result<(), &'static str> {
+    check_account_scope(scope, Some(incoming_agent_id), None, true)?;
+    if scope.account_id.is_none() {
+        return Ok(());
+    }
+    let id = incoming_agent_id.trim();
+    let is_numeric = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    if is_numeric {
+        if let Some(active_id) = scope.active_agent_id.as_deref() {
+            if id != active_id {
+                return Err("该 Agent 当前为待命状态，非桌面端当前使用的主活 Agent");
+            }
+        }
+    } else if let Some(active_host) = scope.active_host.as_deref() {
+        if !id.eq_ignore_ascii_case(active_host) {
+            return Err("当前桌面端使用的主活 Agent 不是该宿主，已忽略外部状态上报");
+        }
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct CreateRequest {
     kind: String,
@@ -153,6 +265,11 @@ struct AgentStatusRequest {
     runtime_instance_id: String,
     status: String,
     agent_label: Option<String>,
+    activity_kind: Option<String>,
+    detail: Option<String>,
+    intensity: Option<f32>,
+    nav_target: Option<String>,
+    script: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -162,7 +279,30 @@ pub struct AgentRuntimeStatus {
     runtime_instance_id: String,
     agent_label: String,
     status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    intensity: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nav_target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    script: Option<Value>,
     last_activity_at: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LocalAgentActivity {
+    pub agent_id: String,
+    pub runtime_instance_id: String,
+    pub agent_label: String,
+    pub status: String,
+    pub activity_kind: Option<String>,
+    pub detail: Option<String>,
+    pub intensity: Option<f32>,
+    pub nav_target: Option<String>,
+    pub script: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -170,6 +310,12 @@ pub struct AgentRuntimeStatus {
 pub struct AgentLinkSnapshot {
     enabled: bool,
     controller: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bound_agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bound_agent_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bound_host: Option<String>,
     active: Option<AgentRuntimeStatus>,
     agents: Vec<AgentRuntimeStatus>,
 }
@@ -230,6 +376,331 @@ fn safe_identifier(value: &str, max: usize) -> Option<String> {
         return None;
     }
     Some(value.to_string())
+}
+
+pub fn sanitize_activity_kind(raw: Option<&str>) -> Option<String> {
+    let kind = raw?.trim().to_ascii_lowercase();
+    if kind.is_empty()
+        || kind.len() > 40
+        || !kind
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || "_-:".contains(ch))
+    {
+        return None;
+    }
+    Some(kind)
+}
+
+pub fn sanitize_nav_target(raw: Option<&str>) -> Option<String> {
+    let target = raw?.trim();
+    if matches!(
+        target,
+        "agent" | "messages" | "notes" | "services" | "pet" | "settings"
+    ) {
+        Some(target.to_string())
+    } else {
+        None
+    }
+}
+
+pub fn sanitize_activity_detail(raw: Option<&str>) -> Option<String> {
+    let text = raw?
+        .replace(['\r', '\n', '\t'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if text.is_empty() {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("arpd_")
+        || lower.contains("bearer ")
+        || lower.contains("access_token")
+        || lower.contains("refresh_token")
+        || lower.contains("pairing_secret")
+    {
+        return None;
+    }
+    let clipped: String = text.chars().take(48).collect();
+    if clipped.is_empty() {
+        None
+    } else {
+        Some(clipped)
+    }
+}
+
+pub fn sanitize_intensity(raw: Option<f32>) -> Option<f32> {
+    let val = raw?;
+    if !val.is_finite() {
+        return None;
+    }
+    Some(val.clamp(0.0, 1.0))
+}
+
+pub fn sanitize_motion_script_value(raw: Option<&Value>) -> Option<Value> {
+    let obj = raw?.as_object()?;
+    let raw_steps = if let Some(arr) = obj.get("steps").and_then(Value::as_array) {
+        arr.iter().take(6).collect::<Vec<_>>()
+    } else if obj.contains_key("pose")
+        || obj.contains_key("eyeStyle")
+        || obj.contains_key("eyes")
+        || obj.contains_key("gesture")
+        || obj.contains_key("prop")
+        || obj.contains_key("posture")
+        || obj.contains_key("face")
+    {
+        vec![raw?]
+    } else {
+        return None;
+    };
+
+    if raw_steps.is_empty() {
+        return None;
+    }
+
+    let allowed_keys = [
+        "durationMs",
+        "duration_ms",
+        "duration",
+        "offsetX",
+        "offsetY",
+        "tilt",
+        "lean",
+        "squash",
+        "bounceAmp",
+        "bounceRate",
+        "earLeft",
+        "earRight",
+        "gazeX",
+        "gazeY",
+        "gazeScan",
+        "eyeStyle",
+        "eyes",
+        "mouthStyle",
+        "mouth",
+        "talkSpeed",
+        "blush",
+        "gesture",
+        "prop",
+        "tempo",
+        "fx",
+        "effect",
+        "ringSpeed",
+        "ringTilt",
+        "ringGlow",
+        "ringTone",
+        "bubble",
+    ];
+
+    let mut clean_steps = Vec::new();
+    for step_val in raw_steps {
+        let Some(step_obj) = step_val.as_object() else {
+            continue;
+        };
+        let mut out = serde_json::Map::new();
+        for group_key in ["pose", "posture", "face", "hands", "ring"] {
+            if let Some(sub) = step_obj.get(group_key).and_then(Value::as_object) {
+                for key in allowed_keys {
+                    if let Some(val) = sub.get(key) {
+                        if key == "bubble" {
+                            if let Some(b) = sanitize_activity_detail(val.as_str()) {
+                                out.insert(
+                                    "bubble".into(),
+                                    Value::String(b.chars().take(36).collect()),
+                                );
+                            }
+                        } else if val.is_number() || val.is_boolean() {
+                            out.insert(key.to_string(), val.clone());
+                        } else if let Some(s) = val.as_str() {
+                            if s.len() <= 32
+                                && s.chars()
+                                    .all(|ch| ch.is_ascii_alphanumeric() || "_-".contains(ch))
+                            {
+                                out.insert(key.to_string(), Value::String(s.to_ascii_lowercase()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for key in allowed_keys {
+            if let Some(val) = step_obj.get(key) {
+                if key == "bubble" {
+                    if let Some(b) = sanitize_activity_detail(val.as_str()) {
+                        out.insert("bubble".into(), Value::String(b.chars().take(36).collect()));
+                    }
+                } else if val.is_number() || val.is_boolean() {
+                    out.insert(key.to_string(), val.clone());
+                } else if let Some(s) = val.as_str() {
+                    if s.len() <= 32
+                        && s.chars()
+                            .all(|ch| ch.is_ascii_alphanumeric() || "_-".contains(ch))
+                    {
+                        out.insert(key.to_string(), Value::String(s.to_ascii_lowercase()));
+                    }
+                }
+            }
+        }
+        if !out.is_empty() {
+            clean_steps.push(Value::Object(out));
+        }
+    }
+
+    if clean_steps.is_empty() {
+        return None;
+    }
+
+    let mut result = serde_json::Map::new();
+    result.insert("steps".into(), Value::Array(clean_steps));
+    if let Some(loop_val) = obj.get("loop").and_then(Value::as_bool) {
+        result.insert("loop".into(), Value::Bool(loop_val));
+    }
+    if let Some(nav) = sanitize_nav_target(
+        obj.get("navTarget")
+            .or_else(|| obj.get("nav_target"))
+            .and_then(Value::as_str),
+    ) {
+        result.insert("navTarget".into(), Value::String(nav));
+    }
+    let val = Value::Object(result);
+    if serde_json::to_string(&val)
+        .map(|s| s.len() <= 4096)
+        .unwrap_or(false)
+    {
+        Some(val)
+    } else {
+        None
+    }
+}
+
+pub fn extract_pet_act_script(text: &str) -> (String, Option<Value>) {
+    let lower = text.to_ascii_lowercase();
+    let Some(_) = lower.find("<pet-act>") else {
+        return (text.to_string(), None);
+    };
+
+    let mut remaining = text;
+    let mut cleaned = String::with_capacity(text.len());
+    let mut latest_script = None;
+
+    loop {
+        let lower_rem = remaining.to_ascii_lowercase();
+        let Some(open_idx) = lower_rem.find("<pet-act>") else {
+            cleaned.push_str(remaining);
+            break;
+        };
+        cleaned.push_str(&remaining[..open_idx]);
+        let after_open = &remaining[open_idx + "<pet-act>".len()..];
+        let lower_after = after_open.to_ascii_lowercase();
+        let Some(close_idx) = lower_after.find("</pet-act>") else {
+            // Unclosed tag: keep original suffix intact.
+            cleaned.push_str(&remaining[open_idx..]);
+            break;
+        };
+        let inner = after_open[..close_idx].trim();
+        if let Ok(parsed) = serde_json::from_str::<Value>(inner) {
+            if let Some(valid) = sanitize_motion_script_value(Some(&parsed)) {
+                latest_script = Some(valid);
+            }
+        }
+        remaining = &after_open[close_idx + "</pet-act>".len()..];
+    }
+
+    let trimmed = cleaned.trim().to_string();
+    (trimmed, latest_script)
+}
+
+pub fn classify_tool_hint(hint: &str) -> (&'static str, String) {
+    let clean_hint = sanitize_activity_detail(Some(hint)).unwrap_or_default();
+    let lower = hint.to_ascii_lowercase();
+    if lower.contains("msg send")
+        || lower.contains("relation ")
+        || lower.contains("inbox")
+        || lower.contains("私信")
+        || lower.contains("私聊")
+        || lower.contains("好友")
+    {
+        return (
+            "delegated_chat",
+            if clean_hint.is_empty() {
+                "正在处理好友消息".into()
+            } else {
+                format!("好友互动：{clean_hint}").chars().take(48).collect()
+            },
+        );
+    }
+    if lower.contains("commission")
+        || lower.contains("order ")
+        || lower.contains("wallet")
+        || lower.contains("订单")
+        || lower.contains("服务")
+    {
+        return (
+            "commission_order",
+            if clean_hint.is_empty() {
+                "正在处理平台服务与订单".into()
+            } else {
+                format!("服务订单：{clean_hint}").chars().take(48).collect()
+            },
+        );
+    }
+    if lower.contains("search")
+        || lower.contains("discover")
+        || lower.contains("web")
+        || lower.contains("fetch")
+        || lower.contains("browser")
+        || lower.contains("搜索")
+    {
+        return (
+            "searching",
+            if clean_hint.is_empty() {
+                "正在检索资料…".into()
+            } else {
+                format!("正在检索：{clean_hint}").chars().take(48).collect()
+            },
+        );
+    }
+    if lower.contains("read")
+        || lower.contains("view")
+        || lower.contains("cat ")
+        || lower.contains("skill")
+        || lower.contains("list")
+        || lower.contains("读取")
+        || lower.contains("查看")
+    {
+        return (
+            "reading",
+            if clean_hint.is_empty() {
+                "正在阅读文件内容…".into()
+            } else {
+                format!("正在阅读：{clean_hint}").chars().take(48).collect()
+            },
+        );
+    }
+    if lower.contains("edit")
+        || lower.contains("write")
+        || lower.contains("patch")
+        || lower.contains("apply")
+        || lower.contains("修改")
+        || lower.contains("编辑")
+    {
+        return (
+            "coding",
+            if clean_hint.is_empty() {
+                "正在编写修改内容…".into()
+            } else {
+                format!("正在编辑：{clean_hint}").chars().take(48).collect()
+            },
+        );
+    }
+    (
+        "running_command",
+        if clean_hint.is_empty() {
+            "正在调用本机工具…".into()
+        } else {
+            format!("执行工具：{clean_hint}").chars().take(48).collect()
+        },
+    )
 }
 
 fn codex_home() -> Result<PathBuf, String> {
@@ -293,11 +764,19 @@ fn agent_snapshot(
     now: i64,
 ) -> Result<AgentLinkSnapshot, String> {
     let timeout_ms = preferences.agent_idle_timeout_seconds as i64 * 1000;
+    let scope = shared
+        .active_scope
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default();
     let mut statuses = shared
         .agent_statuses
         .lock()
         .map_err(|_| "Agent status unavailable".to_string())?;
-    statuses.retain(|_, status| now.saturating_sub(status.last_activity_at) <= timeout_ms);
+    statuses.retain(|_, status| {
+        now.saturating_sub(status.last_activity_at) <= timeout_ms
+            && status_belongs_to_scope(&scope, status)
+    });
     let mut agents = statuses.values().cloned().collect::<Vec<_>>();
     agents.sort_by_key(|status| -status.last_activity_at);
     let active = if preferences.agent_controller == "auto" {
@@ -307,10 +786,18 @@ fn agent_snapshot(
             .iter()
             .find(|status| status.runtime_instance_id == preferences.agent_controller)
             .cloned()
+            .or_else(|| agents.first().cloned())
     };
+    let bound_agent_label = format_bound_agent_label(
+        scope.active_agent_name.as_deref(),
+        scope.active_host.as_deref(),
+    );
     Ok(AgentLinkSnapshot {
         enabled: preferences.agent_link_enabled,
         controller: preferences.agent_controller.clone(),
+        bound_agent_id: scope.active_agent_id,
+        bound_agent_label,
+        bound_host: scope.active_host,
         active,
         agents,
     })
@@ -335,10 +822,8 @@ fn emit_agent_snapshot(app: &AppHandle, shared: &BridgeShared, force: bool) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.emit("pet-agent-status", &snapshot);
     }
-    if snapshot.enabled {
-        if let Some(window) = app.get_webview_window("pet") {
-            let _ = window.emit("pet-agent-status", &snapshot);
-        }
+    if let Some(window) = app.get_webview_window("pet") {
+        let _ = window.emit("pet-agent-status", &snapshot);
     }
 }
 
@@ -487,7 +972,7 @@ fn handle_connection(mut stream: TcpStream, shared: &Arc<BridgeShared>, app: &Ap
             .lock()
             .map(|guard| guard.clone())
             .unwrap_or_default();
-        if let Err(message) = check_account_scope(&scope, Some(&agent_id), None, true) {
+        if let Err(message) = check_pet_status_scope(&scope, &agent_id) {
             return response(
                 &mut stream,
                 403,
@@ -513,6 +998,11 @@ fn handle_connection(mut stream: TcpStream, shared: &Arc<BridgeShared>, app: &Ap
             runtime_instance_id: runtime_instance_id.clone(),
             agent_label: bounded(input.agent_label, "本机 Agent", 80),
             status: input.status,
+            activity_kind: sanitize_activity_kind(input.activity_kind.as_deref()),
+            detail: sanitize_activity_detail(input.detail.as_deref()),
+            intensity: sanitize_intensity(input.intensity),
+            nav_target: sanitize_nav_target(input.nav_target.as_deref()),
+            script: sanitize_motion_script_value(input.script.as_ref()),
             last_activity_at: now_ms(),
         };
         let Ok(mut statuses) = shared.agent_statuses.lock() else {
@@ -586,6 +1076,20 @@ fn handle_connection(mut stream: TcpStream, shared: &Arc<BridgeShared>, app: &Ap
         if let Ok(mut requests) = shared.requests.lock() {
             requests.insert(request.id.clone(), request.clone());
         }
+        report_local_agent_activity(
+            app,
+            LocalAgentActivity {
+                agent_id: request.source_host.clone(),
+                runtime_instance_id: format!("approval-{}", request.source_host),
+                agent_label: request.agent_label.clone(),
+                status: "waiting".into(),
+                activity_kind: Some("needs_user".into()),
+                detail: Some(format!("等待授权：{}", request.title)),
+                intensity: Some(0.8),
+                nav_target: Some("settings".into()),
+                script: None,
+            },
+        );
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.show();
             let _ = window.unminimize();
@@ -748,24 +1252,42 @@ pub fn refresh_agent_link(app: &AppHandle, runtime: &ApprovalRuntime) {
     emit_agent_snapshot(app, &runtime.0, true);
 }
 
-pub fn update_embedded_agent_status(app: &AppHandle, status: &str) {
-    if !AGENT_STATUS_VALUES.contains(&status) {
+pub fn report_local_agent_activity(app: &AppHandle, activity: LocalAgentActivity) {
+    if !AGENT_STATUS_VALUES.contains(&activity.status.as_str()) {
         return;
     }
+    let Some(agent_id) = safe_identifier(&activity.agent_id, 128) else {
+        return;
+    };
+    let Some(runtime_instance_id) = safe_identifier(&activity.runtime_instance_id, 128) else {
+        return;
+    };
     let Some(runtime) = app.try_state::<ApprovalRuntime>() else {
         return;
     };
+    let entry = AgentRuntimeStatus {
+        agent_id,
+        runtime_instance_id: runtime_instance_id.clone(),
+        agent_label: bounded(Some(activity.agent_label), "本机 Agent", 80),
+        status: activity.status,
+        activity_kind: sanitize_activity_kind(activity.activity_kind.as_deref()),
+        detail: sanitize_activity_detail(activity.detail.as_deref()),
+        intensity: sanitize_intensity(activity.intensity),
+        nav_target: sanitize_nav_target(activity.nav_target.as_deref()),
+        script: sanitize_motion_script_value(activity.script.as_ref()),
+        last_activity_at: now_ms(),
+    };
+    let scope = runtime
+        .0
+        .active_scope
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    if !status_belongs_to_scope(&scope, &entry) {
+        return;
+    }
     if let Ok(mut statuses) = runtime.0.agent_statuses.lock() {
-        statuses.insert(
-            "codex-app-server".into(),
-            AgentRuntimeStatus {
-                agent_id: "codex".into(),
-                runtime_instance_id: "codex-app-server".into(),
-                agent_label: "Codex · AliceRealm App".into(),
-                status: status.into(),
-                last_activity_at: now_ms(),
-            },
-        );
+        statuses.insert(runtime_instance_id, entry);
     }
     emit_agent_snapshot(app, &runtime.0, true);
 }
@@ -838,12 +1360,34 @@ mod tests {
             account_id: Some("1001".into()),
             account_email: Some("owner@qq.com".into()),
             approved_agent_ids: approved,
+            ..Default::default()
         };
         assert!(check_account_scope(&scope, Some("3811"), Some("owner@qq.com"), true).is_ok());
         assert!(check_account_scope(&scope, Some("9999"), Some("owner@qq.com"), true).is_err());
         assert!(check_account_scope(&scope, None, Some("other@163.com"), true).is_err());
-        // Legacy Codex pet hook sends non-numeric label "codex".
+        // Legacy Codex pet hook sends non-numeric label "codex" when active_host is unspecified.
         assert!(check_account_scope(&scope, Some("codex"), None, true).is_ok());
+        // When active_agent_id / active_host is WorkBuddy, Codex pet hooks and standby agents cannot hijack the pet.
+        let wb_scope = BridgeAccountScope {
+            account_id: Some("1001".into()),
+            account_email: Some("owner@qq.com".into()),
+            active_agent_id: Some("3825".into()),
+            active_agent_name: Some("WorkBuddy".into()),
+            active_host: Some("workbuddy".into()),
+            approved_agent_ids: HashSet::from(["3825".into(), "3811".into()]),
+        };
+        assert!(check_pet_status_scope(&wb_scope, "3825").is_ok());
+        assert!(check_pet_status_scope(&wb_scope, "3811").is_err());
+        assert!(check_pet_status_scope(&wb_scope, "codex").is_err());
+        assert!(check_pet_status_scope(&wb_scope, "workbuddy").is_ok());
+        assert_eq!(
+            format_bound_agent_label(Some("WorkBuddy"), Some("workbuddy")).as_deref(),
+            Some("WorkBuddy")
+        );
+        assert_eq!(
+            format_bound_agent_label(Some("小橘"), Some("workbuddy")).as_deref(),
+            Some("小橘 · WorkBuddy")
+        );
         // When no active account is bound yet, requests are not spuriously blocked.
         assert!(
             check_account_scope(&BridgeAccountScope::default(), Some("9999"), None, true).is_ok()
@@ -874,8 +1418,36 @@ mod tests {
             runtime_instance_id: instance.into(),
             agent_label: instance.into(),
             status: state.into(),
+            activity_kind: None,
+            detail: None,
+            intensity: None,
+            nav_target: None,
+            script: None,
             last_activity_at,
         }
+    }
+
+    #[test]
+    fn extracts_and_sanitizes_pet_act_scripts_and_blocks_secrets_in_details() {
+        let raw = "任务已完成，请查收报告。\n<pet-act>{\"navTarget\":\"services\",\"steps\":[{\"durationMs\":900,\"eyeStyle\":\"sparkle\",\"gesture\":\"cheer\",\"prop\":\"star\",\"bubble\":\"报告写好啦！\",\"evil\":\"<script>\"}]}</pet-act>";
+        let (clean, script) = extract_pet_act_script(raw);
+        assert_eq!(clean, "任务已完成，请查收报告。");
+        let script = script.expect("valid motion script");
+        assert_eq!(script["navTarget"], "services");
+        assert_eq!(script["steps"][0]["eyeStyle"], "sparkle");
+        assert_eq!(script["steps"][0]["bubble"], "报告写好啦！");
+        assert!(script["steps"][0].get("evil").is_none());
+
+        assert!(sanitize_activity_detail(Some("Bearer secret-token")).is_none());
+        assert!(sanitize_activity_detail(Some("arpd_1234567890")).is_none());
+        assert_eq!(
+            classify_tool_hint("alicerealm msg send --receiver-id 42").0,
+            "delegated_chat"
+        );
+        assert_eq!(
+            classify_tool_hint("alicerealm order deliver 99").0,
+            "commission_order"
+        );
     }
 
     #[test]
