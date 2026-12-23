@@ -1386,7 +1386,11 @@ async fn pet_gallery(
         "withdraw" => runtime.client.delete(url),
         _ => return Err("未知集市操作".into()),
     };
-    let response = request.bearer_auth(token).send().await.map_err(|_| "集市连接失败")?;
+    let response = request
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|_| "集市连接失败")?;
     if !response.status().is_success() {
         return Err(format!("集市请求失败 ({})", response.status()));
     }
