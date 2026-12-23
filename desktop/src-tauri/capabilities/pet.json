@@ -8,6 +8,7 @@
     "core:default",
     "core:window:allow-start-dragging",
     "core:event:allow-listen",
+    "allow-pet-gallery",
     "allow-ack-pet-interaction",
     "allow-confirm-pet-action",
     "allow-cancel-pet-action",

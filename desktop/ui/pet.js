@@ -30,6 +30,51 @@ const confirmAction = document.querySelector('#pet-action-confirm');
 const cancelAction = document.querySelector('#pet-action-cancel');
 const sprite = document.querySelector('#pet-sprite');
 
+const worldFrame = document.querySelector('#world3d');
+const dimension = document.querySelector('[data-pet-menu="dimension"]');
+const moveHandle = document.querySelector('#move3d');
+let bridge = null;
+let latestPose;
+let latestBeat = null;
+function changeDepth(enabled) {
+  if (enabled && !worldFrame.src) {
+    worldFrame.src = 'stage.html';
+    return;
+  }
+  bridge = enabled ? worldFrame.contentWindow.petBridge : null;
+  document.documentElement.toggleAttribute('data-depth', !!bridge);
+  worldFrame.hidden = moveHandle.hidden = !bridge;
+  dimension.textContent = bridge ? '切换到二维桌宠' : '切换到 3D 橘子猫';
+  localStorage.setItem('pet3d.enabled', String(!!bridge));
+  if (bridge) {
+    bridge.settings(preferences);
+    bridge.pose(latestPose, renderer.state);
+    if (latestBeat) bridge.pair(latestBeat);
+    renderer.rig.stop();
+  } else {
+    worldFrame.removeAttribute('src');
+    renderer.setState(renderer.state, renderer.agent);
+  }
+}
+worldFrame.addEventListener('load', () => {
+  if (!worldFrame.hasAttribute('src')) return;
+  const win = worldFrame.contentWindow;
+  if (!win.petBridge) {
+    changeDepth(false);
+    status.textContent = '无法启动三维渲染，已保留二维模式';
+    status.classList.add('visible');
+    return;
+  }
+  win.marketRequest = (action, design) => invoke('pet_gallery', { action, design });
+  win.document.querySelector('#online').hidden = false;
+  win.document.querySelector('#notice').textContent = '免费分享 · 每个账号一个公开作品';
+  win.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    contextMenu.hidden = !contextMenu.hidden;
+  });
+  win.addEventListener('pointerdown', closeContextMenu);
+  changeDepth(true);
+});
 let preferences = null;
 let activeNavTarget = '';
 let clickSequenceIndex = 0;
@@ -125,6 +170,12 @@ const duetStage = new PetDuetStage(duetCanvas, {
   height: 210,
   scale: 0.94,
   onBeatMeta: (meta) => {
+    latestBeat = meta.active ? {
+      beat: duetStage.beats[meta.beatIndex], event: current?.interaction?.eventType,
+      visit: current?.kind === 'visit', id: duetStage.guestThemeId,
+      message: meta.guestBubble,
+    } : null;
+    bridge?.pair(latestBeat);
     if (duetHostName) duetHostName.textContent = meta.hostName || currentHostLabel;
     if (duetGuestName) duetGuestName.textContent = meta.guestName || '好友 Agent';
     if (duetHostBubble) {
@@ -223,6 +274,8 @@ const renderer = new PetRenderer(document.documentElement, pet, sprite, {
   canvas,
   canvasSize: 200,
   onStepMeta: (_pose, meta) => {
+    latestPose = _pose;
+    if (bridge && !renderer.sequencer.activeScript?.idle) bridge.pose(_pose, renderer.state);
     if (meta?.bubble && !preferences?.agentDoNotDisturb) {
       status.textContent = meta.bubble;
       status.classList.add('visible');
@@ -239,6 +292,8 @@ duetStage.setMotionPreferences({ animationSpeed: preferences.animationSpeed, mot
 
 async function refreshPreferences(value) {
   preferences = renderer.setPreferences(value ?? await invoke('get_desktop_pet_preferences'));
+  bridge?.settings(preferences);
+  if (bridge) renderer.rig.stop();
   duetStage.setHostTheme(preferences.petId);
   duetStage.setMotionPreferences({ animationSpeed: preferences.animationSpeed, motion: preferences.motion });
 }
@@ -249,6 +304,7 @@ const machine = new PetStateMachine((view) => {
     currentHostLabel = view.status.split('·')[0].trim() || currentHostLabel;
   }
   renderer.setView(view);
+  if (bridge) renderer.rig.stop();
   status.textContent = view.status;
   symbol.textContent = view.symbol;
   activeNavTarget = view.navTarget || '';
@@ -436,7 +492,9 @@ for (const item of contextMenu.querySelectorAll('[data-pet-menu]')) {
     const action = item.dataset.petMenu;
     closeContextMenu();
     try {
-      if (action === 'agent' || action === 'messages' || action === 'pet') {
+      if (action === 'dimension') {
+        changeDepth(!bridge);
+      } else if (action === 'agent' || action === 'messages' || action === 'pet') {
         await invoke('pet_open_shell_module', { module: action });
       } else if (action === 'play') {
         if (activeDuetMode === 'duet') duetStage.exitDuet();
@@ -481,6 +539,7 @@ window.addEventListener('beforeunload', () => {
 }, { once: true });
 
 await refreshPreferences();
+if (localStorage.getItem('pet3d.enabled') === 'true') changeDepth(true);
 try {
   const petStatus = await invoke('desktop_pet_status');
   machine.setConnected(petStatus?.connection_state === 'connected');

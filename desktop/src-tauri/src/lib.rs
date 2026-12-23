@@ -1367,6 +1367,37 @@ fn start_message_realtime(app: AppHandle, token: String) {
 }
 
 #[tauri::command]
+async fn pet_gallery(
+    runtime: State<'_, PetRuntime>,
+    action: String,
+    design: Option<Value>,
+) -> Result<Value, String> {
+    let token = load_device_token().ok_or("请先连接桌宠设备")?;
+    let url = format!("{API_ORIGIN}/api/v2/pet/gallery");
+    let request = match action.as_str() {
+        "list" => runtime.client.get(url),
+        "publish" => {
+            let value = design.ok_or("请选择作品")?;
+            if !value.is_object() || value.to_string().len() > 1024 {
+                return Err("作品格式无效".into());
+            }
+            runtime.client.post(url).json(&value)
+        }
+        "withdraw" => runtime.client.delete(url),
+        _ => return Err("未知集市操作".into()),
+    };
+    let response = request.bearer_auth(token).send().await.map_err(|_| "集市连接失败")?;
+    if !response.status().is_success() {
+        return Err(format!("集市请求失败 ({})", response.status()));
+    }
+    let mut result: Value = response.json().await.map_err(|_| "集市数据无效")?;
+    if !result["data"].is_array() {
+        return Err("集市数据无效".into());
+    }
+    Ok(result["data"].take())
+}
+
+#[tauri::command]
 async fn ack_pet_interaction(
     app: AppHandle,
     runtime: State<'_, PetRuntime>,
@@ -2040,6 +2071,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            pet_gallery,
             ack_pet_interaction,
             confirm_pet_action,
             cancel_pet_action,

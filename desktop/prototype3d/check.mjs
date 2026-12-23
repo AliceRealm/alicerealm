@@ -24,7 +24,7 @@ try{
   }
   await page.click('#reset');
   await page.click('#ball');
-  await page.mouse.move(961,171);await page.mouse.down();
+  await page.mouse.move(922,171);await page.mouse.down();
   await page.mouse.move(235,252,{steps:3});
   assert.equal(await page.locator('canvas').getAttribute('data-held'),'ball');
   await shot('play');
@@ -34,6 +34,35 @@ try{
   await page.mouse.dblclick(900,400);await mode('run');
   await page.click('#reset');
   await page.setViewportSize({width:390,height:800});await shot('mobile');
+  await page.setViewportSize({width:1080,height:800});
+  await page.click('#closet');
+  await page.selectOption('#hat','berry');
+  await page.selectOption('#outfit','ocean');
+  await page.click('#export');
+  const design=await page.inputValue('#code');
+  assert.equal(JSON.parse(design).hat,'berry');
+  await page.fill('#code','{}');
+  await page.click('#import');
+  assert.match(await page.textContent('#notice'),/无效/);
+  await page.setInputFiles('#obj','mini-robot.obj');
+  await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('本次会话'));
+  await page.click('#close');await shot('robot');
+  await page.click('#closet');
+  await page.locator('summary').click();
+  await page.click('#restore');
+  await page.click('#close');
+  await page.click('#room');await shot('cottage');
+  await page.reload();
+  await page.waitForSelector('[data-mode]');
+  assert.equal(await page.inputValue('#hat'),'berry');
+  await page.click('#room');
+  for(const activity of ['hug','share','collab','chase','visit']){
+    await page.click('#social');await page.click('[data-act="'+activity+'"]');
+    await mode(activity);
+    if(activity==='share'||activity==='hug')await shot(activity);
+  }
+  await page.click('#jobs');await page.click('#demo');
+  for(const activity of ['think','read','work','ask','done'])await mode(activity);
   assert.deepEqual(errors,[]);
   console.log('3D interactions passed');
 } finally {await browser.close()}

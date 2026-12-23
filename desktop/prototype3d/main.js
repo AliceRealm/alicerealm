@@ -1,3 +1,7 @@
+import {modelPicker} from './model.js';
+import {studio} from './studio.js';
+import {life} from './life.js';
+import {direct,interpret,isPair,socialAction} from './director.js';
 import * as T from 'three';
 import {createCat,createToys} from './cat.js';
 
@@ -6,6 +10,12 @@ const canvas=$('world');
 const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true});
 const scene=new T.Scene(),camera=new T.OrthographicCamera(-6,6,4,-4,.1,70);
 const cat=createCat(scene),toys=createToys(scene);
+const keepModel=modelPicker(cat,text=>$('notice').textContent=text);
+const world=studio(scene,cat),directFrame=direct(world,cat,scene);
+let started=0,plan=[],ambient='idle',livePair=false,reduced=false,speed=1,muted=false;
+let mind;
+const embedded=window.parent!==window;
+document.documentElement.classList.toggle('compact',embedded);
 scene.add(new T.HemisphereLight(0xfffaf2,0xffdbcd,1.86));
 for(const [x,y,z,power,color] of [[-4,7,4,2.1,0xfff3e3],[3,3,-5,2.55,0xfff9dc],[4,2,4,.58,0xdcfaff]]){
   const light=new T.DirectionalLight(color,power);
@@ -29,10 +39,13 @@ let unit,limit,floor,now=0,x=0,y=0,vx=0,vy=0,land=0,turn=0,walk=0;
 let mode='idle',until=0,target=0,next=5,blink=2,eyeClose=0,lean=0;
 let heldToy=null, catches=0, jump=0, pawSide=1;
 let grab=null,mouse=null,zone='',earSide=0,strokeTime=0,hideAt=0,emitAt=0;
-const labels={idle:'自在发呆',walk:'散散步',run:'来找你啦',nap:'正在打盹',pet:'好舒服呀',
+const labels={read:'查阅资料',work:'正在工作',think:'思考中',done:'完成啦',ask:'等待确认',visit:'好友陪伴',chase:'你追我赶',hug:'抱一抱',share:'分享礼物',collab:'一起工作',five:'击掌',jump:'跳一跳',idle:'自在发呆',walk:'散散步',run:'来找你啦',nap:'正在打盹',pet:'好舒服呀',
   ear:'耳朵痒痒',paw:'击个掌吧',hold:'被提起来啦',air:'腾空中',ball:'追小球',fish:'开饭啦',eat:'嚼嚼嚼',stretch:'伸个懒腰',tail:'尾巴被发现啦',spin:'转个身'};
 function state(name,seconds=0) {
-  mode=name;until=now+seconds;
+  const wasPair=isPair(mode);
+  mode=name;started=now;until=now+seconds;
+  if(wasPair!==isPair(mode)){x=target=0;resize();}
+  if(['eat','pet','paw'].includes(mode))mind?.reward(now,mode);
   heldToy=null;
   canvas.removeAttribute('data-held');
   $('hint').textContent=['ball','fish'].includes(name)
@@ -50,9 +63,11 @@ function state(name,seconds=0) {
   $('bubble').hidden=true;
 }
 function say(text,duration=1.65) {
+  if(muted)return;
   $('bubble').textContent=text;$('bubble').hidden=false;hideAt=now+duration;
 }
 function effect(symbol='♥') {
+  if(reduced||muted)return;
   const el=document.createElement('i');
   el.textContent=symbol;
   el.style.left=clamp(innerWidth/2+(x+.6+Math.random()*.64)*unit,10,innerWidth-35)+'px';
@@ -61,9 +76,9 @@ function effect(symbol='♥') {
 }
 function resize(){
   floor=innerHeight*.742;
-  unit=Math.min(innerHeight*.152,innerWidth*.233);
+  unit=Math.min(innerHeight*(world.room.visible?.122:.152),innerWidth/(world.room.visible?9.45:isPair(mode)?8.35:4.29));
   const half=innerWidth/(2*unit);
-  limit=Math.max(.45,half-1.65);
+  limit=Math.min(world.room.visible?2.66:Infinity,Math.max(.32,half-1.95));
   camera.left=-half;camera.right=half;
   camera.top=floor/unit;camera.bottom=(floor-innerHeight)/unit;
   camera.position.set(0,2.7,20);camera.lookAt(0,0,0);camera.updateProjectionMatrix();
@@ -82,7 +97,7 @@ function hit(e){
   return node?.userData.zone||'';
 }
 function pet(){
-  state('pet',2.2);say('呼噜呼噜…');effect();eyeClose=now+2;
+  state('pet',2.2);say(mind.memory.bond>=20?'最喜欢你了！':'呼噜呼噜…');effect();eyeClose=now+2;
 }
 function interact(part){
   if(part==='head')return pet();
@@ -92,7 +107,14 @@ function interact(part){
 }
 canvas.addEventListener('pointerdown',e=>{
   if(e.button!==0||!e.isPrimary)return;
+  if(livePair)return;
+  plan=[];
   zone=hit(e);
+  if(!zone){
+    const item=world.furniture(ray);
+    if(item==='read'||item==='nap'){perform(item);return;}
+    if(item==='run'){target=clamp((e.clientX-innerWidth/2)/unit,-limit,limit);state('run');return;}
+  }
   if(mode==='ball'||mode==='fish'){
     const toy=toys[mode];
     const dx=(e.clientX-innerWidth/2)/unit-bx,dy=(floor-e.clientY)/unit-by+.15;
@@ -150,7 +172,7 @@ function release(e){
 }
 for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,release);
 canvas.addEventListener('dblclick',e=>{
-  if(hit(e))return;
+  if(livePair||hit(e))return;
   target=clamp((e.clientX-innerWidth/2)/unit,-limit,limit);state('run');
 });
 $('pet').onclick=pet;
@@ -164,20 +186,58 @@ function toy(kind){
   catches=0;releaseAt=now+1.35;
   say('拖着它逗我玩吧！',1.4);
   const sign=x>0?-1:1;
-  bx=sign*Math.min(limit+.65,3.75);by=3.65;bvx=-sign*.95;bvy=0;
+  bx =sign*Math.min(limit+.65,3.75);by=3.65;bvx=-sign*.95;bvy=0;
 }
 $('ball').onclick=()=>toy('ball');$('fish').onclick=()=>toy('fish');
 
+function perform(action){
+  if(livePair){say('请先结束好友互动');return;}
+  plan=[];
+  if(action==='demo'){
+    plan=['read','work','ask','done'];
+    action='think';
+  }
+  if(action==='nap')return state('nap');
+  if(isPair(action))world.guestPaint('#99cbed');
+  if(action==='jump'){vy=6;state('air');return;}
+  if(['read','work','ask','think','done'].includes(action)){state(action,2.6);say(labels[action]);return;}
+  state(action,isPair(action)?(action==='visit'?300:7):1.55);
+}
+mind=life(world,perform);
+window.petBridge={
+  settings(p){reduced=p.motion==='reduced';speed=p.animationSpeed||1;muted=!!p.agentDoNotDisturb;},
+  pose(pose,status){
+    ambient=interpret(pose,status);
+    if(livePair||grab||heldToy)return;
+    if(ambient==='idle'&&['nap','visit','hug','chase','share','collab','air','eat','ball','fish'].includes(mode))return;
+    plan=[];
+    state(ambient,['done','paw'].includes(ambient)?2:0);
+  },
+  pair(data){
+    livePair=!!data;
+    plan=[];
+    if(!data){state(ambient,ambient==='done'?2:0);return;}
+    world.guestPaint({'ginger-cat':'#ffa04c','mint-bunny':'#a8dec9','realm-night':'#495eae'}[data.id]||'#99cbed');
+    const action=data.visit?'visit':socialAction(data.event,data.beat);
+    if(mode!==action)state(action);
+    if(data.message)say(data.message,2);
+  }
+};
 function step(dt){
   now+=dt;
   if(now>hideAt)$('bubble').hidden=true;
-  if(mode==='idle' && now>next){
-    if(Math.random()<.38)state('stretch',1.9);
-    else{target=(x>0?-1:1)*Math.min(limit,1.1+Math.random()*1.8);state('walk');}
+  mind.tick(now,mode);
+  if(mode==='idle'&&!reduced&&now>next&&$('panel').hidden){
+    const choice=mind.choose();
+    if(choice==='ball')toy(choice);
+    else if(choice==='walk'||choice==='run'){target=(x>0?-1:1)*Math.min(limit,1.1+Math.random()*1.8);state(choice);}
+    else if(choice==='nap')state('nap',30);
+    else perform(choice);
   }
-  if(['paw','pet','ear','tail','spin','stretch','eat'].includes(mode)&&now>=until){
+  if(until>started&&now>=until){
     if(mode==='eat')effect();
-    state('idle');
+    if(plan.length){const action=plan.shift();state(action,2.6);say(labels[action]);}
+    else state(['done','paw'].includes(ambient)?'idle':ambient);
   }
   if(mode==='air'){
     vy-=19*dt;y+=vy*dt;x+=vx*dt;
@@ -268,7 +328,8 @@ function step(dt){
     cat.legs[i].rotation.x=moving?-s*.86*sin(walk):hold?.33*sin(now*6+i):nap?-1.2:0;
   }
   cat.charm.rotation.z=.17*sin(now*4)+lean;
-  shade.position.x=x;shade.material.opacity=.85/(1+y);
+  const paired=directFrame(mode,now,now-started,x);
+  shade.position.x=paired?cat.root.position.x:x;shade.material.opacity=.85/(1+y);
   toyShade.visible=mode==='ball'||mode==='fish';
   toyShade.position.set(bx,-.13,.8);toyShade.material.opacity=.7/(1+by);
   if(nap&&now>emitAt){effect('z');emitAt=now+1.35;}
@@ -278,9 +339,12 @@ function step(dt){
 state('idle');
 let last=performance.now();
 function frame(t){
-  let dt=clamp((t-last)/1000,0,.08);last=t;
+  if(reduced&&t-last<190){requestAnimationFrame(frame);return;}
+  let dt=clamp((t-last)/1000,0,.25)*speed;last=t;
   while(dt>0){const slice=Math.min(dt,1/60);step(slice);dt-=slice;}
+  if(reduced){cat.root.rotation.z=0;cat.head.rotation.z=0;}
   cat.root.rotation.y+=turn;
+  keepModel();
   renderer.render(scene,camera);
   cat.root.rotation.y-=turn;
   requestAnimationFrame(frame);

@@ -160,6 +160,12 @@ async function installTauriMock(page) {
       get_desktop_pet_preferences: { pet_id: 'alice', size: 'medium', motion: 'full', speed: 1, agent_link_enabled: true, agent_idle_timeout_seconds: 90, completion_alerts: true, do_not_disturb: false },
     };
     window.__TAURI_E2E_CALLS__ = calls;
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener(event) {
+        callbacks.delete(eventCallbacks.get(event));
+        eventCallbacks.delete(event);
+      },
+    };
     window.__TAURI_INTERNALS__ = {
       transformCallback(callback, once = false) {
         const id = ++callbackId;
@@ -1055,4 +1061,33 @@ test('local visit acceptance survives a takeover and expires on the local clock'
   await expect(page.locator('#pet-duet-guest-name')).toHaveText('Sun');
   await page.clock.fastForward(300_000);
   await expect(page.locator('#pet-duet-stage')).toBeHidden();
+});
+
+test('3D pet window follows work and social events then returns to 2D', async ({page})=>{
+  const errors=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.setViewportSize({width:284,height:296});
+  await page.goto('/pet.html');
+  await page.locator('#pet').click({button:'right'});
+  await page.locator('[data-pet-menu="dimension"]').click();
+  const view=page.frameLocator('#world3d');
+  await expect(view.locator('#world')).toBeVisible({timeout:12000});
+  await page.evaluate(()=>window.__TAURI_E2E_EMIT__('pet-agent-status',{
+    enabled:true,active:{status:'working',activityKind:'running_command',agentLabel:'小橘'}
+  }));
+  await expect(view.locator('#state')).toHaveAttribute('data-mode','work');
+  await page.setViewportSize({width:468,height:308});
+  await page.evaluate(()=>window.__TAURI_E2E_EMIT__('pet-interaction',{type:'pet.interaction',data:{
+    event_type:'visit_accept',interaction_id:'123',sender_agent_id:'88',receiver_agent_id:'9',
+    sender_display_name:'Blue',payload:{sender_pet_id:'realm-night'}
+  }}));
+  await expect(page.getByText('结束串门')).toBeVisible({timeout:10000});
+  await expect(view.locator('#state')).toHaveAttribute('data-mode','visit');
+  await page.screenshot({path:'../build/duet3d.png'});
+  await page.getByText('结束串门').click();
+  await expect(view.locator('#state')).toHaveAttribute('data-mode','work');
+  await view.locator('#world').click({button:'right'});
+  await page.locator('[data-pet-menu="dimension"]').click();
+  await expect(page.locator('#pet')).toBeVisible();
+  expect(errors).toEqual([]);
 });

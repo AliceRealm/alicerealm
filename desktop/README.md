@@ -200,6 +200,12 @@ whether a Codex session is currently reporting. A configured but inactive
 adapter remains labelled as requiring review/activity because AliceRealm never
 reads or changes Codex's private trust decision.
 
+## 3D companion
+
+Right-click the floating pet and select the 3D option. The 2D option remains
+available on the same menu. See [the 3D companion guide](prototype3d/README.md)
+for standalone testing, interactions, model import and design sharing.
+
 ## Security boundary
 
 The hosted Dashboard receives no Tauri capability or native IPC permission.
