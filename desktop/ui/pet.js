@@ -37,7 +37,12 @@ let sceneRotateIndex = 0;
 let duetRotateIndex = 0;
 let pointerDownPos = null;
 let currentHostLabel = '我的 Agent';
-let pendingDuetInteraction = null;
+const pendingDuets = [];
+const acknowledgedDuets = new Set();
+let current = null;
+let session = null;
+let visit = null;
+let visitTimer = null;
 let activeDuetMode = 'solo';
 
 function applyStageMode(mode) {
@@ -79,7 +84,7 @@ function renderDuetQuickReply(interaction) {
     btn.textContent = opt.label;
     if (opt.primary) btn.className = 'primary';
     btn.addEventListener('click', async () => {
-      btn.disabled = true;
+      for (const button of duetQuickReply.children) button.disabled = true;
       try {
         await invoke('reply_pet_interaction', {
           receiverAgentId: interaction.senderAgentId,
@@ -88,18 +93,26 @@ function renderDuetQuickReply(interaction) {
           replyToInteractionId: interaction.interactionId || '',
           message: opt.label,
         });
+        if (opt.eventType === 'visit_accept') {
+          const accepted = { ...interaction, eventType: 'visit_accept', message: '', duetBeats: null };
+          startVisit(duetForInteraction(accepted, currentHostLabel));
+        }
+        if (current?.interaction !== interaction) return;
         duetQuickReply.hidden = true;
         if (duetHostBubble) {
           duetHostBubble.textContent = `已回应：${opt.label}`;
           duetHostBubble.hidden = false;
         }
       } catch (error) {
+        if (current?.interaction !== interaction) return;
         if (duetHostBubble) {
           duetHostBubble.textContent = String(error || '回应失败');
           duetHostBubble.hidden = false;
         }
       } finally {
-        btn.disabled = false;
+        if (current?.interaction === interaction) {
+          for (const button of duetQuickReply.children) button.disabled = false;
+        }
       }
     });
     duetQuickReply.appendChild(btn);
@@ -129,30 +142,81 @@ const duetStage = new PetDuetStage(duetCanvas, {
   },
 });
 
-function playDuetTheater(duet, { interaction = null, update = false } = {}) {
-  if (!duet) return false;
-  closeContextMenu();
-  pendingDuetInteraction = interaction;
-  applyStageMode('duet');
-  renderDuetQuickReply(interaction);
+function endVisit() {
+  clearTimeout(visitTimer);
+  visit = null;
+  if (current?.kind === 'visit') duetStage.exitDuet();
+}
 
+function startVisit(duet) {
+  clearTimeout(visitTimer);
+  visit = {
+    kind: 'visit',
+    duet: {
+      ...duet, loop: true,
+      beats: [
+        { durationMs: 6000, host: { gesture: 'read', prop: 'book', gazeY: 0.5 }, guest: { gesture: 'carry', prop: 'coffee', eyeStyle: 'happy' } },
+        { durationMs: 6000, host: { gazeX: 0.5 }, guest: { gazeX: 0.5, tilt: 6 } },
+        { durationMs: 6000, host: { gesture: 'typing', prop: 'keyboard' }, guest: { gesture: 'read', prop: 'book' } },
+      ],
+    },
+  };
+  visitTimer = setTimeout(endVisit, 5 * 60_000);
+  pumpDuets();
+}
+
+function pumpDuets() {
+  // Foreground interactions finish in order. Resume the latest background state afterwards.
+  if (current?.kind === 'scene') return;
+  const next = pendingDuets.shift() || session || visit;
+  if (!next) {
+    if (current) duetStage.exitDuet();
+    else applyStageMode('solo');
+    return;
+  }
+  if (current === next) return;
+  current = next;
+  closeContextMenu();
+  applyStageMode('duet');
+  renderDuetQuickReply(next.interaction);
+  if (next.kind === 'visit') {
+    const leave = document.createElement('button');
+    leave.textContent = '结束串门';
+    leave.addEventListener('click', endVisit, { once: true });
+    duetQuickReply.appendChild(leave);
+    duetQuickReply.hidden = false;
+  }
   const onFinish = () => {
-    const doneInteraction = pendingDuetInteraction;
-    pendingDuetInteraction = null;
-    if (duetQuickReply) duetQuickReply.hidden = true;
-    applyStageMode('solo');
-    if (doneInteraction && /^\d+$/.test(String(doneInteraction.interactionId || ''))) {
-      invoke('ack_pet_interaction', { interactionId: doneInteraction.interactionId }).catch(() => {
+    current = null;
+    if (next === session) session = null;
+    if (next === visit) {
+      clearTimeout(visitTimer);
+      visit = null;
+    }
+    duetQuickReply.hidden = true;
+    const id = next.interaction?.interactionId;
+    if (id) {
+      acknowledgedDuets.add(id);
+      if (acknowledgedDuets.size > 128) acknowledgedDuets.delete(acknowledgedDuets.values().next().value);
+      invoke('ack_pet_interaction', { interactionId: id }).catch(() => {
+        acknowledgedDuets.delete(id);
         status.textContent = '互动确认失败，连接恢复后将重新接收';
         status.classList.add('visible');
       });
     }
+    if (next.interaction?.eventType === 'visit_accept') startVisit(next.duet);
+    else pumpDuets();
   };
+  if (!duetStage.playDuet(next.duet, { onFinish })) onFinish();
+}
 
-  if (update && duetStage.active) {
-    return duetStage.updateActiveDuet(duet);
-  }
-  return duetStage.playDuet(duet, { onFinish });
+function playDuetTheater(duet, { interaction = null } = {}) {
+  if (!duet) return;
+  const id = interaction?.interactionId;
+  if (id && (acknowledgedDuets.has(id) || current?.interaction?.interactionId === id ||
+    pendingDuets.some(item => item.interaction?.interactionId === id))) return;
+  pendingDuets.push({ kind: 'scene', duet: { ...duet, loop: false, autoExit: true }, interaction });
+  pumpDuets();
 }
 
 const renderer = new PetRenderer(document.documentElement, pet, sprite, {
@@ -281,25 +345,15 @@ const unlisten = await Promise.all([
   listen('pet-duet-session', (event) => {
     const payload = event.payload;
     if (!payload || typeof payload !== 'object') return;
-    if (payload.active === false) {
-      const doneDuet = duetForTakeoverPhase({
-        phase: payload.phase || 'completed',
-        hostName: payload.hostName || currentHostLabel,
-        guestName: payload.guestName || '好友',
-        detail: payload.detail || '',
-      });
-      if (duetStage.active) {
-        playDuetTheater(doneDuet, { update: true });
-      }
-      return;
-    }
-    const liveDuet = duetForTakeoverPhase({
-      phase: payload.phase || 'chatting',
+    if (payload.active === false && !session) return;
+    const duet = duetForTakeoverPhase({
+      phase: payload.active === false ? 'completed' : payload.phase || 'chatting',
       hostName: payload.hostName || currentHostLabel,
       guestName: payload.guestName || '好友',
       detail: payload.detail || '',
     });
-    playDuetTheater(liveDuet, { update: duetStage.active });
+    session = { kind: 'session', duet };
+    pumpDuets();
   }),
 ]);
 
@@ -419,6 +473,7 @@ status.addEventListener('click', async () => {
 });
 
 window.addEventListener('beforeunload', () => {
+  clearTimeout(visitTimer);
   duetStage.dispose();
   machine.dispose();
   renderer.dispose();

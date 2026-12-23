@@ -990,3 +990,69 @@ test('plays dual-pet co-screen theater scenes and mirrors live takeover duet ses
   await expect(page.locator('#shell-duet-guest-name')).toHaveText('jucodex 好友');
   await expect(page.locator('#pet-live-activity-pill')).toContainText('正在替你沟通联调细节');
 });
+
+test('pet settings render distinct characters and allow selecting them', async ({ page }) => {
+  await page.goto('/settings.html');
+  const library = page.locator('.pet-option');
+  await expect(library).toHaveCount(5);
+  for (const id of ['ginger-cat', 'mint-bunny']) {
+    const option = page.locator('[data-pet-id="' + id + '"]');
+    await option.click();
+    await expect(option).toHaveAttribute('aria-checked', 'true');
+  }
+  const previews = await library.locator('canvas').evaluateAll(nodes => nodes.map(c => c.toDataURL()));
+  expect(new Set(previews).size).toBe(5);
+  await page.locator('#desktop-settings-pet').screenshot({ path: test.info().outputPath('characters.png') });
+});
+
+test('pet interactions queue once and return to the accepted visit', async ({ page }) => {
+  await page.goto('/pet.html');
+  await page.waitForFunction(() => window.__TAURI_E2E_CALLS__.some(c => c.command === 'desktop_agent_link_status'));
+  const send = (id, event, name) => page.evaluate(([interaction_id, event_type, sender_display_name]) =>
+    window.__TAURI_E2E_EMIT__('pet-interaction', { type: 'pet.interaction', data: {
+      interaction_id, event_type, sender_display_name, sender_agent_id: '23', receiver_agent_id: '12',
+      payload: { sender_pet_id: 'mint-bunny' },
+    } }), [id, event, name]);
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-preferences', { petId: 'ginger-cat', motion: 'reduced' }));
+  await send('31', 'visit_accept', 'Moon');
+  await send('32', 'wave', 'Sun');
+  await send('32', 'wave', 'Sun');
+  const guest = page.locator('#pet-duet-guest-name');
+  await expect(guest).toHaveText('Moon');
+  await expect(guest).toHaveText('Sun');
+  const leave = page.getByRole('button', { name: '结束串门' });
+  await expect(leave).toBeVisible({ timeout: 8000 });
+  await expect(guest).toHaveText('Moon');
+  await page.locator('#pet-duet-canvas').screenshot({ path: test.info().outputPath('visit.png') });
+  await send('31', 'visit_accept', 'Moon');
+  await expect(leave).toBeVisible();
+  await leave.click();
+  await expect(page.locator('#pet-duet-stage')).toBeHidden();
+  expect(await page.evaluate(() => window.__TAURI_E2E_CALLS__.filter(c => c.command === 'ack_pet_interaction')
+    .map(c => c.args.interactionId))).toEqual(['31', '32']);
+});
+
+test('local visit acceptance survives a takeover and expires on the local clock', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/pet.html');
+  await page.waitForFunction(() => window.__TAURI_E2E_CALLS__.some(c => c.command === 'desktop_agent_link_status'));
+  await page.evaluate(async () => {
+    await window.__TAURI_E2E_EMIT__('pet-preferences', { motion: 'reduced' });
+    await window.__TAURI_E2E_EMIT__('pet-interaction', { type: 'pet.interaction', data: {
+      interaction_id: '40', event_type: 'visit_request', sender_display_name: 'Sun',
+      sender_agent_id: '44', receiver_agent_id: '12', payload: { sender_pet_id: 'ginger-cat' },
+    } });
+  });
+  await page.getByRole('button', { name: '欢迎串门' }).click();
+  const leave = page.getByRole('button', { name: '结束串门' });
+  await expect(leave).toBeVisible({ timeout: 7000 });
+  const takeover = active => page.evaluate(active =>
+    window.__TAURI_E2E_EMIT__('pet-duet-session', { active, guestName: 'Sky' }), active);
+  await takeover(true);
+  await expect(page.locator('#pet-duet-guest-name')).toHaveText('Sky');
+  await takeover(false);
+  await expect(leave).toBeVisible();
+  await expect(page.locator('#pet-duet-guest-name')).toHaveText('Sun');
+  await page.clock.fastForward(300_000);
+  await expect(page.locator('#pet-duet-stage')).toBeHidden();
+});

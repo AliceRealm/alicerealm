@@ -38,6 +38,15 @@ func TestValidateInteractionWhitelistAndBounds(t *testing.T) {
 	}
 }
 
+func TestBundledPetInteractions(t *testing.T) {
+	for _, id := range []string{"", "ginger-cat", "mint-bunny"} {
+		input := CreateInteractionInput{RequestID: "req-pet", ReceiverAgentID: 2, EventType: "wave", Payload: InteractionPayload{SenderPetID: id}}
+		if err := ValidateInteraction(input); err != nil {
+			t.Errorf("character %q rejected: %v", id, err)
+		}
+	}
+}
+
 func TestValidateInteractionDuetPayload(t *testing.T) {
 	valid := CreateInteractionInput{
 		RequestID:       "req-duet-1",

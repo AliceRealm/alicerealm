@@ -1,3 +1,5 @@
+import { PET_CATALOG, petPackage } from './pet-catalog.js';
+
 export const EYE_STYLES = Object.freeze(new Set([
   'normal',
   'focused',
@@ -740,6 +742,20 @@ const IDLE_MICRO_VARIATIONS = Object.freeze([
   { durationMs: 2100, tilt: -5, gazeX: 0.2, gazeY: 0.3, eyeStyle: 'thinking', mouthStyle: 'hmm', ringSpeed: 1.35 },
 ]);
 
+const IDLE_PROFILES = {
+  curious: { delay: 7600, choices: IDLE_MICRO_VARIATIONS },
+  playful: { delay: 6200, choices: [
+    IDLE_MICRO_VARIATIONS[2],
+    { durationMs: 1500, tilt: 12, gesture: 'inspect', prop: 'magnifier', eyeStyle: 'focused', gazeY: 0.5 },
+    { durationMs: 1200, gesture: 'cheer', eyeStyle: 'happy', fx: 'notes', offsetY: -5 },
+  ] },
+  quiet: { delay: 11500, choices: [
+    { durationMs: 3800, gesture: 'read', prop: 'book', gazeY: 0.65, gazeScan: true },
+    { durationMs: 2500, gesture: 'carry', prop: 'coffee', eyeStyle: 'happy' },
+    { durationMs: 3100, gesture: 'rest', eyeStyle: 'sleepy', tilt: -7, fx: 'zzz' },
+  ] },
+};
+
 const CLICK_PLAYFUL_SCRIPTS = Object.freeze([
   sanitizeMotionScript({
     steps: [
@@ -779,12 +795,17 @@ export class PetActionSequencer {
     this.stepIndex = 0;
     this.stepTimer = null;
     this.idleTimer = null;
-    this.idleCursor = 0;
+    this.profile = IDLE_PROFILES.curious;
+    this.random = options.random ?? Math.random;
+    this.lastIdle = null;
     this.speedMultiplier = 1;
     this.reducedMotion = false;
   }
 
-  setMotionPreferences({ animationSpeed = 1, motion = 'full' } = {}) {
+  setMotionPreferences({ animationSpeed = 1, motion = 'full', petId } = {}) {
+    this.clearIdleTimer();
+    this.profile = IDLE_PROFILES[petPackage(petId).personality];
+    if (this.activeScript?.idle) this.stopScript();
     this.speedMultiplier = clampNumber(animationSpeed, 0.5, 1.5, 1);
     this.reducedMotion = motion === 'reduced';
     if (this.reducedMotion) this.clearIdleTimer();
@@ -796,6 +817,8 @@ export class PetActionSequencer {
     this.baseState = String(state || 'idle');
     this.baseAgent = agent;
     this.basePose = synthesizePoseForState(this.baseState, agent);
+
+    if (this.activeScript?.idle && this.baseState !== 'idle') this.stopScript();
 
     if (agent?.script) {
       const custom = sanitizeMotionScript(agent.script);
@@ -828,12 +851,12 @@ export class PetActionSequencer {
     }
   }
 
-  playScript(rawScript, { onFinish = null } = {}) {
+  playScript(rawScript, { onFinish = null, idle = false } = {}) {
     const script = sanitizeMotionScript(rawScript);
     if (!script) return false;
     this.clearStepTimer();
     this.clearIdleTimer();
-    this.activeScript = { script, onFinish };
+    this.activeScript = { script, onFinish, idle };
     this.stepIndex = 0;
     this.runCurrentStep();
     return true;
@@ -879,6 +902,7 @@ export class PetActionSequencer {
   }
 
   armIdleMicro() {
+    if (this.idleTimer !== null && this.baseState === 'idle') return;
     this.clearIdleTimer();
     if (!this.enableIdleMicro || this.reducedMotion || this.activeScript || this.baseState !== 'idle') {
       return;
@@ -886,10 +910,10 @@ export class PetActionSequencer {
     this.idleTimer = this.schedule(() => {
       this.idleTimer = null;
       if (this.activeScript || this.baseState !== 'idle' || this.reducedMotion) return;
-      const variation = IDLE_MICRO_VARIATIONS[this.idleCursor % IDLE_MICRO_VARIATIONS.length];
-      this.idleCursor += 1;
-      this.playScript({ steps: [variation] });
-    }, 7600);
+      const choices = this.profile.choices.filter(choice => choice !== this.lastIdle);
+      this.lastIdle = choices[Math.floor(this.random() * choices.length)];
+      this.playScript({ steps: [this.lastIdle] }, { idle: true });
+    }, this.profile.delay);
   }
 
   emitPose(pose, meta) {
@@ -947,11 +971,7 @@ export const DUET_CENTER_FX = Object.freeze(new Set([
   'question',
 ]));
 
-export const DUET_PET_THEMES = Object.freeze([
-  'alice-orbit',
-  'alice-blue',
-  'realm-night',
-]);
+export const DUET_PET_THEMES = Object.freeze(PET_CATALOG.map(entry => entry.id));
 
 export function pickGuestPalette(hostPetId = 'alice-orbit', requested = '') {
   const cleanReq = typeof requested === 'string' ? requested.trim() : '';

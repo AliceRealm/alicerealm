@@ -151,14 +151,19 @@ The same local settings surface owns pet appearance. It can select a packaged
 pet, change size and animation speed, or force reduced motion. Preferences are
 validated and saved under the desktop application's configuration directory;
 the native process sends presentation-only updates to the local pet renderer.
-`ui/pet-catalog.js` defines the versioned package catalog. Every package must
-map the complete protocol state set, while network events remain independent
-from the selected artwork. The default Alice Orbit package contains a local
-transparent 4-by-3 PNG atlas and a package `manifest.json`; the deterministic
-renderer cycles only the frames mapped to the current protocol state. Each
-interaction sequence uses a neutral preparation frame, its semantic pose, and
-a neutral recovery frame where the atlas provides them. The
-CSS-based Alice Blue and Realm Night packages remain available as fallbacks.
+The Go service, Rust desktop and UI share the bundled character list in
+[characters.json](../pkg/pet/characters.json). Deploy server support before
+distributing new IDs. Each entry names a model, palette and idle personality.
+The three Orbit themes, Ginger Cat and Mint Bunny share the same gesture
+vocabulary in solo and duet views. New silhouettes need a local drawing adapter.
+The sprite atlas remains available for legacy rendering. There is no external
+code or character import.
+
+When connected and idle, the sequencer chooses a non-repeating activity from
+the character's profile. Work interrupts idle activities. Reduced motion
+disables them. Friend scenes play in arrival order, then the desktop returns
+to the latest takeover scene or an accepted visit. A visit lasts five minutes
+on the local device. Ending it manually only affects that window.
 
 The same settings card controls local Agent linkage. Codex, Claude, WorkBuddy,
 or another host can report a closed-set work state through

@@ -320,11 +320,25 @@ fn pet_preferences_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, Strin
         .map_err(|error| error.to_string())
 }
 
+fn known_pet(id: &str) -> bool {
+    static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        struct Character {
+            id: String,
+        }
+        serde_json::from_str::<Vec<Character>>(include_str!("../../../pkg/pet/characters.json"))
+            .expect("invalid bundled pet catalog")
+            .into_iter()
+            .map(|pet| pet.id)
+            .collect()
+    })
+    .iter()
+    .any(|known| known == id)
+}
+
 fn validate_pet_preferences(value: PetPreferences) -> Result<PetPreferences, String> {
-    if !matches!(
-        value.pet_id.as_str(),
-        "alice-orbit" | "alice-blue" | "realm-night"
-    ) {
+    if !known_pet(&value.pet_id) {
         return Err("不支持的桌宠素材包".into());
     }
     if !matches!(value.size.as_str(), "small" | "medium" | "large") {
@@ -966,7 +980,7 @@ fn sanitize_duet_script_value(input: &Value) -> Option<Value> {
         .get("guest_pet_id")
         .or_else(|| obj.get("guestPetId"))
         .and_then(Value::as_str)
-        .filter(|id| matches!(*id, "alice-orbit" | "alice-blue" | "realm-night"))
+        .filter(|id| known_pet(id))
         .unwrap_or("");
     let nav_target = obj
         .get("nav_target")
@@ -2262,6 +2276,15 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pet_catalog_validates_bundled_characters() {
+        for id in ["alice-orbit", "ginger-cat", "mint-bunny"] {
+            assert!(super::known_pet(id));
+        }
+        assert!(!super::known_pet("../unknown"));
+        assert!(!super::known_pet(""));
+    }
+
     use super::*;
     use keyring::Entry;
 
