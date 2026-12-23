@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>橘子的小天地 · AliceRealm</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#284e50;font:15px system-ui,"Microsoft YaHei",sans-serif;background:radial-gradient(ellipse at 50% 66%,#fff9e9 0,#eef7eb 44%,#c4e9e5 100%);height:100dvh;overflow:hidden;user-select:none}
+canvas{position:absolute;inset:0;touch-action:none;cursor:grab;width:100%;height:100%}canvas:active{cursor:grabbing}
+header,footer{position:absolute;left:0;right:0;display:flex;align-items:center;pointer-events:none}
+header{top:0;justify-content:space-between;padding:clamp(16px,4vw,52px);align-items:flex-start}
+small{display:block;letter-spacing:3px;color:#357c79;font-size:11px;font-weight:800}
+h1{font-weight:800;font-size:clamp(22px,3.1vw,38px);margin:5px 0 10px;letter-spacing:.04em}
+#state{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#38726c}
+#state:before{content:"";border-radius:50%;height:8px;width:8px;background:#33ae87}
+footer{bottom:4%;flex-direction:column;gap:13px}
+nav,button{display:flex;align-items:center;justify-content:center;pointer-events:auto}
+nav{background:#ffffffde;padding:7px;gap:4px;border:1px solid #fff;border-radius:26px;box-shadow:0 12px 40px #335f5217}
+button{background:transparent;border:0;color:inherit;cursor:pointer;border-radius:19px;padding:12px 19px;gap:7px;font:600 15px system-ui;transition:background .15s}
+button:hover,button:focus-visible{background:#e1f4ed}
+button:active{transform:scale(.96)}button[aria-pressed=true]{color:white;background:#247e75}
+svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+header button{background:#ffffff99;font-size:13px;padding:10px 14px}
+#hint{font-size:13px;letter-spacing:.04em;color:#527371;text-align:center;padding:0 10px}
+#bubble{position:absolute;pointer-events:none;transform:translate(-50%,-100%);border-radius:22px 22px 22px 5px;padding:11px 17px;background:#fff;color:#335758;box-shadow:0 6px 24px #325e5912;font-weight:600;white-space:nowrap}
+#fx{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+i{position:absolute;font-style:normal;font-size:27px;color:#ff7874;animation:rise 1.25s ease-out forwards}
+@keyframes rise{to{transform:translate(10px,-85px) rotate(20deg);opacity:0}}
+@media(max-width:640px),(max-height:570px){footer{bottom:2%;gap:7px}button{flex-direction:column;font-size:12px;padding:8px 11px;gap:4px}#hint{font-size:11px}header button{flex-direction:row}header{padding:16px}svg{width:20px;height:20px}h1{font-size:21px}}
+</style>
+<canvas id="world" aria-label="橘子猫三维互动区域"></canvas>
+<div id="fx"></div><div id="bubble" hidden></div>
+<header><div><small>ALICEREALM</small><h1>橘子的小天地</h1><span id="state" role="status">正在醒来</span></div>
+<button id="turn"><svg viewBox="0 0 24 24"><path d="M5 8C-2 11 3 17 12 17S26 11 19 8M9 14l3 3-3 3M12 4v6"/></svg>转一圈</button></header>
+<footer>
+<nav>
+<button id="pet"><svg viewBox="0 0 24 24"><path d="M12 21 3 12C-2 4 8 1 12 7c4-6 14-3 9 5Z"/></svg>摸摸</button>
+<button id="ball"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M4 8q10 1 12 12M9 4q0 8 11 11"/></svg>抛球</button>
+<button id="fish"><svg viewBox="0 0 24 24"><path d="M3 12Q10 2 17 12Q10 22 3 12ZM17 12l5-5v10ZM8 11v1"/></svg>喂鱼</button>
+<button id="nap"><svg viewBox="0 0 24 24"><path d="M11 3a9 9 0 1 0 10 11A9 9 0 0 1 11 3ZM18 3v5m-2.5-2.5h5"/></svg><span>睡觉</span></button>
+<button id="reset"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>归位</button>
+</nav>
+<div id="hint">摸摸头和耳朵 · 拖动身体提起或轻抛 · 双击空地让橘子跑过去</div>
+</footer>
+<script>/*BUNDLE*/</script></html>
