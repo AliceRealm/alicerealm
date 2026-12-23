@@ -37,7 +37,7 @@ let bridge = null;
 let latestPose;
 let latestBeat = null;
 function changeDepth(enabled) {
-  if (enabled && !worldFrame.src) {
+  if (enabled && !worldFrame.hasAttribute('src')) {
     worldFrame.src = 'stage.html';
     return;
   }
@@ -61,6 +61,7 @@ worldFrame.addEventListener('load', () => {
   const win = worldFrame.contentWindow;
   if (!win.petBridge) {
     changeDepth(false);
+    invoke('set_desktop_pet_appearance', { petId: null, enabled: false }).catch(() => {});
     status.textContent = '无法启动三维渲染，已保留二维模式';
     status.classList.add('visible');
     return;
@@ -291,7 +292,10 @@ duetStage.setHostTheme(preferences.petId);
 duetStage.setMotionPreferences({ animationSpeed: preferences.animationSpeed, motion: preferences.motion });
 
 async function refreshPreferences(value) {
-  preferences = renderer.setPreferences(value ?? await invoke('get_desktop_pet_preferences'));
+  const saved = value ?? await invoke('get_desktop_pet_preferences');
+  const use3d = saved?.pet3d ?? (localStorage.getItem('pet3d.enabled') === 'true');
+  preferences = renderer.setPreferences(saved);
+  if (use3d !== worldFrame.hasAttribute('src')) changeDepth(use3d);
   bridge?.settings(preferences);
   if (bridge) renderer.rig.stop();
   duetStage.setHostTheme(preferences.petId);
@@ -493,7 +497,8 @@ for (const item of contextMenu.querySelectorAll('[data-pet-menu]')) {
     closeContextMenu();
     try {
       if (action === 'dimension') {
-        changeDepth(!bridge);
+        const saved = await invoke('set_desktop_pet_appearance', { petId: null, enabled: !bridge });
+        await refreshPreferences(saved);
       } else if (action === 'agent' || action === 'messages' || action === 'pet') {
         await invoke('pet_open_shell_module', { module: action });
       } else if (action === 'play') {
@@ -539,7 +544,6 @@ window.addEventListener('beforeunload', () => {
 }, { once: true });
 
 await refreshPreferences();
-if (localStorage.getItem('pet3d.enabled') === 'true') changeDepth(true);
 try {
   const petStatus = await invoke('desktop_pet_status');
   machine.setConnected(petStatus?.connection_state === 'connected');

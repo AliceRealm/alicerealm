@@ -13,6 +13,7 @@
     "allow-confirm-pet-action",
     "allow-cancel-pet-action",
     "allow-get-desktop-pet-preferences",
+    "allow-set-desktop-pet-appearance",
     "allow-desktop-agent-link-status",
     "allow-desktop-pet-status",
     "allow-set-desktop-pet-visibility",

@@ -169,6 +169,7 @@ struct DesktopDeviceAuthorizationStatus {
 #[serde(default)]
 struct PetPreferences {
     pet_id: String,
+    pet3d: Option<bool>,
     size: String,
     motion: String,
     animation_speed: f64,
@@ -183,6 +184,7 @@ impl Default for PetPreferences {
     fn default() -> Self {
         Self {
             pet_id: "alice-orbit".into(),
+            pet3d: None,
             size: "medium".into(),
             motion: "full".into(),
             animation_speed: 1.0,
@@ -1027,7 +1029,13 @@ async fn send_pet_action(app: AppHandle, action: PetAction) -> Result<(), String
     .map(|value| clean_single_line_text(Some(&value), 40))
     .unwrap_or_default();
     let sender_pet_id = load_pet_preferences(&app)
-        .map(|prefs| prefs.pet_id)
+        .map(|prefs| {
+            if prefs.pet3d == Some(true) {
+                "ginger-cat".to_string()
+            } else {
+                prefs.pet_id
+            }
+        })
         .unwrap_or_else(|_| "alice-orbit".into());
     let runtime = app.state::<PetRuntime>();
     let response = runtime
@@ -1802,6 +1810,20 @@ fn get_desktop_pet_preferences(app: AppHandle) -> Result<PetPreferences, String>
 }
 
 #[tauri::command]
+fn set_desktop_pet_appearance(
+    app: AppHandle,
+    pet_id: Option<String>,
+    enabled: bool,
+) -> Result<PetPreferences, String> {
+    let mut prefs = load_pet_preferences(&app)?;
+    if let Some(id) = pet_id {
+        prefs.pet_id = id;
+    }
+    prefs.pet3d = Some(enabled);
+    set_desktop_pet_preferences(app, prefs)
+}
+
+#[tauri::command]
 fn set_desktop_pet_preferences(
     app: AppHandle,
     preferences: PetPreferences,
@@ -2084,6 +2106,7 @@ pub fn run() {
             set_desktop_pet_visibility,
             set_desktop_pet_passthrough,
             get_desktop_pet_preferences,
+            set_desktop_pet_appearance,
             set_desktop_pet_preferences,
             pet_open_shell_module,
             set_desktop_pet_stage_mode,

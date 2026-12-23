@@ -202,8 +202,9 @@ reads or changes Codex's private trust decision.
 
 ## 3D companion
 
-Right-click the floating pet and select the 3D option. The 2D option remains
-available on the same menu. See [the 3D companion guide](prototype3d/README.md)
+Select a character in the Pet module to save and apply it immediately. Selecting
+a 2D character exits 3D mode. The floating pet's context menu switches between
+the 3D cat and the last selected 2D character. Other settings still require Save. See [the 3D companion guide](prototype3d/README.md)
 for standalone testing, interactions, model import and design sharing.
 
 ## Security boundary

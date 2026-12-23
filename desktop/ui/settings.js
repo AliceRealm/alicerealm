@@ -152,6 +152,38 @@ const openCodexAgentButton = document.querySelector('#open-codex-agent');
 let latestStatus = null;
 let latestPetStatus = null;
 let selectedPetId = PET_CATALOG[0].id;
+let use3d = false;
+const appearanceResult = document.querySelector('#appearance-result');
+const threeCat = {
+  ...PET_CATALOG.find(entry => entry.id === 'ginger-cat'),
+  id: 'cat-3d', name: '3D 橘子猫', description: '桌面浮窗中的立体互动、换装和小屋',
+};
+function syncAppearance(value) {
+  selectedPetId = normalizePetPreferences(value).petId;
+  use3d = value?.pet3d ?? (localStorage.getItem('pet3d.enabled') === 'true');
+  for (const option of petLibrary.children) {
+    option.setAttribute('aria-checked', String(option.dataset.petId === (use3d ? threeCat.id : selectedPetId)));
+  }
+}
+
+async function chooseAppearance(entry) {
+  const is3d = entry === threeCat;
+  savePetPreferencesButton.disabled = true;
+  for (const option of petLibrary.children) option.disabled = true;
+  appearanceResult.textContent = '正在切换…';
+  try {
+    const saved = await invoke('set_desktop_pet_appearance', {
+      petId: is3d ? null : entry.id, enabled: is3d,
+    });
+    syncAppearance(saved);
+    appearanceResult.textContent = '已切换并保存 · ' + entry.name;
+  } catch (error) {
+    appearanceResult.textContent = '切换失败 · ' + String(error);
+  } finally {
+    for (const option of petLibrary.children) option.disabled = false;
+    savePetPreferencesButton.disabled = false;
+  }
+}
 let latestAgentSnapshot = null;
 
 function reportEmbeddedHeight() {
@@ -249,16 +281,18 @@ async function refreshPetStatus() {
 
 function renderPetLibrary() {
   petLibrary.replaceChildren();
-  for (const entry of PET_CATALOG) {
+  for (const entry of [...PET_CATALOG, threeCat]) {
     const button = element('button', 'pet-option');
     button.type = 'button';
     button.dataset.petId = entry.id;
     button.setAttribute('role', 'radio');
-    button.setAttribute('aria-checked', String(entry.id === selectedPetId));
+    button.setAttribute('aria-checked', String(entry.id === (use3d ? threeCat.id : selectedPetId)));
     const swatch = element('span', 'pet-option-swatch');
     swatch.style.setProperty('--pet-primary', entry.colors[0]);
     swatch.style.setProperty('--pet-secondary', entry.colors[1]);
-    if (entry.renderer === 'parametric-rig-v1') {
+    if (entry === threeCat) {
+      swatch.textContent = '3D';
+    } else if (entry.renderer === 'parametric-rig-v1') {
       const miniCanvas = document.createElement('canvas');
       miniCanvas.width = 76;
       miniCanvas.height = 76;
@@ -278,11 +312,7 @@ function renderPetLibrary() {
     const copy = element('span', 'pet-option-copy');
     copy.append(element('strong', '', entry.name), element('small', '', entry.description));
     button.append(swatch, copy);
-    button.addEventListener('click', () => {
-      selectedPetId = entry.id;
-      renderPetLibrary();
-      petPreferenceState.textContent = '有未保存修改';
-    });
+    button.addEventListener('click', () => chooseAppearance(entry));
     petLibrary.append(button);
   }
 }
@@ -376,7 +406,7 @@ function syncPetSizeButtons(sizeValue) {
 
 function populatePetPreferenceForm(value) {
   const preferences = normalizePetPreferences(value);
-  selectedPetId = preferences.petId;
+  syncAppearance(value);
   petSize.value = preferences.size;
   syncPetSizeButtons(preferences.size);
   petMotion.value = preferences.motion;
@@ -420,7 +450,7 @@ savePetPreferencesButton.addEventListener('click', async () => {
   savePetPreferencesButton.disabled = true;
   petPreferenceState.textContent = '正在保存…';
   try {
-    populatePetPreferenceForm(await invoke('set_desktop_pet_preferences', { preferences: readPetPreferenceForm() }));
+    populatePetPreferenceForm(await invoke('set_desktop_pet_preferences', { preferences: { ...readPetPreferenceForm(), pet3d: use3d } }));
   } catch (error) {
     petPreferenceState.textContent = `保存失败：${String(error)}`;
   } finally {
@@ -537,12 +567,16 @@ const stopProgress = await listen('desktop-update-progress', (event) => {
 const stopAvailable = await listen('desktop-update-available', (event) => renderStatus(event.payload));
 const stopApproval = await listen('approval-requested', renderApprovals);
 const stopApprovalUpdated = await listen('approval-updated', renderApprovals);
+const stopPetPreferences = await listen('pet-preferences', event => {
+  syncAppearance(event.payload);
+  appearanceResult.textContent = '当前形象 · ' + (use3d ? threeCat.name : PET_CATALOG.find(p => p.id === selectedPetId).name);
+});
 const stopPetConnection = await listen('pet-connection', refreshPetStatus);
 const stopAgentStatus = await listen('pet-agent-status', (event) => {
   renderAgentLinkStatus(event.payload);
   refreshAgentHookStatus();
 });
-window.addEventListener('beforeunload', () => { stopProgress(); stopAvailable(); stopApproval(); stopApprovalUpdated(); stopPetConnection(); stopAgentStatus(); }, { once: true });
+window.addEventListener('beforeunload', () => { stopProgress(); stopAvailable(); stopApproval(); stopApprovalUpdated(); stopPetConnection(); stopPetPreferences(); stopAgentStatus(); }, { once: true });
 
 async function refreshAgentLinkStatus() {
   try {

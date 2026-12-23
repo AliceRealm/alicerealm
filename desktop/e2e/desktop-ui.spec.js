@@ -176,6 +176,14 @@ async function installTauriMock(page) {
       convertFileSrc(path) { return path; },
       async invoke(command, args = {}) {
         calls.push({ command, args });
+        if (command === 'set_desktop_pet_appearance' || command === 'set_desktop_pet_preferences') {
+          const prev = responses.get_desktop_pet_preferences;
+          const saved = command === 'set_desktop_pet_preferences' ? args.preferences
+            : { ...prev, petId: args.petId ?? prev.petId ?? 'alice-orbit', pet3d: args.enabled };
+          responses.get_desktop_pet_preferences = saved;
+          await window.__TAURI_E2E_EMIT__('pet-preferences', saved);
+          return structuredClone(saved);
+        }
         if (command === 'plugin:event|listen') {
           eventCallbacks.set(args.event, args.handler);
           return calls.length;
@@ -502,6 +510,13 @@ test('keeps the complete pet control center inside the Pet module', async ({ pag
   const petSettings = page.frameLocator('#pet-settings-frame');
   await expect(petSettings.getByRole('heading', { name: '设备授权与桌宠' })).toBeVisible();
   await expect(petSettings.getByRole('heading', { name: '外观与动画' })).toBeVisible();
+  for (const id of ['cat-3d', 'mint-bunny']) {
+    const option = petSettings.locator('[data-pet-id="' + id + '"]');
+    await option.click();
+    await expect(option).toHaveAttribute('aria-checked', 'true');
+  }
+  expect(await page.evaluate(() => window.__TAURI_E2E_CALLS__.filter(c =>
+    c.command === 'set_desktop_pet_appearance').map(c => c.args.enabled))).toEqual([true, false]);
   await expect(petSettings.locator('#desktop-settings-approvals')).toBeHidden();
   await expect(petSettings.locator('#desktop-settings-update')).toBeHidden();
 
@@ -1000,12 +1015,19 @@ test('plays dual-pet co-screen theater scenes and mirrors live takeover duet ses
 test('pet settings render distinct characters and allow selecting them', async ({ page }) => {
   await page.goto('/settings.html');
   const library = page.locator('.pet-option');
-  await expect(library).toHaveCount(5);
-  for (const id of ['ginger-cat', 'mint-bunny']) {
+  await expect(library).toHaveCount(6);
+  await page.locator('[data-pet-size="large"]').click();
+  for (const id of ['ginger-cat', 'cat-3d', 'mint-bunny']) {
     const option = page.locator('[data-pet-id="' + id + '"]');
     await option.click();
     await expect(option).toHaveAttribute('aria-checked', 'true');
   }
+  await expect(page.locator('#pet-size')).toHaveValue('large');
+  expect(await page.evaluate(() => window.__TAURI_E2E_CALLS__.filter(c =>
+    c.command === 'set_desktop_pet_appearance').map(c => c.args))).toEqual([
+    { petId: 'ginger-cat', enabled: false }, { petId: null, enabled: true },
+    { petId: 'mint-bunny', enabled: false },
+  ]);
   const previews = await library.locator('canvas').evaluateAll(nodes => nodes.map(c => c.toDataURL()));
   expect(new Set(previews).size).toBe(5);
   await page.locator('#desktop-settings-pet').screenshot({ path: test.info().outputPath('characters.png') });
@@ -1088,6 +1110,14 @@ test('3D pet window follows work and social events then returns to 2D', async ({
   await expect(view.locator('#state')).toHaveAttribute('data-mode','work');
   await view.locator('#world').click({button:'right'});
   await page.locator('[data-pet-menu="dimension"]').click();
+  await expect(page.locator('#pet')).toBeVisible();
+  const switchMode = pet3d => page.evaluate(pet3d =>
+    window.__TAURI_E2E_EMIT__('pet-preferences', { petId: 'mint-bunny', pet3d }), pet3d);
+  await switchMode(true);
+  await expect(view.locator('#world')).toBeVisible({timeout:12000});
+  await switchMode(false);
+  await expect(page.locator('#world3d')).toBeHidden();
+  await expect(page.locator('html')).toHaveAttribute('data-pet-id', 'mint-bunny');
   await expect(page.locator('#pet')).toBeVisible();
   expect(errors).toEqual([]);
 });
