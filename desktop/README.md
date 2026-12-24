@@ -200,6 +200,14 @@ whether a Codex session is currently reporting. A configured but inactive
 adapter remains labelled as requiring review/activity because AliceRealm never
 reads or changes Codex's private trust decision.
 
+## Desktop roaming
+
+Idle companions walk across the current monitor's work area. Right-click the
+pet to pause or resume roaming. Reduced motion and Do Not Disturb suspend
+autonomous desktop movement. Drag the 3D cat's body to move the window,
+or hold Shift while dragging to lift and toss it within the scene.
+With the pet focused, use WASD or arrow keys to move it.
+
 ## 3D companion
 
 Select a character in the Pet module to save and apply it immediately. Selecting

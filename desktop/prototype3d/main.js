@@ -35,6 +35,7 @@ function shadow(radius) {
 }
 const shade=shadow(1.65),toyShade=shadow(.58);
 const clamp=T.MathUtils.clamp, damp=T.MathUtils.damp, sin=Math.sin;
+let stride=0;
 let unit,limit,floor,now=0,x=0,y=0,vx=0,vy=0,land=0,turn=0,walk=0;
 let mode='idle',until=0,target=0,next=5,blink=2,eyeClose=0,lean=0;
 let heldToy=null, catches=0, jump=0, pawSide=1;
@@ -133,7 +134,7 @@ canvas.addEventListener('pointerdown',e=>{
   if(zone!=='body'){
     interact(zone);strokeTime=now;return;
   }
-  grab={id:e.pointerId,dx:e.clientX-x*unit,dy:e.clientY+y*unit,time:e.timeStamp,moved:false};
+  grab={id:e.pointerId,sx:e.screenX,sy:e.screenY,dx:e.clientX-x*unit,dy:e.clientY+y*unit,time:e.timeStamp,moved:false};
   state('hold');turn=0;vx=vy=0;
 });
 canvas.addEventListener('pointermove',e=>{
@@ -149,6 +150,13 @@ canvas.addEventListener('pointermove',e=>{
     return;
   }
   if(grab&&grab.id===e.pointerId){
+    if(embedded && window.dragPet && !world.room.visible && !e.shiftKey &&
+       Math.hypot(e.screenX-grab.sx,e.screenY-grab.sy)>5){
+      state('idle');
+      canvas.releasePointerCapture(e.pointerId);
+      window.dragPet();
+      return;
+    }
     const nx=clamp((e.clientX-grab.dx)/unit,-limit,limit);
     const ny=clamp((grab.dy-e.clientY)/unit,0,Math.max(.3,floor/unit-3.85));
     const dt=Math.max(.012,(e.timeStamp-grab.time)/1000);
@@ -207,6 +215,8 @@ function perform(action){
 }
 mind=life(world,perform);
 window.petBridge={
+  canRoam:()=>mode==='idle'&&!livePair&&!grab&&!heldToy&&!world.room.visible&&$('panel').hidden,
+  stride(direction){stride=direction;},
   settings(p){reduced=p.motion==='reduced';speed=p.animationSpeed||1;muted=!!p.agentDoNotDisturb;},
   pose(pose,status){
     ambient=interpret(pose,status);
@@ -229,7 +239,7 @@ function step(dt){
   now+=dt;
   if(now>hideAt)$('bubble').hidden=true;
   mind.tick(now,mode);
-  if(mode==='idle'&&!reduced&&now>next&&$('panel').hidden){
+  if(mode==='idle'&&!stride&&!reduced&&now>next&&$('panel').hidden){
     const choice=mind.choose();
     if(choice==='ball')toy(choice);
     else if(choice==='walk'||choice==='run'){target=(x>0?-1:1)*Math.min(limit,1.1+Math.random()*1.8);state(choice);}
@@ -279,16 +289,18 @@ function step(dt){
     toys.fish.position.set(x,1.65+.05*sin(now*15),1.15);
     toys.fish.scale.setScalar(Math.sqrt(k));
   }else toys.fish.scale.setScalar(1);
-  const moving=Math.abs(target-x)>.04&&['walk','run','ball','fish'].includes(mode);
+  const localMove=Math.abs(target-x)>.04&&['walk','run','ball','fish'].includes(mode);
   const speed=mode==='walk'?1.04:3.2;
-  if(moving){
+  const moving=localMove||!!stride;
+  if(stride)walk+=dt*8;
+  if(localMove){
     const dx=target-x,delta=clamp(dx,-speed*dt,speed*dt);
     x+=delta;walk+=Math.abs(delta)*6;
   }
   if(Math.abs(target-x)<=.04&&['walk','run'].includes(mode))state('idle');
   const nap=mode==='nap',hold=mode==='hold'||mode==='air',happy=mode==='pet'||mode==='eat';
   const follow=mouse&&now-mouse.time<3&&!nap&&!hold&&!moving;
-  const lookX=follow?clamp((mouse.x-x)*.14,-.58,.58):moving?Math.sign(target-x)*.22:sin(now*.75)*.09;
+  const lookX=follow?clamp((mouse.x-x)*.14,-.58,.58):moving?(stride||Math.sign(target-x))*.22:sin(now*.75)*.09;
   const lookY=heldToy?clamp((2.2-by)*.25,-.48,.35):follow?clamp((2.2-mouse.y)*.12,-.28,.32):moving?.23:0;
   if(mode==='spin'){
     const k=(now-until+2)/2;
@@ -308,7 +320,7 @@ function step(dt){
   lean=damp(lean,hold?clamp(vx*.065,-.4,.4):0,8,dt);
   cat.root.position.set(x,y+bounce,0);
   cat.root.rotation.z=lean;
-  cat.root.rotation.y=damp(cat.root.rotation.y,moving?clamp((target-x)*2,-1.1,1.1):0,9,dt);
+  cat.root.rotation.y=damp(cat.root.rotation.y,stride?stride*.72:moving?clamp((target-x)*2,-1.1,1.1):0,9,dt);
   cat.root.scale.y=damp(cat.root.scale.y,nap?.84:1+stretch*.075,7,dt);
   cat.root.scale.x=1+land*.46;
   cat.body.position.y=damp(cat.body.position.y,nap?.61:1.08,10,dt);

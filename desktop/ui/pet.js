@@ -1,3 +1,4 @@
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -70,6 +71,13 @@ worldFrame.addEventListener('load', () => {
     status.classList.add('visible');
     return;
   }
+  win.dragPet = () => getCurrentWindow().startDragging().catch(() => {});
+  win.addEventListener('keydown', e => {
+    if (/^(Arrow|Key[WASD]$|Shift)/.test(e.code)) keyboard.handleKeyDown(e);
+  });
+  win.addEventListener('keyup', e => keyboard.handleKeyUp(e));
+  win.addEventListener('blur', () => keyboard.releaseAll());
+  win.addEventListener('pointerdown', pauseWalk);
   win.marketRequest = (action, design) => invoke('pet_gallery', { action, design });
   win.document.querySelector('#online').hidden = false;
   win.document.querySelector('#notice').textContent = '免费分享 · 每个账号一个公开作品';
@@ -316,6 +324,7 @@ duetStage.setHostTheme(preferences.petId);
 duetStage.setMotionPreferences({ animationSpeed: preferences.animationSpeed, motion: preferences.motion });
 
 async function refreshPreferences(value) {
+  pauseWalk();
   const saved = value ?? await invoke('get_desktop_pet_preferences');
   const use3d = saved?.pet3d ?? (localStorage.getItem('pet3d.enabled') === 'true');
   preferences = renderer.setPreferences(saved);
@@ -549,6 +558,68 @@ function flushPetMove() {
     });
 }
 
+// Move the small native window, leaving the rest of the desktop clickable.
+const roamItem = contextMenu.querySelector('[data-pet-menu="roam"]');
+let roaming = localStorage.getItem('pet.roam') !== 'off';
+let walkTimer;
+let walking = false;
+function updateRoamLabel() {
+  roamItem.textContent = roaming ? '暂停全屏漫游' : '开启全屏漫游';
+}
+function pauseWalk() {
+  clearTimeout(walkTimer);
+  if (walking) {
+    walking = false;
+    bridge?.stride(0);
+    if (!bridge) renderer.clearKeyboardPose();
+  }
+  if (roaming) walkTimer = setTimeout(beginWalk, 9000 + Math.random() * 12000);
+}
+function canWalk() {
+  const script = renderer.sequencer.activeScript;
+  return roaming && !document.hidden && preferences.motion !== 'reduced' &&
+    !preferences.agentDoNotDisturb && activeDuetMode === 'solo' &&
+    contextMenu.hidden && confirmation.hidden && !stage.matches(':hover') &&
+    !keyboard.held.size && (!script || script.idle) &&
+    ['idle','offline'].includes(renderer.state) &&
+    (bridge ? bridge.canRoam() : !worldFrame.hasAttribute('src'));
+}
+function beginWalk() {
+  if (!canWalk()) return pauseWalk();
+  walking = true;
+  let dx = Math.random() < .5 ? -3 : 3;
+  let dy = Math.floor(Math.random() * 5) - 2;
+  let prev;
+  let facing;
+  const end = performance.now() + 2200 + Math.random() * 2600;
+  function step() {
+    if (!walking || performance.now() >= end || !canWalk()) return pauseWalk();
+    // Stay in the current work area during idle walks, including offset monitors.
+    const { availLeft, availTop, availWidth, availHeight } = window.screen;
+    if (window.screenX + dx < availLeft) dx = Math.abs(dx);
+    else if (window.screenX + outerWidth + dx > availLeft + availWidth) dx = -Math.abs(dx);
+    if (window.screenY + dy < availTop) dy = Math.abs(dy);
+    else if (window.screenY + outerHeight + dy > availTop + availHeight) dy = -Math.abs(dy);
+    if (bridge) bridge.stride(Math.sign(dx));
+    else if (facing !== Math.sign(dx)) {
+      facing = Math.sign(dx);
+      renderer.setFacing(facing);
+      renderer.setKeyboardPose({lean:.16,bounceAmp:4,bounceRate:2,gesture:'carry',gazeX:.5});
+    }
+    invoke('move_desktop_pet_by', { dx, dy }).then(pos => {
+      if (!walking) return;
+      if (prev && pos) {
+        if (prev[0] === pos[0]) dx = -dx;
+        if (prev[1] === pos[1]) dy = -dy;
+      }
+      prev = pos;
+      walkTimer = setTimeout(step, 40);
+    }).catch(pauseWalk);
+  }
+  step();
+}
+updateRoamLabel();
+stage.addEventListener('pointerdown', pauseWalk);
 const keyboard = new PetKeyboardController({
   onMove: (dx, dy, { dirX }) => {
     if (dirX) {
@@ -560,6 +631,8 @@ const keyboard = new PetKeyboardController({
     flushPetMove();
   },
   onMoveStateChange: ({ moving, dirX, dirY, dash }) => {
+    if (moving) pauseWalk();
+    bridge?.stride(moving ? dirX || lastFacing : 0);
     stage?.classList.toggle('keyboard-active', moving);
     if (moving) {
       if (dirX) {
@@ -725,7 +798,16 @@ for (const item of contextMenu.querySelectorAll('[data-pet-menu]')) {
     const action = item.dataset.petMenu;
     closeContextMenu();
     try {
-      if (action === 'dimension') {
+      if (action === 'roam') {
+        roaming = !roaming;
+        localStorage.setItem('pet.roam', roaming ? 'on' : 'off');
+        updateRoamLabel();
+        pauseWalk();
+        if (roaming) {
+          clearTimeout(walkTimer);
+          walkTimer = setTimeout(beginWalk, 1800);
+        }
+      } else if (action === 'dimension') {
         const saved = await invoke('set_desktop_pet_appearance', { petId: null, enabled: !bridge });
         await refreshPreferences(saved);
       } else if (action === 'agent' || action === 'messages' || action === 'pet') {
@@ -766,6 +848,7 @@ status.addEventListener('click', async () => {
 
 window.addEventListener('beforeunload', () => {
   clearTimeout(visitTimer);
+  clearTimeout(walkTimer);
   keyboard.dispose();
   duetStage.dispose();
   machine.dispose();

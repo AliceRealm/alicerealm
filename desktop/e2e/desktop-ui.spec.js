@@ -1087,6 +1087,29 @@ test('local visit acceptance survives a takeover and expires on the local clock'
   await expect(page.locator('#pet-duet-stage')).toBeHidden();
 });
 
+test('pet roaming moves the native window and respects pause and reduced motion', async ({page}) => {
+  await page.clock.install();
+  await page.goto('/pet.html');
+  const menu = page.locator('[data-pet-menu="roam"]');
+  const toggle = async () => {
+    await page.locator('#pet').click({ button: 'right' });
+    await menu.click();
+    await page.mouse.move(-10, -10);
+  };
+  const count = () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .filter(call => call.command === 'move_desktop_pet_by').length);
+  await toggle();
+  await page.clock.fastForward(22000);
+  expect(await count()).toBe(0);
+  await toggle();
+  await page.clock.fastForward(1900);
+  expect(await count()).toBeGreaterThan(0);
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-preferences', { motion: 'reduced' }));
+  const paused = await count();
+  await page.clock.fastForward(22000);
+  expect(await count()).toBe(paused);
+});
+
 test('3D pet window follows work and social events then returns to 2D', async ({page})=>{
   const errors=[];
   page.on('pageerror',err=>errors.push(err.message));
@@ -1104,6 +1127,10 @@ test('3D pet window follows work and social events then returns to 2D', async ({
       resolve(pixels.filter((v, i) => i % 4 === 3 && v > 128).length);
     });
   })), {timeout: 12000}).toBeGreaterThan(1000);
+  await view.locator('#world').click({position:{x:12,y:85}});
+  await page.keyboard.press('ArrowLeft');
+  expect(await page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .some(c => c.command === 'move_desktop_pet_by' && c.args.dx < 0))).toBeTruthy();
   await page.evaluate(()=>window.__TAURI_E2E_EMIT__('pet-agent-status',{
     enabled:true,active:{status:'working',activityKind:'running_command',agentLabel:'小橘'}
   }));
