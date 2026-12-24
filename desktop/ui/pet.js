@@ -4,10 +4,12 @@ import {
   BUILTIN_DUET_SCENES,
   BUILTIN_PET_SCENES,
   duetForInteraction,
+  duetForOutgoingInteraction,
   duetForTakeoverPhase,
   nextPlayfulClickScript,
 } from './pet-director.js';
 import { PetDuetStage } from './pet-duet.js';
+import { PetKeyboardController } from './pet-keyboard.js';
 import { PetRenderer } from './pet-renderer.js';
 import { PetStateMachine, parsePetEnvelope } from './pet-state.js';
 
@@ -38,7 +40,19 @@ let duetRotateIndex = 0;
 let pointerDownPos = null;
 let currentHostLabel = '我的 Agent';
 let pendingDuetInteraction = null;
+let pendingOutgoingAction = null;
 let activeDuetMode = 'solo';
+
+function syncStagePowerState() {
+  if (document.hidden) {
+    renderer.setPaused(true);
+    duetStage.setPaused(true);
+    return;
+  }
+  const inDuet = activeDuetMode === 'duet';
+  renderer.setPaused(inDuet);
+  duetStage.setPaused(!inDuet);
+}
 
 function applyStageMode(mode) {
   const next = mode === 'duet' ? 'duet' : 'solo';
@@ -46,6 +60,7 @@ function applyStageMode(mode) {
   activeDuetMode = next;
   document.documentElement.dataset.stageMode = next;
   if (duetStageEl) duetStageEl.hidden = next !== 'duet';
+  syncStagePowerState();
   invoke('set_desktop_pet_stage_mode', { mode: next }).catch(() => {});
 }
 
@@ -89,7 +104,14 @@ function renderDuetQuickReply(interaction) {
           message: opt.label,
         });
         duetQuickReply.hidden = true;
-        if (duetHostBubble) {
+        const replyDuet = duetForOutgoingInteraction({
+          eventType: opt.eventType,
+          receiverName: interaction.senderName || '',
+          message: opt.label,
+        }, currentHostLabel);
+        if (replyDuet) {
+          playDuetTheater(replyDuet, { update: duetStage.active });
+        } else if (duetHostBubble) {
           duetHostBubble.textContent = `已回应：${opt.label}`;
           duetHostBubble.hidden = false;
         }
@@ -109,8 +131,8 @@ function renderDuetQuickReply(interaction) {
 
 const duetStage = new PetDuetStage(duetCanvas, {
   width: 440,
-  height: 210,
-  scale: 0.94,
+  height: 256,
+  scale: 0.84,
   onBeatMeta: (meta) => {
     if (duetHostName) duetHostName.textContent = meta.hostName || currentHostLabel;
     if (duetGuestName) duetGuestName.textContent = meta.guestName || '好友 Agent';
@@ -254,10 +276,24 @@ const unlisten = await Promise.all([
     const targetName = event.payload?.receiver_name?.trim()
       ? event.payload.receiver_name.trim()
       : `Agent ${event.payload?.receiver_agent_id || '未知'}`;
+    pendingOutgoingAction = event.payload || null;
     actionCopy.textContent = `向 ${targetName} ${action}？`;
     confirmation.hidden = false;
   }),
-  listen('pet-action-resolved', () => { confirmation.hidden = true; }),
+  listen('pet-action-resolved', (event) => {
+    confirmation.hidden = true;
+    const sent = Boolean(event.payload?.sent);
+    const resolvedAction = event.payload?.action || pendingOutgoingAction;
+    pendingOutgoingAction = null;
+    if (sent && resolvedAction) {
+      const outgoingDuet = duetForOutgoingInteraction(resolvedAction, currentHostLabel);
+      if (outgoingDuet) {
+        playDuetTheater(outgoingDuet);
+      } else {
+        machine.react('wave', '互动已送出~');
+      }
+    }
+  }),
   listen('pet-preferences', (event) => refreshPreferences(event.payload)),
   listen('pet-agent-status', (event) => {
     try {
@@ -301,6 +337,37 @@ const unlisten = await Promise.all([
     });
     playDuetTheater(liveDuet, { update: duetStage.active });
   }),
+  listen('pet-global-shortcut', (event) => {
+    const action = event.payload?.action;
+    if (action === 'focus_keyboard') {
+      pet?.focus?.();
+      stage?.classList.add('keyboard-active');
+      renderer.triggerTapImpulse();
+      status.textContent = '键盘操控已就绪：WASD移动 · 空格跳 · 1-5动作 · G小剧场';
+      status.classList.add('visible');
+    } else if (action === 'play') {
+      if (activeDuetMode === 'duet') duetStage.exitDuet();
+      const scenes = Object.values(BUILTIN_PET_SCENES);
+      const picked = scenes[sceneRotateIndex % scenes.length];
+      sceneRotateIndex += 1;
+      machine.playScriptCue(picked.script, picked.label);
+    } else if (action === 'duet') {
+      if (activeDuetMode === 'duet') {
+        duetStage.exitDuet();
+      } else {
+        const scenes = Object.values(BUILTIN_DUET_SCENES);
+        const picked = scenes[duetRotateIndex % scenes.length];
+        duetRotateIndex += 1;
+        playDuetTheater({ ...picked.duet, hostName: currentHostLabel });
+      }
+    } else if (action === 'passthrough') {
+      const enabled = Boolean(event.payload?.enabled);
+      status.textContent = enabled
+        ? '已开启鼠标穿透（Ctrl+Alt+T 恢复）'
+        : '已恢复拖动与键盘操控';
+      status.classList.add('visible');
+    }
+  }),
 ]);
 
 confirmAction.addEventListener('click', async () => {
@@ -308,7 +375,6 @@ confirmAction.addEventListener('click', async () => {
   try {
     await invoke('confirm_pet_action');
     confirmation.hidden = true;
-    machine.react('wave', '互动已送出~');
   } catch (error) {
     status.textContent = String(error || '桌宠互动发送失败');
     status.classList.add('visible');
@@ -347,8 +413,143 @@ pet.addEventListener('pointerdown', (event) => {
   }
 });
 
+let lastFacing = 1;
+let moveInFlight = false;
+let pendingDx = 0;
+let pendingDy = 0;
+
+function flushPetMove() {
+  if (moveInFlight || (pendingDx === 0 && pendingDy === 0)) return;
+  const dx = Math.max(-80, Math.min(80, Math.round(pendingDx)));
+  const dy = Math.max(-80, Math.min(80, Math.round(pendingDy)));
+  pendingDx -= dx;
+  pendingDy -= dy;
+  moveInFlight = true;
+  invoke('move_desktop_pet_by', { dx, dy })
+    .catch(() => {})
+    .finally(() => {
+      moveInFlight = false;
+      if (pendingDx !== 0 || pendingDy !== 0) flushPetMove();
+    });
+}
+
+const keyboard = new PetKeyboardController({
+  onMove: (dx, dy, { dirX }) => {
+    if (dirX) {
+      lastFacing = dirX < 0 ? -1 : 1;
+      renderer.setFacing(lastFacing);
+    }
+    pendingDx += dx;
+    pendingDy += dy;
+    flushPetMove();
+  },
+  onMoveStateChange: ({ moving, dirX, dirY, dash }) => {
+    stage?.classList.toggle('keyboard-active', moving);
+    if (moving) {
+      if (dirX) {
+        lastFacing = dirX < 0 ? -1 : 1;
+        renderer.setFacing(lastFacing);
+      }
+      renderer.setKeyboardPose({
+        tilt: dash ? 12 : 7,
+        lean: dash ? 0.35 : 0.2,
+        bounceAmp: dash ? 9 : 6.5,
+        bounceRate: dash ? 3.8 : 2.9,
+        gazeX: 0.65,
+        gazeY: dirY * 0.45,
+        eyeStyle: dash ? 'sparkle' : 'happy',
+        mouthStyle: dash ? 'grin' : 'smile',
+        blush: dash ? 0.45 : 0.28,
+        gesture: dash ? 'cheer' : 'carry',
+        fx: dash ? 'sparkles' : 'none',
+        ringSpeed: dash ? 2.6 : 1.75,
+      });
+    } else {
+      renderer.clearKeyboardPose();
+    }
+  },
+  onJump: () => {
+    renderer.triggerTapImpulse();
+    machine.playScriptCue({
+      steps: [
+        {
+          durationMs: 480,
+          offsetY: -18,
+          squash: 0.16,
+          tilt: 4,
+          eyeStyle: 'sparkle',
+          mouthStyle: 'grin',
+          blush: 0.5,
+          gesture: 'cheer',
+          prop: 'star',
+          fx: 'orbit_burst',
+          ringTone: 'gold',
+          ringSpeed: 2.6,
+          bubble: '起跳~！',
+        },
+        {
+          durationMs: 360,
+          offsetY: 0,
+          squash: -0.06,
+          eyeStyle: 'happy',
+          mouthStyle: 'smile',
+          gesture: 'idle',
+        },
+      ],
+    }, '起跳~！', '⭐');
+  },
+  onScene: (sceneKey) => {
+    const scene = BUILTIN_PET_SCENES[sceneKey];
+    if (!scene?.script) return;
+    if (activeDuetMode === 'duet') duetStage.exitDuet();
+    machine.playScriptCue(scene.script, scene.label);
+  },
+  onWave: () => {
+    if (activeDuetMode === 'duet') duetStage.exitDuet();
+    machine.playScriptCue({
+      steps: [
+        {
+          durationMs: 750,
+          tilt: -8,
+          offsetY: -6,
+          eyeStyle: 'happy',
+          mouthStyle: 'grin',
+          blush: 0.48,
+          gesture: 'wave',
+          tempo: 1.7,
+          fx: 'sparkles',
+          bubble: '嗨！收到键盘招呼啦~',
+        },
+      ],
+    }, '嗨！收到键盘招呼啦~', '👋');
+  },
+  onDuet: () => {
+    if (activeDuetMode === 'duet') {
+      duetStage.exitDuet();
+      return;
+    }
+    const scenes = Object.values(BUILTIN_DUET_SCENES);
+    const picked = scenes[duetRotateIndex % scenes.length];
+    duetRotateIndex += 1;
+    playDuetTheater({ ...picked.duet, hostName: currentHostLabel });
+  },
+  onEscape: () => {
+    if (!contextMenu.hidden) {
+      closeContextMenu();
+      return;
+    }
+    if (activeDuetMode === 'duet') {
+      duetStage.exitDuet();
+      return;
+    }
+    renderer.stopScript();
+    stage?.classList.remove('keyboard-active');
+  },
+});
+
 pet.addEventListener('click', (event) => {
   closeContextMenu();
+  pet.focus();
   if (pointerDownPos) {
     const moved = Math.hypot(event.screenX - pointerDownPos.x, event.screenY - pointerDownPos.y);
     pointerDownPos = null;
@@ -358,6 +559,19 @@ pet.addEventListener('click', (event) => {
   const script = nextPlayfulClickScript(clickSequenceIndex);
   clickSequenceIndex += 1;
   machine.playScriptCue(script, '你好，我是你的桌面伙伴~');
+});
+
+duetStageEl?.addEventListener('click', () => {
+  pet.focus();
+});
+
+pet.addEventListener('focus', () => {
+  stage?.classList.add('keyboard-active');
+});
+
+pet.addEventListener('blur', () => {
+  keyboard.releaseAll();
+  stage?.classList.remove('keyboard-active');
 });
 
 // Right-click quick context menu
@@ -374,7 +588,20 @@ document.addEventListener('pointerdown', (event) => {
 });
 
 window.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') closeContextMenu();
+  keyboard.handleKeyDown(event);
+});
+
+window.addEventListener('keyup', (event) => {
+  keyboard.handleKeyUp(event);
+});
+
+window.addEventListener('blur', () => {
+  keyboard.releaseAll();
+  stage?.classList.remove('keyboard-active');
+});
+
+document.addEventListener('visibilitychange', () => {
+  syncStagePowerState();
 });
 
 for (const item of contextMenu.querySelectorAll('[data-pet-menu]')) {
@@ -419,6 +646,7 @@ status.addEventListener('click', async () => {
 });
 
 window.addEventListener('beforeunload', () => {
+  keyboard.dispose();
   duetStage.dispose();
   machine.dispose();
   renderer.dispose();
@@ -439,3 +667,4 @@ try {
 } catch (_) {
   machine.setAgentSnapshot({ enabled: false });
 }
+syncStagePowerState();

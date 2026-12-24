@@ -86,6 +86,26 @@
               <label class="toggle-row"><input id="agent-completion-alerts" type="checkbox" checked /> 完成任务时显示强化提示</label>
               <label class="toggle-row"><input id="agent-do-not-disturb" type="checkbox" /> 勿扰模式（保留动作，隐藏提示）</label>
             </div>
+            <details id="pet-keyboard-disclosure" class="advanced-disclosure">
+              <summary>进阶：键盘操控与全局快捷键（全局热键默认关闭）</summary>
+              <div class="pet-keyboard-settings" aria-labelledby="pet-keyboard-title">
+                <div class="subheading">
+                  <h3 id="pet-keyboard-title">键盘操控与全局快捷键</h3>
+                  <span class="pet-keyboard-badge">可选开启</span>
+                </div>
+                <label class="toggle-row"><input id="pet-global-shortcuts" type="checkbox" /> 启用系统全局快捷键（Ctrl+Alt+P/T/A/1/2）</label>
+                <div class="pet-shortcut-grid">
+                  <div class="pet-shortcut-item"><span>显示 / 隐藏桌宠</span><kbd>Ctrl+Alt+P</kbd></div>
+                  <div class="pet-shortcut-item"><span>开关鼠标穿透</span><kbd>Ctrl+Alt+T</kbd></div>
+                  <div class="pet-shortcut-item"><span>唤起键盘操控</span><kbd>Ctrl+Alt+A</kbd></div>
+                  <div class="pet-shortcut-item"><span>表演动态剧本</span><kbd>Ctrl+Alt+1</kbd></div>
+                  <div class="pet-shortcut-item"><span>双人同屏小剧场</span><kbd>Ctrl+Alt+2</kbd></div>
+                  <div class="pet-shortcut-item"><span>聚焦后移动 / 冲刺</span><kbd>WASD / Shift</kbd></div>
+                  <div class="pet-shortcut-item"><span>跳跃 / 挥手 / 剧场</span><kbd>Space / E / G</kbd></div>
+                  <div class="pet-shortcut-item"><span>切换 5 套剧本</span><kbd>1 – 5</kbd></div>
+                </div>
+              </div>
+            </details>
             <p id="agent-link-copy" class="agent-link-copy">桌宠默认跟随当前 App 登录账号所选中的主活 Agent。动作状态仅在本机处理，不会上传到服务器。</p>
             <details id="codex-hook-disclosure" class="advanced-disclosure">
               <summary>高级：外部独立 Codex 终端窗口 Hook（仅当主活为 Codex 时可选）</summary>

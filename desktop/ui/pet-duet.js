@@ -38,8 +38,8 @@ export class PetDuetStage {
     this.canvas = canvas;
     this.ctx = canvas?.getContext ? canvas.getContext('2d') : null;
     this.logicalWidth = Math.max(240, Number(options.width) || 440);
-    this.logicalHeight = Math.max(140, Number(options.height) || 210);
-    this.baseScale = Math.max(0.45, Math.min(1.2, Number(options.scale) || (this.logicalWidth / 440) * 0.96));
+    this.logicalHeight = Math.max(160, Number(options.height) || 256);
+    this.baseScale = Math.max(0.45, Math.min(1.2, Number(options.scale) || (this.logicalWidth / 440) * 0.84));
     this.requestFrame = options.requestFrame
       ?? (typeof globalThis.requestAnimationFrame === 'function'
         ? globalThis.requestAnimationFrame.bind(globalThis)
@@ -61,6 +61,7 @@ export class PetDuetStage {
 
     this.animationSpeed = 1;
     this.reducedMotion = false;
+    this.paused = false;
     this.time = 0;
     this.rafId = null;
     this.lastTimestamp = 0;
@@ -295,22 +296,31 @@ export class PetDuetStage {
     this.guestRig.stepPhysics(dt);
   }
 
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+    if (this.paused) {
+      this.stop();
+    } else if (this.active && !this.reducedMotion && this.ctx && this.rafId === null) {
+      this.start();
+    }
+  }
+
   start() {
-    if (!this.ctx || !this.requestFrame || this.reducedMotion || this.rafId !== null) {
-      this.draw();
+    if (this.paused || !this.ctx || !this.requestFrame || this.reducedMotion || this.rafId !== null) {
+      if (!this.paused) this.draw();
       return;
     }
     this.lastTimestamp = 0;
     const tick = (timestamp) => {
+      if (this.paused || !this.active) {
+        this.rafId = null;
+        return;
+      }
       const dt = this.lastTimestamp ? (timestamp - this.lastTimestamp) / 1000 : 0.016;
       this.lastTimestamp = timestamp;
       this.stepPhysics(dt);
       this.draw();
-      if (this.active) {
-        this.rafId = this.requestFrame(tick);
-      } else {
-        this.rafId = null;
-      }
+      this.rafId = this.requestFrame(tick);
     };
     this.rafId = this.requestFrame(tick);
   }
@@ -380,8 +390,8 @@ export class PetDuetStage {
     const dpr = this.ensureCanvasResolution();
     const w = this.logicalWidth;
     const h = this.logicalHeight;
-    const groundY = h - 24;
-    const baseCy = h * 0.56;
+    const groundY = h - 22;
+    const baseCy = h * 0.68;
     const hostAnchorX = w * 0.28;
     const guestRestX = w * 0.72;
     const slideOff = (1 - this.guestEnterProgress) * (w * 0.34);
@@ -415,22 +425,35 @@ export class PetDuetStage {
       ctx.restore();
     }
 
-    // Host (left, facing right)
-    this.hostRig.drawCharacterAt(ctx, hostAnchorX, baseCy, {
-      scale: this.baseScale,
-      facing: 1,
-      alpha: 1,
-      groundY,
-    });
-
-    // Guest (right, facing left)
-    if (this.guestEnterProgress > 0.02) {
-      this.guestRig.drawCharacterAt(ctx, guestAnchorX, baseCy, {
+    // Dynamic Z-order: draw lifted pet on top and suppress ground shadow when lifted high mid-air
+    const hostLift = this.hostRig.springs.offsetY.value;
+    const guestLift = this.guestRig.springs.offsetY.value;
+    const drawHost = () => {
+      this.hostRig.drawCharacterAt(ctx, hostAnchorX, baseCy, {
         scale: this.baseScale,
-        facing: -1,
-        alpha: guestAlpha,
+        facing: 1,
+        alpha: 1,
+        skipShadow: hostLift < -42,
         groundY,
       });
+    };
+    const drawGuest = () => {
+      if (this.guestEnterProgress > 0.02) {
+        this.guestRig.drawCharacterAt(ctx, guestAnchorX, baseCy, {
+          scale: this.baseScale,
+          facing: -1,
+          alpha: guestAlpha,
+          skipShadow: guestLift < -42,
+          groundY,
+        });
+      }
+    };
+    if (hostLift < guestLift - 12) {
+      drawGuest();
+      drawHost();
+    } else {
+      drawHost();
+      drawGuest();
     }
 
     // Shared travelling prop along quadratic Bézier arc

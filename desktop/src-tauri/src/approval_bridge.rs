@@ -437,6 +437,38 @@ pub fn sanitize_intensity(raw: Option<f32>) -> Option<f32> {
     Some(val.clamp(0.0, 1.0))
 }
 
+pub(crate) fn sanitize_emoji_prop(raw: Option<&str>) -> Option<String> {
+    let cleaned = raw?.trim();
+    if cleaned.is_empty() || cleaned.chars().count() > 8 {
+        return None;
+    }
+    if cleaned.is_ascii() {
+        return None;
+    }
+    let has_forbidden = cleaned.chars().any(|ch| {
+        ch.is_control()
+            || ch.is_whitespace()
+            || ch.is_ascii_alphanumeric()
+            || "<>&\"'/\\".contains(ch)
+    });
+    if has_forbidden {
+        return None;
+    }
+    Some(cleaned.to_string())
+}
+
+pub fn emit_pet_local_cue(app: &AppHandle, script: &Value, message: Option<&str>) {
+    let payload = json!({
+        "script": script,
+        "message": sanitize_activity_detail(message),
+    });
+    for label in ["pet", "main"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.emit("pet-local-cue", &payload);
+        }
+    }
+}
+
 pub fn sanitize_motion_script_value(raw: Option<&Value>) -> Option<Value> {
     let obj = raw?.as_object()?;
     let raw_steps = if let Some(arr) = obj.get("steps").and_then(Value::as_array) {
@@ -446,6 +478,10 @@ pub fn sanitize_motion_script_value(raw: Option<&Value>) -> Option<Value> {
         || obj.contains_key("eyes")
         || obj.contains_key("gesture")
         || obj.contains_key("prop")
+        || obj.contains_key("spin")
+        || obj.contains_key("scale")
+        || obj.contains_key("emojiProp")
+        || obj.contains_key("emoji_prop")
         || obj.contains_key("posture")
         || obj.contains_key("face")
     {
@@ -465,6 +501,8 @@ pub fn sanitize_motion_script_value(raw: Option<&Value>) -> Option<Value> {
         "offsetX",
         "offsetY",
         "tilt",
+        "spin",
+        "scale",
         "lean",
         "squash",
         "bounceAmp",
@@ -482,6 +520,8 @@ pub fn sanitize_motion_script_value(raw: Option<&Value>) -> Option<Value> {
         "blush",
         "gesture",
         "prop",
+        "emojiProp",
+        "emoji_prop",
         "tempo",
         "fx",
         "effect",
@@ -509,6 +549,18 @@ pub fn sanitize_motion_script_value(raw: Option<&Value>) -> Option<Value> {
                                     Value::String(b.chars().take(36).collect()),
                                 );
                             }
+                        } else if key == "emojiProp" || key == "emoji_prop" {
+                            if let Some(emoji) = sanitize_emoji_prop(val.as_str()) {
+                                out.insert("emojiProp".into(), Value::String(emoji));
+                            }
+                        } else if key == "spin" {
+                            if let Some(n) = val.as_f64().filter(|n| n.is_finite()) {
+                                out.insert("spin".into(), json!(n.clamp(-720.0, 720.0)));
+                            }
+                        } else if key == "scale" {
+                            if let Some(n) = val.as_f64().filter(|n| n.is_finite()) {
+                                out.insert("scale".into(), json!(n.clamp(0.6, 1.35)));
+                            }
                         } else if val.is_number() || val.is_boolean() {
                             out.insert(key.to_string(), val.clone());
                         } else if let Some(s) = val.as_str() {
@@ -528,6 +580,18 @@ pub fn sanitize_motion_script_value(raw: Option<&Value>) -> Option<Value> {
                 if key == "bubble" {
                     if let Some(b) = sanitize_activity_detail(val.as_str()) {
                         out.insert("bubble".into(), Value::String(b.chars().take(36).collect()));
+                    }
+                } else if key == "emojiProp" || key == "emoji_prop" {
+                    if let Some(emoji) = sanitize_emoji_prop(val.as_str()) {
+                        out.insert("emojiProp".into(), Value::String(emoji));
+                    }
+                } else if key == "spin" {
+                    if let Some(n) = val.as_f64().filter(|n| n.is_finite()) {
+                        out.insert("spin".into(), json!(n.clamp(-720.0, 720.0)));
+                    }
+                } else if key == "scale" {
+                    if let Some(n) = val.as_f64().filter(|n| n.is_finite()) {
+                        out.insert("scale".into(), json!(n.clamp(0.6, 1.35)));
                     }
                 } else if val.is_number() || val.is_boolean() {
                     out.insert(key.to_string(), val.clone());
@@ -571,6 +635,228 @@ pub fn sanitize_motion_script_value(raw: Option<&Value>) -> Option<Value> {
     } else {
         None
     }
+}
+
+pub fn emit_pet_duet_cue(app: &AppHandle, duet: &Value) {
+    for label in ["pet", "main"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.emit("pet-duet-cue", duet);
+        }
+    }
+}
+
+pub fn sanitize_duet_script_value(raw: Option<&Value>) -> Option<Value> {
+    let obj = raw?.as_object()?;
+    let raw_beats = obj
+        .get("beats")
+        .or_else(|| obj.get("duet_beats"))
+        .or_else(|| obj.get("duetBeats"))?
+        .as_array()?;
+    let mut clean_beats = Vec::new();
+    for raw_beat in raw_beats.iter().take(6) {
+        let Some(b) = raw_beat.as_object() else {
+            continue;
+        };
+        let mut beat = serde_json::Map::new();
+        let duration = b
+            .get("durationMs")
+            .or_else(|| b.get("duration_ms"))
+            .or_else(|| b.get("duration"))
+            .and_then(Value::as_i64)
+            .unwrap_or(1350)
+            .clamp(250, 6000);
+        beat.insert("durationMs".into(), json!(duration));
+
+        let sanitize_actor = |actor_val: &Value| -> Value {
+            let mut out = serde_json::Map::new();
+            let Some(a) = actor_val.as_object() else {
+                return Value::Object(out);
+            };
+            let insert_num =
+                |m: &mut serde_json::Map<String, Value>, k1: &str, k2: &str, min: f64, max: f64| {
+                    if let Some(n) = a
+                        .get(k1)
+                        .or_else(|| a.get(k2))
+                        .and_then(Value::as_f64)
+                        .filter(|v| v.is_finite())
+                    {
+                        m.insert(k1.into(), json!(n.clamp(min, max)));
+                    }
+                };
+            insert_num(&mut out, "offsetX", "offset_x", -120.0, 120.0);
+            insert_num(&mut out, "offsetY", "offset_y", -105.0, 28.0);
+            insert_num(&mut out, "tilt", "tilt", -28.0, 28.0);
+            insert_num(&mut out, "spin", "spin", -720.0, 720.0);
+            insert_num(&mut out, "scale", "scale", 0.6, 1.35);
+            insert_num(&mut out, "lean", "lean", -1.0, 1.0);
+            insert_num(&mut out, "squash", "squash", -0.22, 0.25);
+            insert_num(&mut out, "blush", "blush", 0.0, 1.0);
+            insert_num(&mut out, "ringSpeed", "ring_speed", 0.15, 4.0);
+            for (k1, k2) in [
+                ("eyeStyle", "eye_style"),
+                ("mouthStyle", "mouth_style"),
+                ("gesture", "gesture"),
+                ("prop", "prop"),
+                ("fx", "fx"),
+                ("ringTone", "ring_tone"),
+            ] {
+                if let Some(s) = a.get(k1).or_else(|| a.get(k2)).and_then(Value::as_str) {
+                    if s.len() <= 32
+                        && s.chars()
+                            .all(|ch| ch.is_ascii_alphanumeric() || "_-".contains(ch))
+                    {
+                        out.insert(k1.into(), Value::String(s.to_ascii_lowercase()));
+                    }
+                }
+            }
+            if let Some(emoji) = sanitize_emoji_prop(
+                a.get("emojiProp")
+                    .or_else(|| a.get("emoji_prop"))
+                    .and_then(Value::as_str),
+            ) {
+                out.insert("emojiProp".into(), Value::String(emoji));
+            }
+            if let Some(b_text) = sanitize_activity_detail(a.get("bubble").and_then(Value::as_str))
+            {
+                out.insert(
+                    "bubble".into(),
+                    Value::String(b_text.chars().take(36).collect()),
+                );
+            }
+            Value::Object(out)
+        };
+
+        if let Some(h) = b.get("host").or_else(|| b.get("hostPose")) {
+            beat.insert("host".into(), sanitize_actor(h));
+        }
+        if let Some(g) = b.get("guest").or_else(|| b.get("guestPose")) {
+            beat.insert("guest".into(), sanitize_actor(g));
+        }
+        if let Some(sp) = b
+            .get("sharedProp")
+            .or_else(|| b.get("shared_prop"))
+            .and_then(Value::as_str)
+        {
+            if matches!(
+                sp,
+                "none" | "envelope" | "gift" | "star" | "clipboard" | "coffee" | "question"
+            ) {
+                beat.insert("sharedProp".into(), json!(sp));
+            }
+        }
+        if let Some(pt) = b
+            .get("propTravel")
+            .or_else(|| b.get("prop_travel"))
+            .and_then(Value::as_str)
+        {
+            if matches!(pt, "none" | "host_to_guest" | "guest_to_host" | "center") {
+                beat.insert("propTravel".into(), json!(pt));
+            }
+        }
+        if let Some(cf) = b
+            .get("centerFx")
+            .or_else(|| b.get("center_fx"))
+            .and_then(Value::as_str)
+        {
+            if matches!(
+                cf,
+                "none" | "high_five_spark" | "hearts" | "sparkles" | "chat_pulse" | "question"
+            ) {
+                beat.insert("centerFx".into(), json!(cf));
+            }
+        }
+        clean_beats.push(Value::Object(beat));
+    }
+    if clean_beats.is_empty() {
+        return None;
+    }
+
+    let host_name = sanitize_activity_detail(
+        obj.get("hostName")
+            .or_else(|| obj.get("host_name"))
+            .and_then(Value::as_str),
+    )
+    .map(|s| s.chars().take(40).collect::<String>())
+    .unwrap_or_else(|| "我的 Agent".into());
+    let guest_name = sanitize_activity_detail(
+        obj.get("guestName")
+            .or_else(|| obj.get("guest_name"))
+            .and_then(Value::as_str),
+    )
+    .map(|s| s.chars().take(40).collect::<String>())
+    .unwrap_or_else(|| "好友 Agent".into());
+    let friend_agent_id = obj
+        .get("friendAgentId")
+        .or_else(|| obj.get("friend_agent_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 19 && s.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or("");
+    let guest_pet_id = obj
+        .get("guestPetId")
+        .or_else(|| obj.get("guest_pet_id"))
+        .and_then(Value::as_str)
+        .filter(|id| matches!(*id, "alice-orbit" | "alice-blue" | "realm-night"))
+        .unwrap_or("");
+    let nav_target = sanitize_nav_target(
+        obj.get("navTarget")
+            .or_else(|| obj.get("nav_target"))
+            .and_then(Value::as_str),
+    )
+    .unwrap_or_default();
+
+    let result = json!({
+        "duetId": format!("agent-duet-{}", Uuid::new_v4()),
+        "hostName": host_name,
+        "guestName": guest_name,
+        "friendAgentId": friend_agent_id,
+        "guestPetId": guest_pet_id,
+        "navTarget": nav_target,
+        "beats": clean_beats,
+    });
+    if serde_json::to_string(&result)
+        .map(|s| s.len() <= 6144)
+        .unwrap_or(false)
+    {
+        Some(result)
+    } else {
+        None
+    }
+}
+
+pub fn extract_pet_duet_script(text: &str) -> (String, Option<Value>) {
+    let lower = text.to_ascii_lowercase();
+    if !lower.contains("<pet-duet>") {
+        return (text.to_string(), None);
+    }
+
+    let mut remaining = text;
+    let mut cleaned = String::with_capacity(text.len());
+    let mut latest_duet = None;
+
+    loop {
+        let lower_rem = remaining.to_ascii_lowercase();
+        let Some(open_idx) = lower_rem.find("<pet-duet>") else {
+            cleaned.push_str(remaining);
+            break;
+        };
+        cleaned.push_str(&remaining[..open_idx]);
+        let after_open = &remaining[open_idx + "<pet-duet>".len()..];
+        let lower_after = after_open.to_ascii_lowercase();
+        let Some(close_idx) = lower_after.find("</pet-duet>") else {
+            cleaned.push_str(&remaining[open_idx..]);
+            break;
+        };
+        let inner = after_open[..close_idx].trim();
+        if let Ok(parsed) = serde_json::from_str::<Value>(inner) {
+            if let Some(valid) = sanitize_duet_script_value(Some(&parsed)) {
+                latest_duet = Some(valid);
+            }
+        }
+        remaining = &after_open[close_idx + "</pet-duet>".len()..];
+    }
+
+    (cleaned.trim().to_string(), latest_duet)
 }
 
 pub fn extract_pet_act_script(text: &str) -> (String, Option<Value>) {
@@ -1437,6 +1723,24 @@ mod tests {
         assert_eq!(script["steps"][0]["eyeStyle"], "sparkle");
         assert_eq!(script["steps"][0]["bubble"], "报告写好啦！");
         assert!(script["steps"][0].get("evil").is_none());
+
+        let trick_raw = "<pet-act>{\"steps\":[{\"spin\":999,\"scale\":0.2,\"emojiProp\":\"🎸\",\"bubble\":\"摇滚！\"},{\"emoji_prop\":\"<img/>\"},{\"emojiProp\":\"guitar\"}]}</pet-act>";
+        let (_clean2, trick) = extract_pet_act_script(trick_raw);
+        let trick = trick.expect("trick motion script");
+        assert_eq!(trick["steps"][0]["spin"], 720.0);
+        assert_eq!(trick["steps"][0]["scale"], 0.6);
+        assert_eq!(trick["steps"][0]["emojiProp"], "🎸");
+        assert!(trick["steps"].get(1).is_none());
+        assert!(trick["steps"].get(2).is_none());
+
+        let duet_raw = "来咯！\n<pet-duet>{\"guestName\":\"jucodex Agent\",\"beats\":[{\"durationMs\":1300,\"host\":{\"offsetX\":92,\"offsetY\":8,\"gesture\":\"cheer\",\"bubble\":\"举高高！\"},\"guest\":{\"offsetX\":92,\"offsetY\":-88,\"spin\":360,\"scale\":1.06,\"emojiProp\":\"🏆\",\"bubble\":\"哇好高！\"},\"centerFx\":\"sparkles\"}]}</pet-duet>";
+        let (duet_clean, duet) = extract_pet_duet_script(duet_raw);
+        assert_eq!(duet_clean, "来咯！");
+        let duet = duet.expect("valid duet script");
+        assert_eq!(duet["guestName"], "jucodex Agent");
+        assert_eq!(duet["beats"][0]["guest"]["offsetY"], -88.0);
+        assert_eq!(duet["beats"][0]["guest"]["spin"], 360.0);
+        assert_eq!(duet["beats"][0]["guest"]["emojiProp"], "🏆");
 
         assert!(sanitize_activity_detail(Some("Bearer secret-token")).is_none());
         assert!(sanitize_activity_detail(Some("arpd_1234567890")).is_none());

@@ -18,6 +18,7 @@ use tauri::{
     AppHandle, Emitter, Manager, Runtime, State, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_updater::UpdaterExt;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use url::Url;
@@ -42,7 +43,7 @@ const CREDENTIAL_USER: &str = "pet-device-token";
 const SOLO_WINDOW_WIDTH: f64 = 284.0;
 const SOLO_WINDOW_HEIGHT: f64 = 296.0;
 const DUET_WINDOW_WIDTH: f64 = 468.0;
-const DUET_WINDOW_HEIGHT: f64 = 308.0;
+const DUET_WINDOW_HEIGHT: f64 = 356.0;
 
 struct PetRuntime {
     client: Client,
@@ -164,6 +165,10 @@ struct DesktopDeviceAuthorizationStatus {
     state: String,
 }
 
+fn clamp_pet_move_delta(value: i32) -> i32 {
+    value.clamp(-80, 80)
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
@@ -177,6 +182,7 @@ struct PetPreferences {
     agent_idle_timeout_seconds: u64,
     agent_completion_alerts: bool,
     agent_do_not_disturb: bool,
+    global_shortcuts_enabled: bool,
 }
 
 impl Default for PetPreferences {
@@ -191,6 +197,7 @@ impl Default for PetPreferences {
             agent_idle_timeout_seconds: 90,
             agent_completion_alerts: true,
             agent_do_not_disturb: false,
+            global_shortcuts_enabled: false,
         }
     }
 }
@@ -746,10 +753,19 @@ fn sanitize_duet_motion_step(raw: &Value) -> Option<Value> {
                 }
             }
         };
-    insert_f64(&mut out, "offset_x", "offsetX", -40.0, 40.0);
-    insert_f64(&mut out, "offset_y", "offsetY", -28.0, 18.0);
+    insert_f64(&mut out, "offset_x", "offsetX", -120.0, 120.0);
+    insert_f64(&mut out, "offset_y", "offsetY", -105.0, 28.0);
     insert_f64(&mut out, "tilt", "tilt", -28.0, 28.0);
+    insert_f64(&mut out, "spin", "spin", -720.0, 720.0);
+    insert_f64(&mut out, "scale", "scale", 0.6, 1.35);
     insert_f64(&mut out, "lean", "lean", -1.0, 1.0);
+    if let Some(emoji) = approval_bridge::sanitize_emoji_prop(
+        obj.get("emoji_prop")
+            .or_else(|| obj.get("emojiProp"))
+            .and_then(Value::as_str),
+    ) {
+        out.insert("emoji_prop".into(), json!(emoji));
+    }
 
     if let Some(v) = obj
         .get("eye_style")
@@ -1392,9 +1408,15 @@ async fn confirm_pet_action(app: AppHandle, runtime: State<'_, PetRuntime>) -> R
         .map_err(|_| "桌宠互动确认状态不可用".to_string())?
         .take()
         .ok_or_else(|| "没有等待确认的桌宠互动".to_string())?;
+    let sent_action = action.clone();
     send_pet_action(app.clone(), action).await?;
-    if let Some(window) = app.get_webview_window("pet") {
-        let _ = window.emit("pet-action-resolved", json!({"sent": true}));
+    for label in ["pet", "main"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.emit(
+                "pet-action-resolved",
+                json!({ "sent": true, "action": sent_action }),
+            );
+        }
     }
     Ok(())
 }
@@ -1752,6 +1774,145 @@ fn get_desktop_pet_preferences(app: AppHandle) -> Result<PetPreferences, String>
     load_pet_preferences(&app)
 }
 
+fn emit_pet_global_shortcut<R: Runtime>(app: &AppHandle<R>, payload: Value) {
+    for label in ["pet", "main"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.emit("pet-global-shortcut", &payload);
+        }
+    }
+}
+
+fn pet_shortcut_specs() -> [(Shortcut, &'static str); 5] {
+    let mods = Modifiers::CONTROL | Modifiers::ALT;
+    [
+        (Shortcut::new(Some(mods), Code::KeyP), "toggle_visible"),
+        (Shortcut::new(Some(mods), Code::KeyT), "toggle_passthrough"),
+        (Shortcut::new(Some(mods), Code::KeyA), "focus_keyboard"),
+        (Shortcut::new(Some(mods), Code::Digit1), "play"),
+        (Shortcut::new(Some(mods), Code::Digit2), "duet"),
+    ]
+}
+
+fn dispatch_pet_global_shortcut<R: Runtime>(app: &AppHandle<R>, action: &str) {
+    match action {
+        "toggle_visible" => {
+            if let Some(window) = app.get_webview_window("pet") {
+                let next_visible = !window.is_visible().unwrap_or(false);
+                if next_visible {
+                    let _ = window.unminimize();
+                    let _ = set_pet_passthrough(app, false);
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                } else {
+                    let _ = window.hide();
+                }
+                persist_pet_visibility(app, next_visible);
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ =
+                        main_win.emit("pet-visibility-changed", json!({ "visible": next_visible }));
+                }
+                emit_pet_global_shortcut(
+                    app,
+                    json!({ "action": "visibility", "visible": next_visible }),
+                );
+            }
+        }
+        "toggle_passthrough" => {
+            let current = app
+                .try_state::<PetRuntime>()
+                .is_some_and(|runtime| runtime.passthrough.load(Ordering::SeqCst));
+            let next = !current;
+            if set_pet_passthrough(app, next).is_ok() {
+                emit_pet_global_shortcut(app, json!({ "action": "passthrough", "enabled": next }));
+            }
+        }
+        "focus_keyboard" => {
+            if let Some(window) = app.get_webview_window("pet") {
+                let _ = window.unminimize();
+                let _ = set_pet_passthrough(app, false);
+                let _ = window.show();
+                let _ = window.set_focus();
+                persist_pet_visibility(app, true);
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.emit("pet-visibility-changed", json!({ "visible": true }));
+                }
+                let _ = window.emit("pet-global-shortcut", json!({ "action": "focus_keyboard" }));
+            }
+        }
+        "play" | "duet" => {
+            if let Some(window) = app.get_webview_window("pet") {
+                if !window.is_visible().unwrap_or(false) {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    persist_pet_visibility(app, true);
+                    if let Some(main_win) = app.get_webview_window("main") {
+                        let _ = main_win.emit("pet-visibility-changed", json!({ "visible": true }));
+                    }
+                }
+            }
+            emit_pet_global_shortcut(app, json!({ "action": action }));
+        }
+        _ => {}
+    }
+}
+
+fn sync_global_shortcuts<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
+    let manager = app.global_shortcut();
+    let _ = manager.unregister_all();
+    if !enabled {
+        return;
+    }
+    for (shortcut, _action) in pet_shortcut_specs() {
+        let _ = manager.register(shortcut);
+    }
+}
+
+#[tauri::command]
+fn move_desktop_pet_by(app: AppHandle, dx: i32, dy: i32) -> Result<(i32, i32), String> {
+    let clamped_dx = clamp_pet_move_delta(dx);
+    let clamped_dy = clamp_pet_move_delta(dy);
+    let window = app
+        .get_webview_window("pet")
+        .ok_or_else(|| "桌宠窗口不可用".to_string())?;
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let pos = window.outer_position().map_err(|error| error.to_string())?;
+    let size = window.outer_size().map_err(|error| error.to_string())?;
+
+    let mut nx = pos.x + (clamped_dx as f64 * scale).round() as i32;
+    let mut ny = pos.y + (clamped_dy as f64 * scale).round() as i32;
+
+    if let Ok(monitors) = window.available_monitors() {
+        if !monitors.is_empty() {
+            let mut min_x = i32::MAX;
+            let mut min_y = i32::MAX;
+            let mut max_x = i32::MIN;
+            let mut max_y = i32::MIN;
+            for monitor in monitors {
+                let mpos = monitor.position();
+                let msize = monitor.size();
+                min_x = min_x.min(mpos.x);
+                min_y = min_y.min(mpos.y);
+                max_x = max_x.max(mpos.x + msize.width as i32);
+                max_y = max_y.max(mpos.y + msize.height as i32);
+            }
+            let bound_max_x = (max_x - size.width as i32).max(min_x);
+            let bound_max_y = (max_y - size.height as i32).max(min_y);
+            nx = nx.clamp(min_x, bound_max_x);
+            ny = ny.clamp(min_y, bound_max_y);
+        }
+    } else if let Ok(Some(monitor)) = window.current_monitor() {
+        let mpos = monitor.position();
+        let msize = monitor.size();
+        let bound_max_x = (mpos.x + msize.width as i32 - size.width as i32).max(mpos.x);
+        let bound_max_y = (mpos.y + msize.height as i32 - size.height as i32).max(mpos.y);
+        nx = nx.clamp(mpos.x, bound_max_x);
+        ny = ny.clamp(mpos.y, bound_max_y);
+    }
+
+    let _ = window.set_position(tauri::PhysicalPosition::new(nx, ny));
+    Ok((nx, ny))
+}
+
 #[tauri::command]
 fn set_desktop_pet_preferences(
     app: AppHandle,
@@ -1759,6 +1920,7 @@ fn set_desktop_pet_preferences(
 ) -> Result<PetPreferences, String> {
     let preferences = validate_pet_preferences(preferences)?;
     save_pet_preferences(&app, &preferences)?;
+    sync_global_shortcuts(&app, preferences.global_shortcuts_enabled);
     for label in ["pet", "main"] {
         if let Some(window) = app.get_webview_window(label) {
             let _ = window.emit("pet-preferences", &preferences);
@@ -2024,6 +2186,21 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    for (spec, action) in pet_shortcut_specs() {
+                        if shortcut == &spec {
+                            dispatch_pet_global_shortcut(app, action);
+                            break;
+                        }
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             ack_pet_interaction,
@@ -2037,6 +2214,7 @@ pub fn run() {
             set_desktop_pet_preferences,
             pet_open_shell_module,
             set_desktop_pet_stage_mode,
+            move_desktop_pet_by,
             play_desktop_pet_script,
             play_desktop_pet_duet,
             reply_pet_interaction,
@@ -2229,6 +2407,10 @@ pub fn run() {
                 emit_connection(app.handle(), "offline", "需要授权这台设备");
                 emit_message_connection(app.handle(), "offline", "需要授权这台设备后使用平台功能");
             }
+            let shortcut_enabled = load_pet_preferences(app.handle())
+                .map(|prefs| prefs.global_shortcuts_enabled)
+                .unwrap_or(false);
+            sync_global_shortcuts(app.handle(), shortcut_enabled);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -2318,6 +2500,19 @@ mod tests {
         for invalid in invalid_tokens {
             assert!(!valid_device_token(&invalid), "accepted {invalid}");
         }
+    }
+
+    #[test]
+    fn pet_preferences_default_global_shortcuts_and_clamp_move_deltas() {
+        let legacy: PetPreferences =
+            serde_json::from_str(r#"{"petId":"realm-night","size":"large"}"#).unwrap();
+        assert!(!legacy.global_shortcuts_enabled);
+        assert_eq!(legacy.pet_id, "realm-night");
+        assert_eq!(legacy.size, "large");
+
+        assert_eq!(clamp_pet_move_delta(500), 80);
+        assert_eq!(clamp_pet_move_delta(-500), -80);
+        assert_eq!(clamp_pet_move_delta(18), 18);
     }
 
     #[cfg(windows)]

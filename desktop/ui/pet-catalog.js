@@ -94,6 +94,7 @@ export const DEFAULT_PET_PREFERENCES = Object.freeze({
   agentIdleTimeoutSeconds: 90,
   agentCompletionAlerts: true,
   agentDoNotDisturb: false,
+  globalShortcutsEnabled: false,
 });
 
 const SIZES = new Set(['small', 'medium', 'large']);
@@ -124,6 +125,7 @@ export function normalizePetPreferences(value = {}) {
       : DEFAULT_PET_PREFERENCES.agentIdleTimeoutSeconds,
     agentCompletionAlerts: source.agentCompletionAlerts ?? source.agent_completion_alerts ?? DEFAULT_PET_PREFERENCES.agentCompletionAlerts,
     agentDoNotDisturb: source.agentDoNotDisturb ?? source.agent_do_not_disturb ?? DEFAULT_PET_PREFERENCES.agentDoNotDisturb,
+    globalShortcutsEnabled: Boolean(source.globalShortcutsEnabled ?? source.global_shortcuts_enabled ?? DEFAULT_PET_PREFERENCES.globalShortcutsEnabled),
   });
 }
 

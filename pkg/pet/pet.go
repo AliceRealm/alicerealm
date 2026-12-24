@@ -161,11 +161,14 @@ type MotionStep struct {
 	OffsetX    float64 `json:"offset_x,omitempty"`
 	OffsetY    float64 `json:"offset_y,omitempty"`
 	Tilt       float64 `json:"tilt,omitempty"`
+	Spin       float64 `json:"spin,omitempty"`
+	Scale      float64 `json:"scale,omitempty"`
 	Lean       float64 `json:"lean,omitempty"`
 	EyeStyle   string  `json:"eye_style,omitempty"`
 	MouthStyle string  `json:"mouth_style,omitempty"`
 	Gesture    string  `json:"gesture,omitempty"`
 	Prop       string  `json:"prop,omitempty"`
+	EmojiProp  string  `json:"emoji_prop,omitempty"`
 	Fx         string  `json:"fx,omitempty"`
 	RingTone   string  `json:"ring_tone,omitempty"`
 	Bubble     string  `json:"bubble,omitempty"`
@@ -363,6 +366,27 @@ func inFiniteRange(v, min, max float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= min && v <= max
 }
 
+func isSafeEmojiProp(s string) bool {
+	if s == "" {
+		return true
+	}
+	if utf8.RuneCountInString(s) > 8 {
+		return false
+	}
+	hasNonASCII := false
+	for _, r := range s {
+		if r >= 0x80 {
+			hasNonASCII = true
+		}
+		if unicode.IsControl(r) || unicode.IsSpace(r) ||
+			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
+			strings.ContainsRune("<>&\"'/\\", r) {
+			return false
+		}
+	}
+	return hasNonASCII
+}
+
 func validateMotionStep(step *MotionStep) error {
 	if step == nil {
 		return nil
@@ -370,10 +394,17 @@ func validateMotionStep(step *MotionStep) error {
 	if step.DurationMs != 0 && (step.DurationMs < 250 || step.DurationMs > 6000) {
 		return ErrInvalid
 	}
-	if !inFiniteRange(step.OffsetX, -40, 40) ||
-		!inFiniteRange(step.OffsetY, -28, 18) ||
+	if !inFiniteRange(step.OffsetX, -120, 120) ||
+		!inFiniteRange(step.OffsetY, -105, 28) ||
 		!inFiniteRange(step.Tilt, -28, 28) ||
+		!inFiniteRange(step.Spin, -720, 720) ||
 		!inFiniteRange(step.Lean, -1, 1) {
+		return ErrInvalid
+	}
+	if step.Scale != 0 && !inFiniteRange(step.Scale, 0.6, 1.35) {
+		return ErrInvalid
+	}
+	if !isSafeEmojiProp(step.EmojiProp) {
 		return ErrInvalid
 	}
 	if _, ok := allowedEyeStyles[step.EyeStyle]; !ok {
