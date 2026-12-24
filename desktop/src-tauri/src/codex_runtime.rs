@@ -178,6 +178,7 @@ struct RuntimeState {
     pet_detail: Option<String>,
     pet_intensity: Option<f32>,
     pet_script: Option<Value>,
+    pet_duet: Option<Value>,
 }
 
 impl Default for RuntimeState {
@@ -202,6 +203,7 @@ impl Default for RuntimeState {
             pet_detail: None,
             pet_intensity: None,
             pet_script: None,
+            pet_duet: None,
         }
     }
 }
@@ -401,7 +403,7 @@ fn pet_status(status: &str) -> &'static str {
 
 fn emit_snapshot(app: &AppHandle, shared: &CodexShared) {
     let current = snapshot(shared);
-    let (activity_kind, detail, intensity, script) = {
+    let (activity_kind, detail, intensity, script, duet) = {
         let mut state = shared
             .state
             .lock()
@@ -411,6 +413,7 @@ fn emit_snapshot(app: &AppHandle, shared: &CodexShared) {
             state.pet_detail.clone(),
             state.pet_intensity,
             state.pet_script.take(),
+            state.pet_duet.take(),
         )
     };
     let ctx = shared
@@ -436,6 +439,12 @@ fn emit_snapshot(app: &AppHandle, shared: &CodexShared) {
     let label =
         super::approval_bridge::format_bound_agent_label(ctx.agent_name.as_deref(), Some("codex"))
             .unwrap_or_else(|| "Codex".into());
+    if let Some(ref cue_script) = script {
+        super::approval_bridge::emit_pet_local_cue(app, cue_script, None);
+    }
+    if let Some(ref cue_duet) = duet {
+        super::approval_bridge::emit_pet_duet_cue(app, cue_duet);
+    }
     super::approval_bridge::report_local_agent_activity(
         app,
         super::approval_bridge::LocalAgentActivity {
@@ -1360,9 +1369,14 @@ async fn handle_message(app: &AppHandle, shared: &Arc<CodexShared>, message: Val
             match item.get("type").and_then(Value::as_str) {
                 Some("agentMessage") => {
                     let raw_text = value_raw_text(item.get("text"));
-                    let (text, script) = super::approval_bridge::extract_pet_act_script(&raw_text);
+                    let (act_clean, script) =
+                        super::approval_bridge::extract_pet_act_script(&raw_text);
+                    let (text, duet) = super::approval_bridge::extract_pet_duet_script(&act_clean);
                     if script.is_some() {
                         state.pet_script = script;
+                    }
+                    if duet.is_some() {
+                        state.pet_duet = duet;
                     }
                     let phase = item
                         .get("phase")

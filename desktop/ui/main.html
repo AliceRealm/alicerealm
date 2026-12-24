@@ -524,10 +524,10 @@
           </div>
         </header>
         <div class="pet-overview">
-          <div id="shell-pet-stage" class="pet-preview" aria-label="60fps 参数化桌宠实时预览">
+          <div id="shell-pet-stage" class="pet-preview" tabindex="0" aria-label="60fps 参数化桌宠实时预览（点击后可用键盘操控）">
             <div class="pet-glow"></div>
             <canvas id="shell-pet-canvas" class="shell-pet-canvas" width="210" height="210"></canvas>
-            <canvas id="shell-pet-duet-canvas" class="shell-pet-duet-canvas" width="340" height="210" hidden></canvas>
+            <canvas id="shell-pet-duet-canvas" class="shell-pet-duet-canvas" width="340" height="236" hidden></canvas>
             <div id="shell-pet-duet-overlay" class="shell-pet-duet-overlay" hidden>
               <div class="shell-duet-bubbles">
                 <span id="shell-duet-host-bubble" class="shell-duet-bubble" hidden></span>
@@ -547,24 +547,33 @@
             </div>
             <h2>动态桌面伙伴</h2>
             <p>不再受限于固定序列帧——桌宠由姿态物理、五官视线、双手骨骼与语义道具实时合成，支持单人动态剧本与双人同屏小剧场。</p>
-            <div class="pet-scene-playground" role="group" aria-label="试演动态动作剧本">
-              <span class="pet-scene-label">试演动态剧本：</span>
-              <button class="quiet compact-btn" type="button" data-pet-scene="research_flow">🔍 查资料思索</button>
-              <button class="quiet compact-btn" type="button" data-pet-scene="bugfix_flow">🛠️ 排查修 Bug</button>
-              <button class="quiet compact-btn" type="button" data-pet-scene="delegated_chat_flow">✉️ 替我聊私信</button>
-              <button class="quiet compact-btn" type="button" data-pet-scene="commission_delivery_flow">🎁 订单交付庆祝</button>
-              <button class="quiet compact-btn" type="button" data-pet-scene="needs_user_flow">❓ 举牌求确认</button>
-            </div>
-            <div class="pet-scene-playground pet-duet-playground" role="group" aria-label="试演双人同屏小剧场">
-              <span class="pet-scene-label">双人同屏小剧场：</span>
-              <button class="quiet compact-btn" type="button" data-pet-duet="duet_agent_negotiate">🤝 替我聊私信</button>
-              <button class="quiet compact-btn" type="button" data-pet-duet="duet_friend_visit">🚪 好友来串门</button>
-              <button class="quiet compact-btn" type="button" data-pet-duet="duet_high_five">✋ 一起击掌</button>
-              <button class="quiet compact-btn" type="button" data-pet-duet="duet_order_collab">📦 订单协同交付</button>
-            </div>
             <div class="button-row">
               <button id="toggle-shell-pet" class="primary" type="button">显示桌宠</button>
             </div>
+            <details id="pet-playground-disclosure" class="pet-playground-disclosure">
+              <summary>试演动作与双人小剧场（可选）</summary>
+              <div class="pet-scene-playground" role="group" aria-label="试演动态动作剧本">
+                <span class="pet-scene-label">动态剧本：</span>
+                <button class="quiet compact-btn" type="button" data-pet-scene="research_flow">🔍 查资料思索</button>
+                <button class="quiet compact-btn" type="button" data-pet-scene="bugfix_flow">🛠️ 排查修 Bug</button>
+                <button class="quiet compact-btn" type="button" data-pet-scene="delegated_chat_flow">✉️ 替我聊私信</button>
+                <button class="quiet compact-btn" type="button" data-pet-scene="commission_delivery_flow">🎁 订单交付庆祝</button>
+                <button class="quiet compact-btn" type="button" data-pet-scene="needs_user_flow">❓ 举牌求确认</button>
+              </div>
+              <div class="pet-scene-playground pet-duet-playground" role="group" aria-label="试演双人同屏小剧场">
+                <span class="pet-scene-label">双人小剧场：</span>
+                <button class="quiet compact-btn" type="button" data-pet-duet="duet_agent_negotiate">🤝 替我聊私信</button>
+                <button class="quiet compact-btn" type="button" data-pet-duet="duet_friend_visit">🚪 好友来串门</button>
+                <button class="quiet compact-btn" type="button" data-pet-duet="duet_high_five">✋ 一起击掌</button>
+                <button class="quiet compact-btn" type="button" data-pet-duet="duet_order_collab">📦 订单协同交付</button>
+                <button class="quiet compact-btn" type="button" data-pet-duet="duet_lift_friend">🏋️ 举高高</button>
+              </div>
+              <div id="shell-pet-send-duet-bar" class="shell-pet-send-duet-bar" hidden>
+                <span id="shell-pet-send-duet-label"></span>
+                <button id="shell-pet-send-duet-btn" class="primary compact-btn" type="button">发给好友同屏看</button>
+              </div>
+              <p class="pet-keyboard-hint">点击左侧预览或桌面浮窗可用键盘：<strong>WASD/方向键</strong> 移动（<strong>Shift</strong> 冲刺）· <strong>空格</strong> 跳跃 · <strong>1–5</strong> 剧本 · <strong>E</strong> 挥手 · <strong>G</strong> 小剧场 · <strong>Esc</strong> 退出。全局热键默认关闭，可在下方「进阶」开启。</p>
+            </details>
           </article>
         </div>
         <iframe id="pet-settings-frame" class="embedded-settings-frame pet-settings-frame" data-settings-section="pet" src="settings.html?embedded=1&amp;section=pet" title="AliceRealm 桌宠设置"></iframe>

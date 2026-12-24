@@ -82,6 +82,42 @@ func TestValidateInteractionDuetPayload(t *testing.T) {
 		t.Fatalf("valid duet interaction rejected: %v", err)
 	}
 
+	liftValid := CreateInteractionInput{
+		RequestID:       "req-duet-lift",
+		ReceiverAgentID: 2,
+		EventType:       "emote",
+		Payload: InteractionPayload{
+			Message:     "举高高！",
+			EmoteID:     "custom_duet",
+			SenderName:  "WorkBuddy",
+			SenderPetID: "alice-orbit",
+			DuetBeats: []DuetBeat{
+				{
+					DurationMs: 1200,
+					Host: &MotionStep{
+						OffsetX: 92,
+						OffsetY: 8,
+						Gesture: "cheer",
+						Bubble:  "嘿咻！",
+					},
+					Guest: &MotionStep{
+						OffsetX:   92,
+						OffsetY:   -88,
+						Spin:      360,
+						Scale:     1.08,
+						EyeStyle:  "wide",
+						EmojiProp: "🏆",
+						Bubble:    "哇啊啊好高！",
+					},
+					CenterFx: "sparkles",
+				},
+			},
+		},
+	}
+	if err := ValidateInteraction(liftValid); err != nil {
+		t.Fatalf("valid lift duet interaction rejected: %v", err)
+	}
+
 	invalid := []CreateInteractionInput{
 		{
 			RequestID:       "req-duet-bad-sender",
@@ -141,7 +177,37 @@ func TestValidateInteractionDuetPayload(t *testing.T) {
 			RequestID:       "req-duet-bad-offset",
 			ReceiverAgentID: 2,
 			EventType:       "wave",
-			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Host: &MotionStep{OffsetX: 41}}}},
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Host: &MotionStep{OffsetX: 121}}}},
+		},
+		{
+			RequestID:       "req-duet-bad-offset-y",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Guest: &MotionStep{OffsetY: -106}}}},
+		},
+		{
+			RequestID:       "req-duet-bad-spin",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Guest: &MotionStep{Spin: 721}}}},
+		},
+		{
+			RequestID:       "req-duet-bad-scale",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Guest: &MotionStep{Scale: 0.4}}}},
+		},
+		{
+			RequestID:       "req-duet-bad-emoji",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Guest: &MotionStep{EmojiProp: "<img/>"}}}},
+		},
+		{
+			RequestID:       "req-duet-ascii-emoji",
+			ReceiverAgentID: 2,
+			EventType:       "wave",
+			Payload:         InteractionPayload{DuetBeats: []DuetBeat{{Guest: &MotionStep{EmojiProp: "guitar"}}}},
 		},
 		{
 			RequestID:       "req-duet-nan-tilt",

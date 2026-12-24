@@ -140,6 +140,7 @@ const agentController = document.querySelector('#agent-controller');
 const agentIdleTimeout = document.querySelector('#agent-idle-timeout');
 const agentCompletionAlerts = document.querySelector('#agent-completion-alerts');
 const agentDoNotDisturb = document.querySelector('#agent-do-not-disturb');
+const petGlobalShortcuts = document.querySelector('#pet-global-shortcuts');
 const agentLinkState = document.querySelector('#agent-link-state');
 const agentLinkCopy = document.querySelector('#agent-link-copy');
 const codexHookDisclosure = document.querySelector('#codex-hook-disclosure');
@@ -363,6 +364,7 @@ function readPetPreferenceForm() {
     agentIdleTimeoutSeconds: Number(agentIdleTimeout.value),
     agentCompletionAlerts: agentCompletionAlerts.checked,
     agentDoNotDisturb: agentDoNotDisturb.checked,
+    globalShortcutsEnabled: petGlobalShortcuts ? petGlobalShortcuts.checked : true,
   });
 }
 
@@ -386,6 +388,7 @@ function populatePetPreferenceForm(value) {
   agentIdleTimeout.value = String(preferences.agentIdleTimeoutSeconds);
   agentCompletionAlerts.checked = preferences.agentCompletionAlerts;
   agentDoNotDisturb.checked = preferences.agentDoNotDisturb;
+  if (petGlobalShortcuts) petGlobalShortcuts.checked = preferences.globalShortcutsEnabled;
   renderAgentLinkStatus(latestAgentSnapshot, preferences.agentController);
   petPreferenceState.textContent = '已保存';
   renderPetLibrary();
@@ -399,7 +402,7 @@ async function refreshPetPreferences() {
   }
 }
 
-for (const control of [petSize, petMotion, agentLinkEnabled, agentController, agentIdleTimeout, agentCompletionAlerts, agentDoNotDisturb]) {
+for (const control of [petSize, petMotion, agentLinkEnabled, agentController, agentIdleTimeout, agentCompletionAlerts, agentDoNotDisturb, petGlobalShortcuts].filter(Boolean)) {
   control.addEventListener('change', () => {
     if (control === petSize) syncPetSizeButtons(petSize.value);
     petPreferenceState.textContent = '有未保存修改';

@@ -425,8 +425,12 @@ export class PetRig {
         : null);
     this.logicalSize = options.size || 200;
     this.themeId = 'alice-orbit';
+    this.facing = 1;
     this.animationSpeed = 1;
     this.reducedMotion = false;
+    this.targetFps = 60;
+    this.paused = false;
+    this.lastDrawTimestamp = 0;
     this.pose = DEFAULT_POSE;
     this.pointer = { x: 0, y: 0, active: false };
 
@@ -436,6 +440,8 @@ export class PetRig {
     this.blinkProgress = 0;
     this.activeProp = 'none';
     this.targetProp = 'none';
+    this.activeEmojiProp = '';
+    this.targetEmojiProp = '';
     this.rafId = null;
     this.lastTimestamp = 0;
 
@@ -443,6 +449,8 @@ export class PetRig {
       offsetX: createSpring(0, 140, 16),
       offsetY: createSpring(0, 165, 15),
       tilt: createSpring(0, 150, 15),
+      spin: createSpring(0, 115, 14),
+      charScale: createSpring(1, 155, 16),
       lean: createSpring(0, 130, 16),
       squash: createSpring(0, 230, 15),
       earLeft: createSpring(0, 175, 14),
@@ -458,6 +466,7 @@ export class PetRig {
       handRX: createSpring(50, 190, 17),
       handRY: createSpring(18, 190, 17),
       propScale: createSpring(0, 220, 17),
+      emojiScale: createSpring(0, 220, 17),
     };
 
     this.setPose(DEFAULT_POSE);
@@ -465,6 +474,13 @@ export class PetRig {
 
   setTheme(themeId) {
     this.themeId = RIG_PALETTES[themeId] ? themeId : 'alice-orbit';
+    this.draw();
+  }
+
+  setFacing(dir) {
+    const next = Number(dir) < 0 ? -1 : 1;
+    if (this.facing === next) return;
+    this.facing = next;
     this.draw();
   }
 
@@ -499,6 +515,8 @@ export class PetRig {
     this.springs.offsetX.target = pose.offsetX;
     this.springs.offsetY.target = pose.offsetY;
     this.springs.tilt.target = pose.tilt;
+    this.springs.spin.target = pose.spin;
+    this.springs.charScale.target = pose.scale;
     this.springs.lean.target = pose.lean;
     this.springs.squash.target = pose.squash;
     this.springs.earLeft.target = pose.earLeft;
@@ -519,8 +537,21 @@ export class PetRig {
       }
     }
 
+    const nextEmoji = typeof pose.emojiProp === 'string' ? pose.emojiProp : '';
+    if (nextEmoji !== this.targetEmojiProp) {
+      this.targetEmojiProp = nextEmoji;
+      if (!nextEmoji) {
+        this.springs.emojiScale.target = 0;
+      } else {
+        this.activeEmojiProp = nextEmoji;
+        this.springs.emojiScale.value = Math.min(this.springs.emojiScale.value, 0.35);
+        this.springs.emojiScale.target = 1;
+      }
+    }
+
     if (this.reducedMotion) {
       this.activeProp = pose.prop;
+      this.activeEmojiProp = nextEmoji;
       this.springs.gazeX.target = pose.gazeX;
       this.springs.gazeY.target = pose.gazeY;
       this.updateHandTargets(0);
@@ -656,6 +687,9 @@ export class PetRig {
     if (this.targetProp === 'none' && this.springs.propScale.value < 0.04) {
       this.activeProp = 'none';
     }
+    if (!this.targetEmojiProp && this.springs.emojiScale.value < 0.04) {
+      this.activeEmojiProp = '';
+    }
 
     this.ringPhase = (this.ringPhase + scaledDt * 1.35 * this.springs.ringSpeed.value) % (Math.PI * 2);
 
@@ -670,15 +704,42 @@ export class PetRig {
     }
   }
 
+  setTargetFps(fps) {
+    const next = Math.min(60, Math.max(10, Number(fps) || 60));
+    this.targetFps = next;
+  }
+
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+    if (this.paused) {
+      this.stop();
+    } else if (!this.reducedMotion && this.ctx && this.rafId === null) {
+      this.start();
+    }
+  }
+
   start() {
-    if (!this.ctx || !this.requestFrame || this.reducedMotion || this.rafId !== null) {
-      this.draw();
+    if (this.paused || !this.ctx || !this.requestFrame || this.reducedMotion || this.rafId !== null) {
+      if (!this.paused) this.draw();
       return;
     }
     this.lastTimestamp = 0;
+    this.lastDrawTimestamp = 0;
     const tick = (timestamp) => {
-      const dt = this.lastTimestamp ? (timestamp - this.lastTimestamp) / 1000 : 0.016;
+      if (this.paused) {
+        this.rafId = null;
+        return;
+      }
+      if (this.targetFps < 60 && this.lastDrawTimestamp) {
+        const minIntervalMs = 1000 / this.targetFps;
+        if (timestamp - this.lastDrawTimestamp < minIntervalMs - 1) {
+          this.rafId = this.requestFrame(tick);
+          return;
+        }
+      }
+      const dt = this.lastDrawTimestamp ? (timestamp - this.lastDrawTimestamp) / 1000 : 0.016;
       this.lastTimestamp = timestamp;
+      this.lastDrawTimestamp = timestamp;
       this.stepPhysics(dt);
       this.draw();
       this.rafId = this.requestFrame(tick);
@@ -711,9 +772,14 @@ export class PetRig {
   currentSnapshot() {
     return {
       themeId: this.themeId,
+      facing: this.facing,
+      targetFps: this.targetFps,
+      paused: this.paused,
       offsetX: this.springs.offsetX.value,
       offsetY: this.springs.offsetY.value,
       tilt: this.springs.tilt.value,
+      spin: this.springs.spin.value,
+      charScale: this.springs.charScale.value,
       lean: this.springs.lean.value,
       squash: this.springs.squash.value,
       gazeX: this.springs.gazeX.value,
@@ -723,6 +789,7 @@ export class PetRig {
       handRX: this.springs.handRX.value,
       handRY: this.springs.handRY.value,
       activeProp: this.activeProp,
+      activeEmojiProp: this.activeEmojiProp,
       propScale: this.springs.propScale.value,
       ringSpeed: this.springs.ringSpeed.value,
       eyeStyle: this.pose.eyeStyle,
@@ -743,7 +810,7 @@ export class PetRig {
 
     this.drawCharacterAt(ctx, size * 0.5, size * 0.56, {
       scale: 1,
-      facing: 1,
+      facing: this.facing,
       alpha: 1,
       skipShadow: false,
       groundY: size * 0.88,
@@ -761,7 +828,8 @@ export class PetRig {
   } = {}) {
     if (!ctx) return;
     const dir = facing < 0 ? -1 : 1;
-    const charScale = Math.max(0.2, Number(scale) || 1);
+    const baseCharScale = Math.max(0.2, Number(scale) || 1);
+    const charScale = Math.max(0.18, baseCharScale * Math.max(0.55, Math.min(1.4, this.springs.charScale.value)));
     const palette = RIG_PALETTES[this.themeId] || RIG_PALETTES['alice-orbit'];
     const tone = TONE_ACCENTS[this.pose.ringTone] || null;
     const ringPrimary = tone ? tone.primary : palette.ringPrimary;
@@ -771,9 +839,9 @@ export class PetRig {
     const bounceWave = this.reducedMotion
       ? 0
       : Math.sin(this.time * this.pose.bounceRate * 2.1) * this.pose.bounceAmp;
-    const cx = baseCx + this.springs.offsetX.value * dir * charScale;
-    const cy = baseCy + (this.springs.offsetY.value - bounceWave) * charScale;
-    const tiltRad = (this.springs.tilt.value * dir * Math.PI) / 180;
+    const cx = baseCx + this.springs.offsetX.value * dir * baseCharScale;
+    const cy = baseCy + (this.springs.offsetY.value - bounceWave) * baseCharScale;
+    const tiltRad = ((this.springs.tilt.value + this.springs.spin.value) * dir * Math.PI) / 180;
     const lean = this.springs.lean.value;
     const squash = this.springs.squash.value;
     const scaleX = (1 - squash * 0.52) * (1 + Math.max(0, lean) * 0.04);
@@ -1209,6 +1277,27 @@ export class PetRig {
     const rightHandProps = new Set(['magnifier', 'wrench', 'globe', 'envelope', 'star', 'question', 'shield', 'coffee']);
     if (rightHandProps.has(prop) && pScale > 0.05) {
       this.drawProp(ctx, prop, rx + 6, ry - 12, pScale, primary, secondary, facing);
+    }
+
+    // Custom single-Emoji held prop requested dynamically by Agent <pet-act>
+    if (this.activeEmojiProp && this.springs.emojiScale.value > 0.05) {
+      const eScale = this.springs.emojiScale.value;
+      ctx.save();
+      ctx.translate(rx + 8, ry - 16);
+      if (facing < 0) ctx.scale(-1, 1);
+      ctx.scale(eScale, eScale);
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 20);
+      glow.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+      glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '26px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(this.activeEmojiProp, 0, 1);
+      ctx.restore();
     }
   }
 

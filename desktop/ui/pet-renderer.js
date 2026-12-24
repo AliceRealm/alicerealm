@@ -23,6 +23,9 @@ export class PetRenderer {
     this.frameIndex = 0;
     this.state = 'offline';
     this.agent = null;
+    this.paused = false;
+    this.pointerActive = false;
+    this.keyboardActive = false;
     this.preferences = DEFAULT_PET_PREFERENCES;
 
     this.rig = new PetRig(this.canvas, {
@@ -33,6 +36,7 @@ export class PetRenderer {
     this.sequencer = new PetActionSequencer(
       (pose, meta) => {
         this.rig.setPose(pose);
+        this.updateAdaptiveFps();
         if (typeof this.onStepMeta === 'function') {
           this.onStepMeta(pose, meta);
         }
@@ -87,8 +91,9 @@ export class PetRenderer {
 
     if (this.package.renderer === 'parametric-rig-v1') {
       this.sequencer.setBaseState(this.state, agent);
-      if (!this.rig.reducedMotion) this.rig.start();
-      else this.rig.draw();
+      this.updateAdaptiveFps();
+      if (!this.paused && !this.rig.reducedMotion) this.rig.start();
+      else if (!this.paused) this.rig.draw();
       return;
     }
 
@@ -98,7 +103,7 @@ export class PetRenderer {
     const frames = this.package.states[this.state];
     this.frameIndex = 0;
     this.renderFrame(frames[0]);
-    if (frames.length < 2 || this.preferences.motion === 'reduced') return;
+    if (this.paused || frames.length < 2 || this.preferences.motion === 'reduced') return;
     const delay = Math.max(120, this.package.frameDurationMs / this.preferences.animationSpeed);
     this.timer = this.schedule(() => {
       this.frameIndex = (this.frameIndex + 1) % frames.length;
@@ -106,22 +111,70 @@ export class PetRenderer {
     }, delay);
   }
 
+  updateAdaptiveFps() {
+    const lowActivityState = this.state === 'idle' || this.state === 'offline' || this.state === 'resting';
+    const calm = !this.sequencer.activeScript && !this.pointerActive && !this.keyboardActive && lowActivityState;
+    this.rig.setTargetFps(calm ? 20 : 60);
+  }
+
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+    this.rig.setPaused(this.paused);
+    if (this.paused) {
+      this.stop();
+    } else if (this.package.renderer === 'sprite-grid-v1') {
+      this.setState(this.state, this.agent);
+    }
+  }
+
   playScript(script, options = {}) {
     if (this.package.renderer !== 'parametric-rig-v1') return false;
     const ok = this.sequencer.playScript(script, options);
     if (ok) {
+      this.updateAdaptiveFps();
       this.rig.triggerImpulse({ offsetY: -6, squash: 0.1 });
-      if (!this.rig.reducedMotion) this.rig.start();
-      else this.rig.draw();
+      if (!this.paused && !this.rig.reducedMotion) this.rig.start();
+      else if (!this.paused) this.rig.draw();
     }
     return ok;
   }
 
   setPointer(normX, normY, active = true) {
+    this.pointerActive = Boolean(active);
     this.rig.setPointer(normX, normY, active);
+    this.updateAdaptiveFps();
+  }
+
+  setFacing(dir) {
+    this.rig.setFacing(dir);
+  }
+
+  setKeyboardPose(pose) {
+    if (this.package.renderer !== 'parametric-rig-v1') return;
+    this.keyboardActive = true;
+    this.rig.setPose(pose);
+    this.updateAdaptiveFps();
+    if (!this.paused && !this.rig.reducedMotion) this.rig.start();
+    else if (!this.paused) this.rig.draw();
+  }
+
+  clearKeyboardPose() {
+    if (this.package.renderer !== 'parametric-rig-v1') return;
+    this.keyboardActive = false;
+    if (!this.sequencer.activeScript) {
+      this.rig.setPose(this.sequencer.basePose);
+    }
+    this.updateAdaptiveFps();
+  }
+
+  stopScript() {
+    if (this.package.renderer !== 'parametric-rig-v1') return;
+    this.sequencer.stopScript();
+    this.updateAdaptiveFps();
   }
 
   triggerTapImpulse() {
+    this.rig.setTargetFps(60);
     this.rig.triggerImpulse({ offsetY: -11, squash: 0.17 });
   }
 

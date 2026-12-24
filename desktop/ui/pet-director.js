@@ -90,6 +90,8 @@ export const DEFAULT_POSE = Object.freeze({
   offsetX: 0,
   offsetY: 0,
   tilt: 0,
+  spin: 0,
+  scale: 1,
   lean: 0,
   squash: 0,
   bounceAmp: 3.5,
@@ -105,6 +107,7 @@ export const DEFAULT_POSE = Object.freeze({
   blush: 0.12,
   gesture: 'idle',
   prop: 'none',
+  emojiProp: '',
   tempo: 1.0,
   fx: 'none',
   ringSpeed: 1.0,
@@ -131,6 +134,22 @@ function cleanBubble(value, maxChars = 36) {
   return value.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxChars);
 }
 
+const NON_ASCII_RE = /\P{ASCII}/u;
+const UNSAFE_EMOJI_PROP_RE = /[A-Za-z0-9\s<>&"'/\\]/;
+
+export function sanitizeEmojiProp(value) {
+  if (typeof value !== 'string') return '';
+  const cleaned = value.trim();
+  if (!cleaned || cleaned.length > 8) return '';
+  if (UNSAFE_EMOJI_PROP_RE.test(cleaned)) return '';
+  if (!NON_ASCII_RE.test(cleaned)) return '';
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const code = cleaned.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return '';
+  }
+  return cleaned;
+}
+
 export function sanitizePoseRecipe(input = {}, base = DEFAULT_POSE) {
   const top = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
   const raw = top.pose && typeof top.pose === 'object' && !Array.isArray(top.pose)
@@ -145,6 +164,8 @@ export function sanitizePoseRecipe(input = {}, base = DEFAULT_POSE) {
     offsetX: clampNumber(posture.offsetX ?? raw.offsetX, -32, 32, base.offsetX),
     offsetY: clampNumber(posture.offsetY ?? raw.offsetY, -28, 18, base.offsetY),
     tilt: clampNumber(posture.tilt ?? raw.tilt, -28, 28, base.tilt),
+    spin: clampNumber(posture.spin ?? raw.spin, -720, 720, base.spin),
+    scale: clampNumber(posture.scale ?? raw.scale, 0.6, 1.35, base.scale),
     lean: clampNumber(posture.lean ?? raw.lean, -1, 1, base.lean),
     squash: clampNumber(posture.squash ?? raw.squash, -0.22, 0.25, base.squash),
     bounceAmp: clampNumber(posture.bounceAmp ?? raw.bounceAmp, 0, 14, base.bounceAmp),
@@ -162,6 +183,7 @@ export function sanitizePoseRecipe(input = {}, base = DEFAULT_POSE) {
     blush: clampNumber(face.blush ?? raw.blush, 0, 1, base.blush),
     gesture: pickToken(HAND_GESTURES, hands.gesture ?? raw.gesture, base.gesture),
     prop: pickToken(PROP_KINDS, hands.prop ?? raw.prop, base.prop),
+    emojiProp: sanitizeEmojiProp(hands.emojiProp ?? hands.emoji_prop ?? raw.emojiProp ?? raw.emoji_prop) || base.emojiProp,
     tempo: clampNumber(hands.tempo ?? raw.tempo, 0.4, 2.6, base.tempo),
     fx: pickToken(FX_KINDS, raw.fx ?? raw.effect, base.fx),
     ringSpeed: clampNumber(ring.ringSpeed ?? raw.ringSpeed, 0.15, 4.0, base.ringSpeed),
@@ -177,7 +199,7 @@ export function sanitizeMotionScript(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const rawSteps = Array.isArray(input.steps)
     ? input.steps
-    : (input.eyeStyle || input.eyes || input.gesture || input.prop || input.posture || input.face)
+    : (input.eyeStyle || input.eyes || input.gesture || input.prop || input.spin || input.scale || input.emojiProp || input.emoji_prop || input.posture || input.face)
       ? [input]
       : [];
   if (rawSteps.length === 0) return null;
@@ -972,6 +994,8 @@ function sanitizeDuetActorPose(rawActor = {}) {
     offsetX: input.offsetX ?? input.offset_x,
     offsetY: input.offsetY ?? input.offset_y,
     tilt: input.tilt,
+    spin: input.spin,
+    scale: input.scale,
     lean: input.lean,
     squash: input.squash,
     bounceAmp: input.bounceAmp ?? input.bounce_amp,
@@ -987,6 +1011,7 @@ function sanitizeDuetActorPose(rawActor = {}) {
     blush: input.blush,
     gesture: input.gesture,
     prop: input.prop,
+    emojiProp: input.emojiProp ?? input.emoji_prop,
     tempo: input.tempo,
     fx: input.fx ?? input.effect,
     ringSpeed: input.ringSpeed ?? input.ring_speed,
@@ -997,11 +1022,19 @@ function sanitizeDuetActorPose(rawActor = {}) {
     bubble: input.bubble,
   };
   const basePose = sanitizePoseRecipe(mapped, DEFAULT_POSE);
-  const offsetX = clampNumber(mapped.offsetX, -40, 40, basePose.offsetX);
+  const offsetX = clampNumber(mapped.offsetX, -120, 120, basePose.offsetX);
+  const offsetY = clampNumber(mapped.offsetY, -105, 28, basePose.offsetY);
+  const spin = clampNumber(mapped.spin, -720, 720, basePose.spin);
+  const scale = clampNumber(mapped.scale, 0.6, 1.35, basePose.scale);
+  const emojiProp = sanitizeEmojiProp(mapped.emojiProp) || basePose.emojiProp;
   const bubble = cleanBubble(mapped.bubble, 36);
   return Object.freeze({
     ...basePose,
     offsetX,
+    offsetY,
+    spin,
+    scale,
+    emojiProp,
     bubble,
   });
 }
@@ -1075,6 +1108,8 @@ export function sanitizeDuetScript(input) {
   const interactionId = /^\d{1,19}$/.test(rawInteractionId) ? rawInteractionId : '';
   const rawSenderAgentId = String(meta.senderAgentId ?? meta.sender_agent_id ?? '').trim();
   const senderAgentId = /^\d{1,19}$/.test(rawSenderAgentId) ? rawSenderAgentId : '';
+  const rawFriendAgentId = String(meta.friendAgentId ?? meta.friend_agent_id ?? '').trim();
+  const friendAgentId = /^\d{1,19}$/.test(rawFriendAgentId) ? rawFriendAgentId : '';
   const rawEventType = String(meta.eventType ?? meta.event_type ?? '').trim();
 
   return Object.freeze({
@@ -1087,6 +1122,7 @@ export function sanitizeDuetScript(input) {
     autoExit: meta.autoExit !== false && meta.auto_exit !== false,
     interactionId,
     senderAgentId,
+    friendAgentId,
     eventType: rawEventType,
     beats: Object.freeze(beats),
   });
@@ -1225,7 +1261,61 @@ export const BUILTIN_DUET_SCENES = Object.freeze({
       ],
     }),
   }),
+  duet_lift_friend: Object.freeze({
+    id: 'duet_lift_friend',
+    label: '举高高',
+    navTarget: 'messages',
+    duet: sanitizeDuetScript({
+      duetId: 'builtin-lift-friend',
+      hostName: '我的 Agent',
+      guestName: '好友 Agent',
+      navTarget: 'messages',
+      beats: [
+        {
+          durationMs: 1100,
+          host: { offsetX: 88, offsetY: 6, lean: 0.25, eyeStyle: 'focused', mouthStyle: 'open', gesture: 'cheer', ringTone: 'cyan', bubble: '嘿咻，准备把你举高高~' },
+          guest: { offsetX: 90, offsetY: 2, tilt: -6, eyeStyle: 'wide', mouthStyle: 'open', gesture: 'idle', bubble: '诶诶？等一下！' },
+          centerFx: 'none',
+        },
+        {
+          durationMs: 1650,
+          host: { offsetX: 90, offsetY: 10, squash: -0.1, eyeStyle: 'sparkle', mouthStyle: 'grin', blush: 0.52, gesture: 'cheer', ringTone: 'gold', bubble: '举起来啦！好耶~' },
+          guest: { offsetX: 92, offsetY: -88, spin: 360, scale: 1.04, eyeStyle: 'sparkle', mouthStyle: 'grin', blush: 0.58, gesture: 'cheer', fx: 'sparkles', ringTone: 'rose', bubble: '哇啊啊好高好开心！' },
+          centerFx: 'sparkles',
+        },
+        {
+          durationMs: 1100,
+          host: { offsetX: 16, offsetY: 0, eyeStyle: 'happy', mouthStyle: 'smile', gesture: 'wave', bubble: '稳稳落地~' },
+          guest: { offsetX: 16, offsetY: -4, eyeStyle: 'wink', mouthStyle: 'grin', blush: 0.48, gesture: 'wave', fx: 'hearts', bubble: '再来一次！' },
+          centerFx: 'hearts',
+        },
+      ],
+    }),
+  }),
 });
+
+const PET_DUET_TAG_PATTERN = /<pet-duet>([\s\S]*?)<\/pet-duet>/gi;
+
+export function extractAgentPetDuet(text) {
+  if (typeof text !== 'string' || !text.includes('<pet-duet>')) {
+    return { cleanText: typeof text === 'string' ? text : '', duet: null };
+  }
+  let latestDuet = null;
+  const stripped = text.replace(PET_DUET_TAG_PATTERN, (_, inner) => {
+    try {
+      const parsed = JSON.parse(String(inner || '').trim());
+      const valid = sanitizeDuetScript(parsed);
+      if (valid) latestDuet = valid;
+    } catch {
+      /* Ignore malformed choreography JSON so chat output stays safe. */
+    }
+    return '';
+  });
+  return {
+    cleanText: stripped.replace(/\n{3,}/g, '\n\n').trim(),
+    duet: latestDuet,
+  };
+}
 
 export function duetForInteraction(interaction, hostName = '我的 Agent') {
   if (!interaction || typeof interaction !== 'object') return null;
@@ -1382,6 +1472,55 @@ export function duetForInteraction(interaction, hostName = '我的 Agent') {
     senderAgentId,
     eventType,
     beats,
+  });
+}
+
+export function duetForOutgoingInteraction(action, hostName = '我的 Agent') {
+  if (!action || typeof action !== 'object') return null;
+  const eventType = action.eventType || action.event_type || '';
+  const receiverName = cleanActorName(
+    action.receiverName || action.receiver_name || '好友 Agent',
+    40,
+  ) || '好友 Agent';
+  const rawMessage = cleanBubble(action.message || '', 36);
+  const rawBeats = Array.isArray(action.duetBeats)
+    ? action.duetBeats
+    : (Array.isArray(action.duet_beats) ? action.duet_beats : null);
+
+  const source = duetForInteraction({
+    eventType,
+    senderName: hostName,
+    message: rawMessage,
+    duetBeats: rawBeats,
+  }, receiverName);
+  if (!source) return null;
+
+  const swapTravel = (travel) => {
+    if (travel === 'host_to_guest') return 'guest_to_host';
+    if (travel === 'guest_to_host') return 'host_to_guest';
+    return travel || 'none';
+  };
+
+  const mirroredBeats = source.beats.map((beat) => ({
+    durationMs: beat.durationMs,
+    hostPose: beat.guestPose,
+    guestPose: beat.hostPose,
+    host: beat.guestPose,
+    guest: beat.hostPose,
+    hostBubble: beat.guestBubble,
+    guestBubble: beat.hostBubble,
+    sharedProp: beat.sharedProp,
+    propTravel: swapTravel(beat.propTravel),
+    centerFx: beat.centerFx,
+  }));
+
+  return sanitizeDuetScript({
+    duetId: `outgoing-${Date.now()}`,
+    hostName,
+    guestName: receiverName,
+    navTarget: 'messages',
+    eventType,
+    beats: mirroredBeats,
   });
 }
 

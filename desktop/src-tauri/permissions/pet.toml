@@ -27,3 +27,8 @@ commands.allow = ["set_desktop_pet_stage_mode"]
 identifier = "allow-reply-pet-interaction"
 description = "Allows the packaged pet renderer to send a quick protocol-filtered reply to an incoming friend interaction."
 commands.allow = ["reply_pet_interaction"]
+
+[[permission]]
+identifier = "allow-move-desktop-pet-by"
+description = "Allows the packaged pet renderer to move its own transparent window using keyboard controls."
+commands.allow = ["move_desktop_pet_by"]
