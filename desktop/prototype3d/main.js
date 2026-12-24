@@ -75,6 +75,8 @@ function effect(symbol='♥') {
   $('fx').appendChild(el);setTimeout(()=>el.remove(),1300);
 }
 function resize(){
+  // A hidden WebView iframe can initially be 0 x 0. Never clamp positions against NaN.
+  if (!innerWidth || !innerHeight) return;
   floor=innerHeight*.742;
   unit=Math.min(innerHeight*(world.room.visible?.122:.152),innerWidth/(world.room.visible?9.45:isPair(mode)?8.35:4.29));
   const half=innerWidth/(2*unit);
@@ -339,6 +341,10 @@ function step(dt){
 state('idle');
 let last=performance.now();
 function frame(t){
+  if (!unit) {
+    resize();
+    if (!unit) { last=t; requestAnimationFrame(frame); return; }
+  }
   if(reduced&&t-last<190){requestAnimationFrame(frame);return;}
   let dt=clamp((t-last)/1000,0,.25)*speed;last=t;
   while(dt>0){const slice=Math.min(dt,1/60);step(slice);dt-=slice;}

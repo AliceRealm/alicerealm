@@ -40,6 +40,8 @@ let latestPose;
 let latestBeat = null;
 function changeDepth(enabled) {
   if (enabled && !worldFrame.hasAttribute('src')) {
+    // Give WebGL a real viewport before the stage initializes its camera.
+    worldFrame.hidden = false;
     worldFrame.src = 'stage.html';
     return;
   }

@@ -1096,6 +1096,14 @@ test('3D pet window follows work and social events then returns to 2D', async ({
   await page.locator('[data-pet-menu="dimension"]').click();
   const view=page.frameLocator('#world3d');
   await expect(view.locator('#world')).toBeVisible({timeout:12000});
+  await expect.poll(() => view.locator('#world').evaluate(canvas => new Promise(resolve => {
+    const gl = canvas.getContext('webgl2');
+    canvas.ownerDocument.defaultView.requestAnimationFrame(() => {
+      const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+      gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      resolve(pixels.filter((v, i) => i % 4 === 3 && v > 128).length);
+    });
+  })), {timeout: 12000}).toBeGreaterThan(1000);
   await page.evaluate(()=>window.__TAURI_E2E_EMIT__('pet-agent-status',{
     enabled:true,active:{status:'working',activityKind:'running_command',agentLabel:'小橘'}
   }));
