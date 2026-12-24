@@ -1,4 +1,3 @@
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -71,7 +70,11 @@ worldFrame.addEventListener('load', () => {
     status.classList.add('visible');
     return;
   }
-  win.dragPet = () => getCurrentWindow().startDragging().catch(() => {});
+  win.dragPet = (dx, dy) => {
+    pendingDx += Math.round(dx);
+    pendingDy += Math.round(dy);
+    flushPetMove();
+  };
   win.addEventListener('keydown', e => {
     if (/^(Arrow|Key[WASD]$|Shift)/.test(e.code)) keyboard.handleKeyDown(e);
   });
@@ -577,12 +580,15 @@ function pauseWalk() {
 }
 function canWalk() {
   const script = renderer.sequencer.activeScript;
+  // Connection retries are background activity, even when the provider reports a blocked task.
+  const retrying = ['thinking', 'blocked'].includes(renderer.state) &&
+    /^(正在连接 |等待本机客户端)/.test(renderer.agent?.detail || '');
   return roaming && !document.hidden && preferences.motion !== 'reduced' &&
     !preferences.agentDoNotDisturb && activeDuetMode === 'solo' &&
     contextMenu.hidden && confirmation.hidden && !stage.matches(':hover') &&
     !keyboard.held.size && (!script || script.idle) &&
-    ['idle','offline'].includes(renderer.state) &&
-    (bridge ? bridge.canRoam() : !worldFrame.hasAttribute('src'));
+    (retrying || ['idle','offline'].includes(renderer.state)) &&
+    (bridge ? bridge.canRoam(retrying) : !worldFrame.hasAttribute('src'));
 }
 function beginWalk() {
   if (!canWalk()) return pauseWalk();

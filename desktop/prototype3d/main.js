@@ -150,11 +150,14 @@ canvas.addEventListener('pointermove',e=>{
     return;
   }
   if(grab&&grab.id===e.pointerId){
-    if(embedded && window.dragPet && !world.room.visible && !e.shiftKey &&
-       Math.hypot(e.screenX-grab.sx,e.screenY-grab.sy)>5){
-      state('idle');
-      canvas.releasePointerCapture(e.pointerId);
-      window.dragPet();
+    if(embedded && window.dragPet && !world.room.visible && (grab.desktop || !e.shiftKey)){
+      const dx=e.screenX-grab.sx,dy=e.screenY-grab.sy;
+      if(grab.desktop || Math.hypot(dx,dy)>5){
+        grab.desktop=grab.moved=true;
+        grab.sx=e.screenX;grab.sy=e.screenY;
+        grab.time=e.timeStamp;
+        window.dragPet(dx,dy);
+      }
       return;
     }
     const nx=clamp((e.clientX-grab.dx)/unit,-limit,limit);
@@ -176,6 +179,7 @@ function release(e){
     return;
   }
   if(!grab||grab.id!==e.pointerId)return;
+  if(grab.desktop){state('idle');return;}
   if(!grab.moved){interact('paw');return;}
   if(e.timeStamp-grab.time>90||e.type==='pointercancel')vx=vy=0;
   state('air');
@@ -215,7 +219,7 @@ function perform(action){
 }
 mind=life(world,perform);
 window.petBridge={
-  canRoam:()=>mode==='idle'&&!livePair&&!grab&&!heldToy&&!world.room.visible&&$('panel').hidden,
+  canRoam:retrying=>(mode==='idle'||(retrying&&['think','ask','work','read'].includes(mode)))&&!livePair&&!grab&&!heldToy&&!world.room.visible&&$('panel').hidden,
   stride(direction){stride=direction;},
   settings(p){reduced=p.motion==='reduced';speed=p.animationSpeed||1;muted=!!p.agentDoNotDisturb;},
   pose(pose,status){

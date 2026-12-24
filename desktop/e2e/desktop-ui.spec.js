@@ -1101,6 +1101,9 @@ test('pet roaming moves the native window and respects pause and reduced motion'
   await toggle();
   await page.clock.fastForward(22000);
   expect(await count()).toBe(0);
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-agent-status', {
+    enabled: true, active: { status: 'thinking', activityKind: 'planning', detail: '正在连接 WorkBuddy…' },
+  }));
   await toggle();
   await page.clock.fastForward(1900);
   expect(await count()).toBeGreaterThan(0);
@@ -1127,6 +1130,12 @@ test('3D pet window follows work and social events then returns to 2D', async ({
       resolve(pixels.filter((v, i) => i % 4 === 3 && v > 128).length);
     });
   })), {timeout: 12000}).toBeGreaterThan(1000);
+  await page.mouse.move(142,185);
+  await page.mouse.down();
+  await page.mouse.move(230,225,{steps:4});
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .filter(c => c.command === 'move_desktop_pet_by').reduce((sum,c) => sum+c.args.dx,0))).toBeGreaterThan(70);
   await view.locator('#world').click({position:{x:12,y:85}});
   await page.keyboard.press('ArrowLeft');
   expect(await page.evaluate(() => window.__TAURI_E2E_CALLS__
