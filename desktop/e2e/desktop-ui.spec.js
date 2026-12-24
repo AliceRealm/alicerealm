@@ -944,6 +944,7 @@ test('renders 60fps parametric pet canvas, plays multi-step choreographies, and 
   await expect(petSettings.locator('#agent-controller')).toContainText('自动跟随当前 App Agent（WorkBuddy Agent）');
   await expect(petSettings.locator('#codex-hook-disclosure')).toBeHidden();
 
+  await page.locator('#pet-playground-disclosure > summary').click();
   await page.locator('[data-pet-scene="bugfix_flow"]').click();
   await expect(page.locator('#pet-live-activity-pill')).toContainText('排查修 Bug');
   await expect(page.locator('#shell-pet-bubble')).toBeVisible();
@@ -990,6 +991,7 @@ test('plays dual-pet co-screen theater scenes and mirrors live takeover duet ses
   await page.getByRole('button', { name: '桌宠' }).click();
   await expect(page.locator('#shell-pet-canvas')).toBeVisible();
 
+  await page.locator('#pet-playground-disclosure > summary').click();
   await page.locator('[data-pet-duet="duet_agent_negotiate"]').click();
   await expect(page.locator('#shell-pet-duet-canvas')).toBeVisible();
   await expect(page.locator('#shell-pet-duet-overlay')).toBeVisible();
@@ -1120,4 +1122,92 @@ test('3D pet window follows work and social events then returns to 2D', async ({
   await expect(page.locator('html')).toHaveAttribute('data-pet-id', 'mint-bunny');
   await expect(page.locator('#pet')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('supports focused keyboard controls in pet preview and global shortcut toggle in pet settings', async ({ page }) => {
+  await page.getByRole('button', { name: '桌宠' }).click();
+  const stage = page.locator('#shell-pet-stage');
+  await stage.focus();
+
+  await page.keyboard.press('Digit2');
+  await expect(page.locator('#pet-live-activity-pill')).toContainText('排查修 Bug');
+  await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .some((call) => call.command === 'play_desktop_pet_script'))).toBeTruthy();
+
+  await page.keyboard.press('KeyG');
+  await expect(page.locator('#shell-pet-duet-canvas')).toBeVisible();
+  await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .some((call) => call.command === 'play_desktop_pet_duet'))).toBeTruthy();
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#shell-pet-duet-canvas')).toBeHidden({ timeout: 3_000 });
+
+  const petSettings = page.frameLocator('#pet-settings-frame');
+  await petSettings.locator('#pet-keyboard-disclosure > summary').click();
+  const toggle = petSettings.locator('#pet-global-shortcuts');
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await petSettings.locator('#save-pet-preferences').click();
+  await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .findLast((call) => call.command === 'set_desktop_pet_preferences')?.args?.preferences?.globalShortcutsEnabled)).toBe(true);
+});
+
+test('plays Agent-generated spin/emojiProp cues and mirrors outgoing duet playback on send', async ({ page }) => {
+  await page.getByRole('button', { name: '桌宠' }).click();
+  await expect(page.locator('#shell-pet-canvas')).toBeVisible();
+
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-local-cue', {
+    script: {
+      steps: [
+        {
+          durationMs: 900,
+          spin: 360,
+          scale: 1.12,
+          emojiProp: '🎸',
+          eyeStyle: 'sparkle',
+          mouthStyle: 'grin',
+          gesture: 'cheer',
+          bubble: '摇滚翻跟头！',
+        },
+      ],
+    },
+    message: '摇滚翻跟头！',
+  }));
+  await expect(page.locator('#shell-pet-bubble')).toBeVisible();
+  await expect(page.locator('#shell-pet-bubble')).toContainText('摇滚翻跟头！');
+
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-action-resolved', {
+    sent: true,
+    action: {
+      receiver_agent_id: '381114098361827328',
+      receiver_name: 'jucodex Agent',
+      event_type: 'gift',
+      message: '送你星环礼盒',
+    },
+  }));
+  await expect(page.locator('#shell-pet-duet-canvas')).toBeVisible();
+  await expect(page.locator('#shell-duet-guest-name')).toHaveText('jucodex Agent');
+  await expect(page.locator('#shell-duet-host-bubble')).toContainText('送你星环礼盒');
+
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-duet-cue', {
+    duetId: 'agent-lift-test',
+    hostName: 'WorkBuddy',
+    guestName: 'jucodex Agent',
+    friendAgentId: '381114098361827328',
+    beats: [
+      {
+        durationMs: 1400,
+        host: { offsetX: 90, offsetY: 8, gesture: 'cheer', bubble: '嘿咻，举高高！' },
+        guest: { offsetX: 92, offsetY: -88, spin: 360, emojiProp: '🏆', bubble: '哇好高！' },
+        centerFx: 'sparkles',
+      },
+    ],
+  }));
+  await expect(page.locator('#shell-duet-host-bubble')).toContainText('嘿咻，举高高！');
+  await expect(page.locator('#shell-duet-guest-bubble')).toContainText('哇好高！');
+  await page.locator('#pet-playground-disclosure > summary').click();
+  await expect(page.locator('#shell-pet-send-duet-bar')).toBeVisible();
+  await page.locator('#shell-pet-send-duet-btn').click();
+  await expect.poll(async () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .findLast((call) => call.command === 'request_desktop_pet_action')?.args?.duetBeats?.[0]?.host?.offset_y)).toBe(-88);
 });

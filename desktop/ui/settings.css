@@ -316,6 +316,48 @@ h2 {
   accent-color: var(--accent);
 }
 
+.pet-keyboard-settings {
+  padding: 12px 14px;
+}
+
+.pet-keyboard-badge {
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.pet-shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pet-shortcut-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.pet-shortcut-item kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .appearance-actions {
   display: flex;
   justify-content: flex-end;

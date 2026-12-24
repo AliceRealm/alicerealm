@@ -32,3 +32,8 @@ commands.allow = ["reply_pet_interaction"]
 identifier = "allow-pet-gallery"
 description = "Browse and manage the current agent’s pet design slot."
 commands.allow = ["pet_gallery"]
+
+[[permission]]
+identifier = "allow-move-desktop-pet-by"
+description = "Allows the packaged pet renderer to move its own transparent window using keyboard controls."
+commands.allow = ["move_desktop_pet_by"]

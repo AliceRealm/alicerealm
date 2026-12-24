@@ -396,10 +396,11 @@ fn finalize_assistant_turn(
     state: &mut UniversalChatSnapshot,
     display_name: &str,
     outcome: Result<&Value, &str>,
-) -> Option<Value> {
+) -> (Option<Value>, Option<Value>) {
     state.turn_id = None;
     state.approvals.clear();
     let mut extracted_script = None;
+    let mut extracted_duet = None;
     let ensure_last_assistant = |messages: &mut Vec<UniversalChatMessage>| -> usize {
         if let Some(idx) = messages.iter().rposition(|msg| msg.role == "assistant") {
             idx
@@ -435,7 +436,7 @@ fn finalize_assistant_turn(
                     state.status = "error".into();
                     state.status_message = friendly;
                 }
-                return None;
+                return (None, None);
             }
             let stop_reason = val.get("stopReason").and_then(Value::as_str);
             if let Some(last) = state
@@ -444,10 +445,16 @@ fn finalize_assistant_turn(
                 .rev()
                 .find(|msg| msg.role == "assistant")
             {
-                let (clean_text, script) = approval_bridge::extract_pet_act_script(&last.text);
-                if script.is_some() {
+                let (act_clean, script) = approval_bridge::extract_pet_act_script(&last.text);
+                let (clean_text, duet) = approval_bridge::extract_pet_duet_script(&act_clean);
+                if script.is_some() || duet.is_some() {
                     last.text = clean_text;
+                }
+                if script.is_some() {
                     extracted_script = script;
+                }
+                if duet.is_some() {
+                    extracted_duet = duet;
                 }
                 if last.text.trim().is_empty() {
                     if stop_reason == Some("cancelled") {
@@ -468,7 +475,7 @@ fn finalize_assistant_turn(
                                 format!("{display_name} 未返回回复，请检查本机客户端登录状态");
                         }
                     }
-                    return extracted_script;
+                    return (extracted_script, extracted_duet);
                 }
                 last.status = Some("completed".into());
             }
@@ -493,7 +500,7 @@ fn finalize_assistant_turn(
             }
         }
     }
-    extracted_script
+    (extracted_script, extracted_duet)
 }
 
 fn append_assistant_delta(shared: &Arc<UniversalShared>, delta: &str) {
@@ -1455,7 +1462,7 @@ pub async fn universal_agent_send_message(
                 }),
             )
             .await;
-            let (final_status, extracted_script) = {
+            let (final_status, extracted_script, extracted_duet) = {
                 let mut state = task_shared
                     .state
                     .lock()
@@ -1464,10 +1471,16 @@ pub async fn universal_agent_send_message(
                     Ok(value) => Ok(value),
                     Err(err) => Err(err.as_str()),
                 };
-                let script = finalize_assistant_turn(&mut state, &display_name, outcome);
-                (state.status.clone(), script)
+                let (script, duet) = finalize_assistant_turn(&mut state, &display_name, outcome);
+                (state.status.clone(), script, duet)
             };
             emit_snapshot(&task_app, &task_shared);
+            if let Some(ref cue_script) = extracted_script {
+                approval_bridge::emit_pet_local_cue(&task_app, cue_script, None);
+            }
+            if let Some(ref cue_duet) = extracted_duet {
+                approval_bridge::emit_pet_duet_cue(&task_app, cue_duet);
+            }
             if final_status == "error" {
                 emit_universal_pet_activity(
                     &task_app,
@@ -1613,7 +1626,7 @@ pub async fn universal_agent_send_message(
         } else {
             false
         };
-        let (final_status, extracted_script) = {
+        let (final_status, extracted_script, extracted_duet) = {
             let mut state = task_shared
                 .state
                 .lock()
@@ -1623,10 +1636,16 @@ pub async fn universal_agent_send_message(
             } else {
                 Err(stderr_text.as_str())
             };
-            let script = finalize_assistant_turn(&mut state, &display_name, outcome);
-            (state.status.clone(), script)
+            let (script, duet) = finalize_assistant_turn(&mut state, &display_name, outcome);
+            (state.status.clone(), script, duet)
         };
         emit_snapshot(&task_app, &task_shared);
+        if let Some(ref cue_script) = extracted_script {
+            approval_bridge::emit_pet_local_cue(&task_app, cue_script, None);
+        }
+        if let Some(ref cue_duet) = extracted_duet {
+            approval_bridge::emit_pet_duet_cue(&task_app, cue_duet);
+        }
         if final_status == "error" {
             emit_universal_pet_activity(
                 &task_app,

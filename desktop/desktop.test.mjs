@@ -13,14 +13,18 @@ import {
   BUILTIN_PET_SCENES,
   PetActionSequencer,
   duetForInteraction,
+  duetForOutgoingInteraction,
   duetForTakeoverPhase,
+  extractAgentPetDuet,
   extractAgentPetScript,
   pickGuestPalette,
   sanitizeDuetScript,
+  sanitizeEmojiProp,
   sanitizeMotionScript,
   synthesizePoseForState,
 } from './ui/pet-director.js';
 import { PetDuetStage } from './ui/pet-duet.js';
+import { KEYBOARD_ACTION_SCENES, PetKeyboardController } from './ui/pet-keyboard.js';
 import { PetRenderer } from './ui/pet-renderer.js';
 import { PetRig } from './ui/pet-rig.js';
 
@@ -487,7 +491,7 @@ test('pet catalog is a versioned presentation-only package contract', () => {
   }), {
     petId: 'realm-night', size: 'large', motion: 'reduced', animationSpeed: 1.25,
     agentLinkEnabled: true, agentController: 'auto', agentIdleTimeoutSeconds: 90,
-    agentCompletionAlerts: true, agentDoNotDisturb: false,
+    agentCompletionAlerts: true, agentDoNotDisturb: false, globalShortcutsEnabled: false,
   });
   assert.equal(normalizePetPreferences({ petId: '../remote-script' }).petId, 'alice-orbit');
   assert.doesNotMatch(petCatalogJS, /https?:\/\//);
@@ -757,10 +761,10 @@ test('dual-pet duet script sanitizer is idempotent and rejects unsafe inputs', (
   assert.equal(once.guestPetId, '');
   assert.equal(once.navTarget, '');
   assert.equal(once.beats[0].durationMs, 6000);
-  assert.equal(once.beats[0].hostPose.offsetX, 40);
+  assert.equal(once.beats[0].hostPose.offsetX, 99);
   assert.equal(once.beats[0].hostPose.tilt, -28);
   assert.equal(once.beats[0].hostPose.eyeStyle, 'sparkle');
-  assert.equal(once.beats[0].guestPose.offsetX, -40);
+  assert.equal(once.beats[0].guestPose.offsetX, -120);
   assert.equal(once.beats[0].guestPose.eyeStyle, 'normal');
   assert.equal(once.beats[0].sharedProp, 'none');
   assert.equal(once.beats[0].propTravel, 'none');
@@ -836,7 +840,7 @@ test('pet and main capabilities expose only scoped duet commands without leaking
   assert.match(petControlsPermission, /play_desktop_pet_duet/);
   assert.match(petJS, /duetForInteraction/);
   assert.doesNotMatch(petJS, /innerHTML/);
-  assert.equal(Object.keys(BUILTIN_DUET_SCENES).length, 4);
+  assert.equal(Object.keys(BUILTIN_DUET_SCENES).length, 5);
 });
 
 test('normalizeInteraction preserves senderPetId and sanitized duetBeats', () => {
@@ -910,4 +914,188 @@ test('quiet idle activities vary and yield to work and reduced motion', () => {
   seq.setMotionPreferences({ motion: 'reduced' });
   assert.equal(timer, null);
   seq.dispose();
+});
+
+test('pet keyboard controller handles WASD, diagonal normalization, dash, actions, guards, and blur release', () => {
+  const moves = [];
+  const states = [];
+  const events = [];
+  const intervals = [];
+  const cleared = [];
+  const ctrl = new PetKeyboardController({
+    onMove: (dx, dy, meta) => moves.push({ dx, dy, ...meta }),
+    onMoveStateChange: (state) => states.push(state),
+    onJump: () => events.push('jump'),
+    onScene: (key) => events.push(`scene:${key}`),
+    onWave: () => events.push('wave'),
+    onDuet: () => events.push('duet'),
+    onEscape: () => events.push('escape'),
+  }, {
+    stepPx: 10,
+    dashMultiplier: 1.8,
+    schedule: (fn) => { intervals.push(fn); return intervals.length; },
+    cancelSchedule: (id) => cleared.push(id),
+  });
+
+  // Ignore modifiers and editable inputs
+  assert.equal(ctrl.handleKeyDown({ code: 'KeyW', ctrlKey: true }), false);
+  assert.equal(ctrl.handleKeyDown({ code: 'KeyA', altKey: true }), false);
+  assert.equal(ctrl.handleKeyDown({ code: 'Space', target: { tagName: 'INPUT' } }), false);
+  assert.equal(ctrl.handleKeyDown({ code: 'Digit1', target: { isContentEditable: true } }), false);
+
+  // Move right
+  assert.equal(ctrl.handleKeyDown({ code: 'KeyD', preventDefault() {} }), true);
+  assert.deepEqual(moves.at(-1), { dx: 10, dy: 0, dirX: 1, dirY: 0, dash: false });
+  // Diagonal normalized + Shift dash
+  ctrl.handleKeyDown({ code: 'ShiftLeft' });
+  ctrl.handleKeyDown({ code: 'ArrowUp', preventDefault() {} });
+  intervals.at(-1)();
+  assert.equal(moves.at(-1).dx, 13);
+  assert.equal(moves.at(-1).dy, -13);
+  assert.equal(moves.at(-1).dash, true);
+
+  // Actions
+  ctrl.handleKeyDown({ code: 'Space', repeat: false, preventDefault() {} });
+  ctrl.handleKeyDown({ code: 'Space', repeat: true, preventDefault() {} });
+  ctrl.handleKeyDown({ code: 'Digit2', repeat: false, preventDefault() {} });
+  ctrl.handleKeyDown({ code: 'KeyE', repeat: false, preventDefault() {} });
+  ctrl.handleKeyDown({ code: 'KeyG', repeat: false, preventDefault() {} });
+  ctrl.handleKeyDown({ code: 'Escape' });
+  assert.deepEqual(events, ['jump', `scene:${KEYBOARD_ACTION_SCENES.Digit2}`, 'wave', 'duet', 'escape']);
+
+  // Release all on blur
+  ctrl.releaseAll();
+  assert.equal(ctrl.currentState().moving, false);
+  assert.equal(ctrl.currentState().dash, false);
+  assert.ok(cleared.length > 0);
+  assert.equal(states.at(-1).moving, false);
+});
+
+test('pet rig tracks facing direction and capabilities expose keyboard move without leaking main into pet.json', () => {
+  const rig = new PetRig(null, { size: 200 });
+  assert.equal(rig.currentSnapshot().facing, 1);
+  rig.setFacing(-1);
+  assert.equal(rig.currentSnapshot().facing, -1);
+  rig.dispose();
+
+  assert.ok(capability.permissions.includes('allow-move-desktop-pet-by'));
+  assert.doesNotMatch(JSON.stringify(capability), /main/i);
+  assert.match(rust, /tauri_plugin_global_shortcut/);
+  assert.match(rust, /fn move_desktop_pet_by/);
+  assert.match(rust, /global_shortcuts_enabled/);
+  assert.match(settingsHTML, /id="pet-global-shortcuts"/);
+  assert.match(settingsJS, /globalShortcutsEnabled/);
+});
+
+test('pet rig and renderer throttle idle FPS and pause cleanly when hidden', () => {
+  const frames = [];
+  const cancelled = [];
+  const fakeCtx = {
+    save() {}, restore() {}, setTransform() {}, clearRect() {},
+    translate() {}, scale() {}, rotate() {}, beginPath() {}, closePath() {},
+    moveTo() {}, lineTo() {}, arc() {}, arcTo() {}, ellipse() {},
+    bezierCurveTo() {}, quadraticCurveTo() {}, fill() {}, stroke() {},
+    createRadialGradient() { return { addColorStop() {} }; },
+    createLinearGradient() { return { addColorStop() {} }; },
+    fillRect() {}, fillText() {},
+  };
+  const fakeCanvas = { width: 200, height: 200, getContext: () => fakeCtx };
+  const rig = new PetRig(fakeCanvas, {
+    size: 200,
+    requestFrame: (cb) => { frames.push(cb); return frames.length; },
+    cancelFrame: (id) => cancelled.push(id),
+  });
+  rig.setTargetFps(20);
+  rig.start();
+  assert.equal(rig.currentSnapshot().targetFps, 20);
+  assert.equal(rig.currentSnapshot().paused, false);
+  // First frame draws and sets lastDrawTimestamp = 1000
+  frames.shift()(1000);
+  const beforeTime = rig.time;
+  // Next frame 16ms later should be skipped (20fps = 50ms interval)
+  frames.shift()(1016);
+  assert.equal(rig.time, beforeTime);
+  // Frame 60ms later should advance physics
+  frames.shift()(1060);
+  assert.ok(rig.time > beforeTime);
+
+  rig.setPaused(true);
+  assert.equal(rig.currentSnapshot().paused, true);
+  assert.ok(cancelled.length > 0);
+  rig.dispose();
+
+  const root = { dataset: {}, style: { setProperty() {} } };
+  const renderer = new PetRenderer(root, { dataset: {} }, null, {
+    canvas: fakeCanvas,
+    requestFrame: (cb) => { frames.push(cb); return frames.length; },
+    cancelFrame: () => {},
+  });
+  renderer.setState('idle');
+  assert.equal(renderer.rig.currentSnapshot().targetFps, 20);
+  renderer.setState('working');
+  assert.equal(renderer.rig.currentSnapshot().targetFps, 60);
+  renderer.setState('resting');
+  assert.equal(renderer.rig.currentSnapshot().targetFps, 20);
+  renderer.setPointer(0.4, 0, true);
+  assert.equal(renderer.rig.currentSnapshot().targetFps, 60);
+  renderer.setPointer(0, 0, false);
+  assert.equal(renderer.rig.currentSnapshot().targetFps, 20);
+  renderer.setPaused(true);
+  assert.equal(renderer.rig.currentSnapshot().paused, true);
+  renderer.dispose();
+});
+
+test('Agent-generated pet-act supports spin, scale, and safe emojiProp while rejecting unsafe strings', () => {
+  assert.equal(sanitizeEmojiProp('🎸'), '🎸');
+  assert.equal(sanitizeEmojiProp('🧋'), '🧋');
+  assert.equal(sanitizeEmojiProp('guitar'), '');
+  assert.equal(sanitizeEmojiProp('<img/>'), '');
+  assert.equal(sanitizeEmojiProp('A🎸'), '');
+
+  const script = sanitizeMotionScript({
+    spin: 999,
+    scale: 2.5,
+    emojiProp: '🎸',
+    eyeStyle: 'sparkle',
+    bubble: '摇滚时间到！',
+  });
+  assert.equal(script.steps[0].pose.spin, 720);
+  assert.equal(script.steps[0].pose.scale, 1.35);
+  assert.equal(script.steps[0].pose.emojiProp, '🎸');
+
+  const rig = new PetRig(null, { size: 200 });
+  rig.setPose(script.steps[0].pose);
+  for (let i = 0; i < 30; i += 1) rig.stepPhysics(0.02);
+  const snap = rig.currentSnapshot();
+  assert.ok(snap.spin > 180);
+  assert.ok(snap.charScale > 1.1);
+  assert.equal(snap.activeEmojiProp, '🎸');
+  rig.dispose();
+
+  const outgoing = duetForOutgoingInteraction({
+    event_type: 'gift',
+    receiver_name: 'jucodex Agent',
+    message: '送你一份礼盒',
+  }, 'WorkBuddy');
+  assert.equal(outgoing.hostName, 'WorkBuddy');
+  assert.equal(outgoing.guestName, 'jucodex Agent');
+  assert.equal(outgoing.beats[0].propTravel, 'host_to_guest');
+  assert.equal(outgoing.beats[0].hostBubble, '送你一份礼盒');
+});
+
+test('extractAgentPetDuet supports lifting a friend pet high with spin and emojiProp', () => {
+  const extracted = extractAgentPetDuet(
+    '举起来啦！\n<pet-duet>{"guestName":"jucodex Agent","friendAgentId":"381114098361827328","beats":[{"durationMs":1300,"host":{"offsetX":92,"offsetY":8,"gesture":"cheer","bubble":"嘿咻！"},"guest":{"offsetX":92,"offsetY":-88,"spin":360,"scale":1.08,"emojiProp":"🏆","bubble":"哇好高！"},"centerFx":"sparkles"}]}</pet-duet>',
+  );
+  assert.equal(extracted.cleanText, '举起来啦！');
+  assert.equal(extracted.duet.guestName, 'jucodex Agent');
+  assert.equal(extracted.duet.friendAgentId, '381114098361827328');
+  assert.equal(extracted.duet.beats[0].guestPose.offsetY, -88);
+  assert.equal(extracted.duet.beats[0].guestPose.spin, 360);
+  assert.equal(extracted.duet.beats[0].guestPose.emojiProp, '🏆');
+
+  const lift = BUILTIN_DUET_SCENES.duet_lift_friend.duet;
+  assert.equal(lift.beats.length, 3);
+  assert.equal(lift.beats[1].guestPose.offsetY, -88);
+  assert.equal(lift.beats[1].hostPose.offsetX, 90);
 });

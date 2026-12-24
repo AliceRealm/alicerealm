@@ -20,6 +20,7 @@
     "allow-set-desktop-pet-passthrough",
     "allow-pet-open-shell-module",
     "allow-set-desktop-pet-stage-mode",
-    "allow-reply-pet-interaction"
+    "allow-reply-pet-interaction",
+    "allow-move-desktop-pet-by"
   ]
 }

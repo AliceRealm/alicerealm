@@ -2485,8 +2485,27 @@ body.desktop-shell {
   z-index: 1;
   width: 340px;
   max-width: 100%;
-  height: 210px;
+  height: 236px;
   pointer-events: none;
+}
+
+.shell-pet-send-duet-bar {
+  margin-top: 8px;
+  padding: 7px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.shell-pet-send-duet-bar[hidden] {
+  display: none;
 }
 
 .shell-pet-duet-canvas[hidden],
@@ -2554,6 +2573,23 @@ body.desktop-shell {
   margin-top: 8px;
 }
 
+.pet-preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pet-keyboard-hint {
+  margin: 10px 0 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.pet-keyboard-hint strong {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
 .shell-pet-bubble {
   position: absolute;
   bottom: 12px;
@@ -2593,6 +2629,38 @@ body.desktop-shell {
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 600;
+}
+
+.pet-playground-disclosure {
+  margin-top: 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-subtle);
+}
+
+.pet-playground-disclosure > summary {
+  padding: 9px 12px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pet-playground-disclosure[open] > summary {
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+}
+
+.pet-playground-disclosure .pet-scene-playground {
+  margin-top: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.pet-playground-disclosure .pet-keyboard-hint {
+  margin: 0;
+  padding: 0 12px 10px;
 }
 
 .pet-scene-playground {

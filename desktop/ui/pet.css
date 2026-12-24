@@ -41,7 +41,18 @@ body {
   padding: 18px 14px 12px;
 }
 
+.pet-stage.keyboard-active .pet-visual::after {
+  content: '';
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 2px dashed rgba(23, 105, 224, .38);
+  pointer-events: none;
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
 .pet-visual {
+  position: relative;
   width: 204px;
   height: 204px;
   display: grid;
@@ -77,7 +88,7 @@ body {
 .pet-duet-stage {
   position: relative;
   width: 440px;
-  height: 236px;
+  height: 278px;
   display: grid;
   grid-template-rows: 1fr auto;
   justify-items: center;
@@ -97,7 +108,7 @@ body {
 
 .pet-duet-canvas {
   width: 440px;
-  height: 210px;
+  height: 256px;
   display: block;
   pointer-events: none;
 }
@@ -438,6 +449,10 @@ body {
 .pet-context-menu button:hover {
   background: rgba(23, 105, 224, .1);
   color: #0e56c4;
+}
+
+:root[data-pet-id="realm-night"] .pet-stage.keyboard-active .pet-visual::after {
+  border-color: rgba(138, 180, 255, .48);
 }
 
 .pet-action-confirmation {

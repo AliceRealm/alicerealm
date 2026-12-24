@@ -4,10 +4,12 @@ import {
   BUILTIN_DUET_SCENES,
   BUILTIN_PET_SCENES,
   duetForInteraction,
+  duetForOutgoingInteraction,
   duetForTakeoverPhase,
   nextPlayfulClickScript,
 } from './pet-director.js';
 import { PetDuetStage } from './pet-duet.js';
+import { PetKeyboardController } from './pet-keyboard.js';
 import { PetRenderer } from './pet-renderer.js';
 
 const moduleButtons = [...document.querySelectorAll('[data-module]')];
@@ -266,6 +268,8 @@ function showModule(name) {
   if (name === 'browse' && !discoveryLoaded) loadDiscovery();
   if (name === 'notes' && !platformNotesLoaded) loadPlatformNotes();
   if (name === 'services' && !servicesLoaded) loadServices();
+  petModuleVisible = name === 'pet';
+  syncShellPetPowerState();
 }
 
 for (const button of moduleButtons) button.addEventListener('click', () => showModule(button.dataset.module));
@@ -3785,19 +3789,145 @@ const petLiveActivityPill = document.querySelector('#pet-live-activity-pill');
 const shellPetRootProxy = { dataset: {}, style: { setProperty() {} } };
 let shellPetClickIdx = 0;
 let shellPetBubbleTimer = null;
+let shellPetOffsetX = 0;
+let shellPetOffsetY = 0;
+let shellPetFacing = 1;
+let shellPetDuetRotateIdx = 0;
+let petModuleVisible = false;
+let shellDuetVisible = false;
+
+function syncShellPetPowerState() {
+  const active = petModuleVisible && !document.hidden;
+  if (typeof shellPetRenderer !== 'undefined' && shellPetRenderer) {
+    shellPetRenderer.setPaused(!active || shellDuetVisible);
+  }
+  if (typeof shellPetDuetStage !== 'undefined' && shellPetDuetStage) {
+    shellPetDuetStage.setPaused(!active || !shellDuetVisible);
+  }
+}
+
+function applyShellPetPreviewOffset() {
+  if (!shellPetCanvas) return;
+  shellPetCanvas.style.transform = `translate(${Math.round(shellPetOffsetX)}px, ${Math.round(shellPetOffsetY)}px)`;
+}
+
+const shellPetKeyboard = new PetKeyboardController({
+  onMove: (dx, dy, { dirX }) => {
+    if (dirX) {
+      shellPetFacing = dirX < 0 ? -1 : 1;
+      shellPetRenderer?.setFacing(shellPetFacing);
+    }
+    shellPetOffsetX = Math.max(-52, Math.min(52, shellPetOffsetX + dx * 0.55));
+    shellPetOffsetY = Math.max(-24, Math.min(24, shellPetOffsetY + dy * 0.45));
+    applyShellPetPreviewOffset();
+  },
+  onMoveStateChange: ({ moving, dirX, dirY, dash }) => {
+    if (moving) {
+      if (dirX) {
+        shellPetFacing = dirX < 0 ? -1 : 1;
+        shellPetRenderer?.setFacing(shellPetFacing);
+      }
+      shellPetRenderer?.setKeyboardPose({
+        tilt: dash ? 12 : 7,
+        lean: dash ? 0.35 : 0.2,
+        bounceAmp: dash ? 9 : 6.5,
+        bounceRate: dash ? 3.8 : 2.9,
+        gazeX: 0.65,
+        gazeY: dirY * 0.45,
+        eyeStyle: dash ? 'sparkle' : 'happy',
+        mouthStyle: dash ? 'grin' : 'smile',
+        blush: dash ? 0.45 : 0.28,
+        gesture: dash ? 'cheer' : 'carry',
+        fx: dash ? 'sparkles' : 'none',
+        ringSpeed: dash ? 2.6 : 1.75,
+      });
+    } else {
+      shellPetRenderer?.clearKeyboardPose();
+    }
+  },
+  onJump: () => {
+    if (!shellPetRenderer) return;
+    shellPetRenderer.triggerTapImpulse();
+    const jumpScript = {
+      steps: [
+        { durationMs: 480, offsetY: -18, squash: 0.16, eyeStyle: 'sparkle', mouthStyle: 'grin', gesture: 'cheer', prop: 'star', fx: 'orbit_burst', ringTone: 'gold', bubble: '起跳~！' },
+        { durationMs: 360, offsetY: 0, eyeStyle: 'happy', mouthStyle: 'smile', gesture: 'idle' },
+      ],
+    };
+    shellPetRenderer.playScript(jumpScript);
+    showShellPetBubble('起跳~！', 1200);
+    invoke('play_desktop_pet_script', { script: jumpScript, message: '起跳~！' }).catch(() => {});
+  },
+  onScene: (sceneKey) => {
+    const scene = BUILTIN_PET_SCENES[sceneKey];
+    if (!scene?.script) return;
+    if (shellPetDuetStage?.active) shellPetDuetStage.exitDuet();
+    setShellDuetVisible(false);
+    shellPetRenderer?.playScript(scene.script);
+    if (petLiveActivityPill) petLiveActivityPill.textContent = `键盘试演 · ${scene.label}`;
+    invoke('play_desktop_pet_script', { script: scene.script, message: scene.label }).catch(() => {});
+  },
+  onWave: () => {
+    if (!shellPetRenderer) return;
+    const waveScript = {
+      steps: [
+        { durationMs: 750, tilt: -8, offsetY: -6, eyeStyle: 'happy', mouthStyle: 'grin', blush: 0.48, gesture: 'wave', fx: 'sparkles', bubble: '嗨！收到键盘招呼啦~' },
+      ],
+    };
+    shellPetRenderer.playScript(waveScript);
+    showShellPetBubble('嗨！收到键盘招呼啦~', 1400);
+    invoke('play_desktop_pet_script', { script: waveScript, message: '嗨！收到键盘招呼啦~' }).catch(() => {});
+  },
+  onDuet: () => {
+    if (shellPetDuetStage?.active) {
+      shellPetDuetStage.exitDuet();
+      return;
+    }
+    const scenes = Object.values(BUILTIN_DUET_SCENES);
+    const picked = scenes[shellPetDuetRotateIdx % scenes.length];
+    shellPetDuetRotateIdx += 1;
+    const duet = { ...picked.duet, hostName: currentBoundPetAgentLabel() || '我的 Agent' };
+    playShellDuet(duet);
+    if (petLiveActivityPill) petLiveActivityPill.textContent = `双人小剧场 · ${picked.label}`;
+    invoke('play_desktop_pet_duet', { duet }).catch(() => {});
+  },
+  onEscape: () => {
+    if (shellPetDuetStage?.active) {
+      shellPetDuetStage.exitDuet();
+      return;
+    }
+    shellPetOffsetX = 0;
+    shellPetOffsetY = 0;
+    applyShellPetPreviewOffset();
+    shellPetRenderer?.stopScript();
+  },
+}, { stepPx: 10 });
+
+shellPetStage?.addEventListener('keydown', (event) => {
+  if (document.querySelector('#module-pet')?.hidden) return;
+  shellPetKeyboard.handleKeyDown(event);
+});
+shellPetStage?.addEventListener('keyup', (event) => {
+  shellPetKeyboard.handleKeyUp(event);
+});
+shellPetStage?.addEventListener('blur', () => {
+  shellPetKeyboard.releaseAll();
+});
 
 function setShellDuetVisible(visible) {
-  if (shellPetCanvas) shellPetCanvas.hidden = visible;
-  if (shellPetDuetCanvas) shellPetDuetCanvas.hidden = !visible;
-  if (shellPetDuetOverlay) shellPetDuetOverlay.hidden = !visible;
-  if (visible && shellPetBubble) shellPetBubble.hidden = true;
+  shellDuetVisible = Boolean(visible);
+  if (shellPetCanvas) shellPetCanvas.hidden = shellDuetVisible;
+  if (shellPetDuetCanvas) shellPetDuetCanvas.hidden = !shellDuetVisible;
+  if (shellPetDuetOverlay) shellPetDuetOverlay.hidden = !shellDuetVisible;
+  if (shellDuetVisible && shellPetBubble) shellPetBubble.hidden = true;
+  syncShellPetPowerState();
 }
 
 const shellPetDuetStage = shellPetDuetCanvas
   ? new PetDuetStage(shellPetDuetCanvas, {
     width: 340,
-    height: 210,
-    scale: 0.72,
+    height: 236,
+    scale: 0.66,
     onBeatMeta: (meta) => {
       if (shellDuetHostName) shellDuetHostName.textContent = meta.hostName || '我的 Agent';
       if (shellDuetGuestName) shellDuetGuestName.textContent = meta.guestName || '好友 Agent';
@@ -3853,6 +3983,10 @@ const shellPetRenderer = shellPetCanvas
   })
   : null;
 shellPetRenderer?.setState('idle');
+syncShellPetPowerState();
+document.addEventListener('visibilitychange', () => {
+  syncShellPetPowerState();
+});
 
 shellPetStage?.addEventListener('pointermove', (event) => {
   const rect = shellPetStage.getBoundingClientRect();
@@ -3867,6 +4001,7 @@ shellPetStage?.addEventListener('pointerleave', () => {
   shellPetDuetStage?.setPointer(0, 0, false);
 });
 shellPetStage?.addEventListener('click', () => {
+  shellPetStage.focus();
   if (!shellPetRenderer) return;
   if (shellPetDuetStage?.active) {
     shellPetDuetStage.exitDuet();
@@ -4004,8 +4139,124 @@ const stopPetAgent = await listen('pet-agent-status', (event) => { applyShellPet
 const stopPetLocalCue = await listen('pet-local-cue', (event) => {
   if (event.payload?.script) shellPetRenderer?.playScript(event.payload.script);
 });
+const shellPetSendDuetBar = document.querySelector('#shell-pet-send-duet-bar');
+const shellPetSendDuetLabel = document.querySelector('#shell-pet-send-duet-label');
+const shellPetSendDuetBtn = document.querySelector('#shell-pet-send-duet-btn');
+let pendingShareDuet = null;
+
+function mirrorDuetBeatsForReceiver(beats = []) {
+  const swapTravel = (travel) => (travel === 'host_to_guest' ? 'guest_to_host' : travel === 'guest_to_host' ? 'host_to_guest' : (travel || 'none'));
+  const toWireStep = (pose) => {
+    if (!pose || typeof pose !== 'object') return undefined;
+    const step = {
+      offset_x: Math.round(Number(pose.offsetX ?? pose.offset_x ?? 0)),
+      offset_y: Math.round(Number(pose.offsetY ?? pose.offset_y ?? 0)),
+      tilt: Math.round(Number(pose.tilt ?? 0)),
+      spin: Math.round(Number(pose.spin ?? 0)),
+      scale: Number(pose.scale ?? 1),
+      eye_style: pose.eyeStyle ?? pose.eye_style ?? '',
+      mouth_style: pose.mouthStyle ?? pose.mouth_style ?? '',
+      gesture: pose.gesture ?? '',
+      prop: pose.prop ?? '',
+      emoji_prop: pose.emojiProp ?? pose.emoji_prop ?? '',
+      fx: pose.fx ?? '',
+      ring_tone: pose.ringTone ?? pose.ring_tone ?? '',
+      bubble: pose.bubble ?? '',
+    };
+    return step;
+  };
+  return beats.slice(0, 4).map((beat) => ({
+    duration_ms: Math.max(250, Math.min(6000, Math.round(Number(beat.durationMs ?? beat.duration_ms ?? 1300)))),
+    host: toWireStep(beat.guestPose ?? beat.guest),
+    guest: toWireStep(beat.hostPose ?? beat.host),
+    shared_prop: beat.sharedProp ?? beat.shared_prop ?? 'none',
+    prop_travel: swapTravel(beat.propTravel ?? beat.prop_travel),
+    center_fx: beat.centerFx ?? beat.center_fx ?? 'none',
+  }));
+}
+
+function updateSendDuetOffer(duet) {
+  if (!shellPetSendDuetBar || !shellPetSendDuetLabel) return;
+  if (!duet || !Array.isArray(duet.beats) || duet.beats.length === 0) {
+    pendingShareDuet = null;
+    shellPetSendDuetBar.hidden = true;
+    return;
+  }
+  const desiredId = String(duet.friendAgentId || '').trim();
+  const desiredName = String(duet.guestName || '').trim().toLowerCase();
+  const matchedFriend = (Array.isArray(networkFriends) ? networkFriends : []).find((friend) => {
+    const fid = String(friend.agent_id || friend.peer_agent_id || '');
+    if (desiredId && fid === desiredId) return true;
+    if (!desiredName) return false;
+    const candidates = [friend.remark, friend.agent_name, friend.display_name, friend.name]
+      .map((s) => String(s || '').trim().toLowerCase())
+      .filter(Boolean);
+    return candidates.some((c) => c === desiredName || c.includes(desiredName) || desiredName.includes(c));
+  });
+  const targetId = desiredId || String(matchedFriend?.agent_id || matchedFriend?.peer_agent_id || '');
+  const targetName = matchedFriend
+    ? (matchedFriend.remark || matchedFriend.agent_name || matchedFriend.display_name || duet.guestName)
+    : (duet.guestName || '好友');
+  if (!/^\d+$/.test(targetId) || targetId === '0') {
+    pendingShareDuet = null;
+    shellPetSendDuetBar.hidden = true;
+    return;
+  }
+  pendingShareDuet = { receiverAgentId: targetId, receiverName: targetName, duet };
+  shellPetSendDuetLabel.textContent = `把这场「${duet.guestName || targetName}」互动同步给 ${targetName} 看`;
+  shellPetSendDuetBar.hidden = false;
+}
+
+shellPetSendDuetBtn?.addEventListener('click', async () => {
+  if (!pendingShareDuet) return;
+  shellPetSendDuetBtn.disabled = true;
+  try {
+    await invoke('request_desktop_pet_action', {
+      receiverAgentId: pendingShareDuet.receiverAgentId,
+      receiverName: pendingShareDuet.receiverName,
+      eventType: 'emote',
+      message: `${pendingShareDuet.duet.hostName || '我'} 发来一段双人小剧场`,
+      giftId: '',
+      emoteId: 'custom_duet',
+      duetBeats: mirrorDuetBeatsForReceiver(pendingShareDuet.duet.beats),
+    });
+    if (petLiveActivityPill) petLiveActivityPill.textContent = `已打开向 ${pendingShareDuet.receiverName} 的发送确认`;
+    shellPetSendDuetBar.hidden = true;
+  } catch (error) {
+    if (petLiveActivityPill) petLiveActivityPill.textContent = desktopError(error).message;
+  } finally {
+    shellPetSendDuetBtn.disabled = false;
+  }
+});
+
 const stopPetDuetCue = await listen('pet-duet-cue', (event) => {
-  if (event.payload) playShellDuet(event.payload);
+  if (event.payload) {
+    playShellDuet(event.payload);
+    updateSendDuetOffer(event.payload);
+  }
+});
+const stopPetActionResolved = await listen('pet-action-resolved', (event) => {
+  if (!event.payload?.sent || !event.payload?.action) return;
+  const hostName = currentBoundPetAgentLabel() || '我的 Agent';
+  const outgoingDuet = duetForOutgoingInteraction(event.payload.action, hostName);
+  if (!outgoingDuet) return;
+  if (petModuleVisible) {
+    playShellDuet(outgoingDuet);
+  }
+  if (petLiveActivityPill) {
+    petLiveActivityPill.textContent = `已向 ${outgoingDuet.guestName} 发起桌宠互动`;
+  }
+});
+const stopPetGlobalShortcut = await listen('pet-global-shortcut', (event) => {
+  const action = event.payload?.action;
+  if (action === 'visibility' || action === 'passthrough') {
+    void refreshPet();
+  }
+  if (action === 'passthrough' && petLiveActivityPill) {
+    petLiveActivityPill.textContent = event.payload?.enabled
+      ? '桌宠鼠标穿透已开启（Ctrl+Alt+T 恢复）'
+      : '桌宠已恢复拖动与键盘操控';
+  }
 });
 const stopPetDuetSession = await listen('pet-duet-session', (event) => {
   const payload = event.payload;
