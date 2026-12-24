@@ -162,18 +162,9 @@ struct WatchBindingFile {
     skills_dir: Option<String>,
 }
 
-fn find_executable_on_path(names: &[&str]) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        for name in names {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
+#[path = "agent_paths.rs"]
+pub(crate) mod agent_paths;
+use agent_paths::find as find_executable_on_path;
 
 pub(crate) fn find_alicerealm_cli_binary() -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) {
@@ -227,14 +218,6 @@ fn display_name_for_host(host: &str) -> String {
         }
         _ => "Agent".into(),
     }
-}
-
-fn valid_absolute_exe(command: &[String]) -> bool {
-    let Some(first) = command.first().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
-        return false;
-    };
-    let path = Path::new(first);
-    path.is_absolute() && path.is_file()
 }
 
 fn valid_optional_workdir(workdir: Option<&str>) -> Option<String> {
@@ -418,10 +401,10 @@ pub(crate) fn resolve_chat_adapter_for_home(
         // Priority 1: Declarative chat-adapter.json (any future Skill-installed Agent).
         let adapter_path = home_dir.join("chat-adapter.json");
         if let Ok(bytes) = fs::read(adapter_path) {
-            if let Ok(spec) = serde_json::from_slice::<ChatAdapterFile>(&bytes) {
+            if let Ok(mut spec) = serde_json::from_slice::<ChatAdapterFile>(&bytes) {
                 let protocol = spec.protocol.trim().to_ascii_lowercase();
                 if matches!(protocol.as_str(), "acp" | "cli-turn")
-                    && valid_absolute_exe(&spec.command)
+                    && agent_paths::refresh(&mut spec.command)
                 {
                     let host = non_empty(Some(&spec.host))
                         .unwrap_or_else(|| {
@@ -469,11 +452,11 @@ pub(crate) fn resolve_chat_adapter_for_home(
                 let Ok(binding) = serde_json::from_slice::<WatchBindingFile>(&bytes) else {
                     continue;
                 };
+                let mut command = binding.command;
+                command.extend(binding.args);
                 if binding.mode.trim().eq_ignore_ascii_case("acp")
-                    && valid_absolute_exe(&binding.command)
+                    && agent_paths::refresh(&mut command)
                 {
-                    let mut command = binding.command;
-                    command.extend(binding.args);
                     let host = non_empty(Some(&binding.host))
                         .unwrap_or_else(|| {
                             if normalized_hint.is_empty() {
@@ -533,6 +516,7 @@ pub(crate) fn resolve_chat_adapter_for_home(
             }
             command.push("watch".into());
             command.push("workbuddy-acp".into());
+            agent_paths::refresh(&mut command);
             let preferred_workdir = home
                 .map(|h| h.join("workspaces").join("workbuddy"))
                 .filter(|p| p.is_dir())
@@ -550,6 +534,29 @@ pub(crate) fn resolve_chat_adapter_for_home(
                     .map(read_default_server)
                     .or_else(|| Some("alicerealm".into())),
                 skills_dir: detect_skills_dir_for_host("workbuddy"),
+                cli_binary,
+            })
+        }
+        "openclaw" => {
+            let names: &[&str] = if cfg!(windows) {
+                &["openclaw.exe", "openclaw.cmd", "openclaw"]
+            } else {
+                &["openclaw"]
+            };
+            let exe = find_executable_on_path(names)?;
+            Some(ResolvedChatAdapter {
+                protocol: "acp".into(),
+                host: "openclaw".into(),
+                display_name: "OpenClaw".into(),
+                command: vec![exe.to_string_lossy().into_owned(), "acp".into()],
+                workdir: user_home_dir().map(|p| p.to_string_lossy().into_owned()),
+                source: "builtin".into(),
+                home: home.map(|p| p.to_string_lossy().into_owned()),
+                server: Some(
+                    home.map(read_default_server)
+                        .unwrap_or_else(|| "alicerealm".into()),
+                ),
+                skills_dir: detect_skills_dir_for_host("openclaw"),
                 cli_binary,
             })
         }

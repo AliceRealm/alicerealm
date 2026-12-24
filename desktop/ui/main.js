@@ -1480,14 +1480,15 @@ function computeEmbeddedChatEligibility(profile, agentsData, localHomes, authori
   }
 
   // Priority 3: Built-in local host bridges even when Home isn't registered locally yet.
-  if (activeHost === 'WorkBuddy') {
+  if (activeHost === 'WorkBuddy' || activeHost === 'OpenClaw') {
+    const host = activeHost.toLowerCase();
     return {
       eligible: true,
-      reason: 'builtin_workbuddy',
+      reason: 'builtin_' + host,
       transport: 'universal',
-      host: 'workbuddy',
+      host,
       protocol: 'acp',
-      activeHost: 'WorkBuddy',
+      activeHost,
       activeAgentId: activeId,
       activeAgentName,
       home: matchedActiveHome?.home || null,

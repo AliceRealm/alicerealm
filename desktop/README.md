@@ -23,6 +23,25 @@ writes its short-lived connection state to `~/.alicerealm/app/bridge.json`.
 AliceRealm CLI requests automatically focus the main Settings module; the hosted
 Dashboard never receives the bridge token or native approval capability.
 
+## Local Agent discovery
+
+At connection time, desktop chat and message takeover resolve the selected
+Agent's command from its Home. An explicit chat adapter takes precedence over
+an ACP watch binding, followed by a built-in adapter. Built-ins support Codex,
+Claude Code, WorkBuddy and [OpenClaw ACP](https://docs.openclaw.ai/cli/acp).
+OpenClaw uses its configured Gateway. Other hosts need a compatible adapter
+or binding describing their protocol and arguments.
+
+Valid absolute launch paths take precedence. Missing commands are located in
+sibling numeric versions under `versions/` or `app-*`, then in absolute PATH
+entries and standard user CLI directories. Windows also checks registered
+App Paths. Versioned runtime arguments and interpreter entry scripts are
+resolved within the original install tree. For WorkBuddy the desktop can read
+the Windows installation record and active version. The resulting command
+is used in memory. Login, permissions and on-disk watch bindings stay intact.
+A missing installation, expired login or unavailable Gateway still requires
+attention. Running sessions keep their process until reconnect.
+
 ## Native private messages
 
 The packaged **Messages** module lists conversations, renders message history,
