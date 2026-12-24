@@ -1,0 +1,11 @@
+import { build } from 'esbuild';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+process.chdir(fileURLToPath(new URL('.',import.meta.url)));
+const dir=resolve(process.argv[2] || '../../build/pet3d');
+await mkdir(dir,{recursive:true});
+const bundle=await build({entryPoints:['main.js'],bundle:true,minify:true,write:false});
+const html=await readFile('index.html','utf8');
+const license=await readFile(new URL('../LICENSE',import.meta.resolve('three')),'utf8');
+await writeFile(resolve(dir,'Orange-3D.html'),html.replace('/*BUNDLE*/',()=>bundle.outputFiles[0].text)+'\n<!-- Three.js\n'+license+' -->');

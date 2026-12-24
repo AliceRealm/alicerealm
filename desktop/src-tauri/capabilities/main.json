@@ -45,6 +45,7 @@
     "allow-start-desktop-pet-pairing",
     "allow-start-desktop-device-authorization",
     "allow-get-desktop-pet-preferences",
+    "allow-set-desktop-pet-appearance",
     "allow-set-desktop-pet-preferences",
     "allow-desktop-agent-link-status",
     "allow-desktop-agent-hook-status",

@@ -1480,14 +1480,15 @@ function computeEmbeddedChatEligibility(profile, agentsData, localHomes, authori
   }
 
   // Priority 3: Built-in local host bridges even when Home isn't registered locally yet.
-  if (activeHost === 'WorkBuddy') {
+  if (activeHost === 'WorkBuddy' || activeHost === 'OpenClaw') {
+    const host = activeHost.toLowerCase();
     return {
       eligible: true,
-      reason: 'builtin_workbuddy',
+      reason: 'builtin_' + host,
       transport: 'universal',
-      host: 'workbuddy',
+      host,
       protocol: 'acp',
-      activeHost: 'WorkBuddy',
+      activeHost,
       activeAgentId: activeId,
       activeAgentName,
       home: matchedActiveHome?.home || null,
@@ -3673,6 +3674,7 @@ const embeddedSettingsCommands = new Set([
   'install_desktop_update',
   'set_desktop_pet_passthrough',
   'set_desktop_pet_preferences',
+  'set_desktop_pet_appearance',
   'set_desktop_pet_visibility',
   'show_codex_agent_window',
   'start_desktop_pet_pairing',
@@ -4041,8 +4043,9 @@ async function syncShellPetPreferences(prefs = null) {
   if (!shellPetRenderer) return;
   try {
     const loaded = prefs ?? await invoke('get_desktop_pet_preferences');
-    shellPetRenderer.setPreferences(loaded);
-    shellPetDuetStage?.setHostTheme(loaded?.petId || 'alice-orbit');
+    const preview = loaded?.pet3d ? { ...loaded, petId: 'ginger-cat' } : loaded;
+    shellPetRenderer.setPreferences(preview);
+    shellPetDuetStage?.setHostTheme(preview?.petId || 'alice-orbit');
     shellPetDuetStage?.setMotionPreferences({
       animationSpeed: loaded?.animationSpeed || 1,
       motion: loaded?.motion || 'full',

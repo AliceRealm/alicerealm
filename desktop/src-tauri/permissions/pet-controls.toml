@@ -62,3 +62,8 @@ commands.allow = ["request_desktop_pet_action"]
 identifier = "allow-play-desktop-pet-duet"
 description = "Allows packaged local AliceRealm windows to play a sanitized dual-pet co-screen duet cue."
 commands.allow = ["play_desktop_pet_duet"]
+
+[[permission]]
+identifier = "allow-set-desktop-pet-appearance"
+description = "Switch the local desktop character and rendering mode without changing Agent controls."
+commands.allow = ["set_desktop_pet_appearance"]

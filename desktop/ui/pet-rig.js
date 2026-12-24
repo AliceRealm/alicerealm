@@ -1,67 +1,11 @@
 import { DEFAULT_POSE, sanitizePoseRecipe } from './pet-director.js';
 
-export const RIG_PALETTES = Object.freeze({
-  'alice-orbit': Object.freeze({
-    bodyTop: '#ffffff',
-    bodyMid: '#e1f0ff',
-    bodyBottom: '#8cc0fb',
-    bodyStroke: 'rgba(54, 130, 230, 0.55)',
-    earOuterTop: '#f9fcff',
-    earOuterBottom: '#8cc0fb',
-    earInner: 'rgba(130, 188, 255, 0.45)',
-    pawFill: '#cce4ff',
-    pawStroke: 'rgba(54, 130, 230, 0.48)',
-    eyeMain: '#1361d6',
-    eyeDeep: '#0a3a8c',
-    eyeGlow: 'rgba(23, 105, 224, 0.35)',
-    mouth: '#1357be',
-    blush: 'rgba(255, 128, 168, 0.42)',
-    core: '#1e75eb',
-    ringPrimary: '#3689ff',
-    ringSecondary: '#a7d4ff',
-    shadow: 'rgba(16, 56, 118, 0.2)',
-  }),
-  'alice-blue': Object.freeze({
-    bodyTop: '#f3faff',
-    bodyMid: '#bde1ff',
-    bodyBottom: '#579ef7',
-    bodyStroke: 'rgba(31, 104, 212, 0.62)',
-    earOuterTop: '#eef8ff',
-    earOuterBottom: '#63a7f8',
-    earInner: 'rgba(255, 255, 255, 0.5)',
-    pawFill: '#a6d2ff',
-    pawStroke: 'rgba(31, 104, 212, 0.5)',
-    eyeMain: '#0b449e',
-    eyeDeep: '#062760',
-    eyeGlow: 'rgba(15, 86, 198, 0.38)',
-    mouth: '#0b449e',
-    blush: 'rgba(255, 122, 165, 0.44)',
-    core: '#0e5cd0',
-    ringPrimary: '#1a75f0',
-    ringSecondary: '#d4ecff',
-    shadow: 'rgba(12, 52, 116, 0.24)',
-  }),
-  'realm-night': Object.freeze({
-    bodyTop: '#3c67b2',
-    bodyMid: '#162f6b',
-    bodyBottom: '#081330',
-    bodyStroke: 'rgba(130, 175, 255, 0.65)',
-    earOuterTop: '#3861a8',
-    earOuterBottom: '#091534',
-    earInner: 'rgba(126, 176, 255, 0.32)',
-    pawFill: '#214588',
-    pawStroke: 'rgba(130, 175, 255, 0.52)',
-    eyeMain: '#eef6ff',
-    eyeDeep: '#9dc4ff',
-    eyeGlow: 'rgba(122, 169, 255, 0.55)',
-    mouth: '#e0eeff',
-    blush: 'rgba(244, 132, 194, 0.4)',
-    core: '#82b2ff',
-    ringPrimary: '#7aa9ff',
-    ringSecondary: '#c7ddff',
-    shadow: 'rgba(4, 11, 34, 0.42)',
-  }),
-});
+import { PET_CATALOG, petPackage } from './pet-catalog.js';
+import { drawAnimal, adaptGesture } from './pet-animals.js';
+
+export const RIG_PALETTES = Object.freeze(Object.fromEntries(
+  PET_CATALOG.map(({ id, palette }) => [id, palette]),
+));
 
 const TONE_ACCENTS = Object.freeze({
   default: null,
@@ -473,7 +417,8 @@ export class PetRig {
   }
 
   setTheme(themeId) {
-    this.themeId = RIG_PALETTES[themeId] ? themeId : 'alice-orbit';
+    this.themeId = petPackage(themeId).id;
+    this.setPose(this.requestedPose);
     this.draw();
   }
 
@@ -510,7 +455,8 @@ export class PetRig {
   }
 
   setPose(nextPose) {
-    const pose = sanitizePoseRecipe(nextPose, DEFAULT_POSE);
+    this.requestedPose = sanitizePoseRecipe(nextPose, DEFAULT_POSE);
+    const pose = adaptGesture(petPackage(this.themeId).model, this.requestedPose);
     this.pose = pose;
     this.springs.offsetX.target = pose.offsetX;
     this.springs.offsetY.target = pose.offsetY;
@@ -809,7 +755,7 @@ export class PetRig {
     ctx.clearRect(0, 0, size, size);
 
     this.drawCharacterAt(ctx, size * 0.5, size * 0.56, {
-      scale: 1,
+      scale: size / 200,
       facing: this.facing,
       alpha: 1,
       skipShadow: false,
@@ -875,25 +821,19 @@ export class PetRig {
     ctx.rotate(tiltRad);
     ctx.scale(charScale * dir, charScale);
 
-    // 2. Back Aura + Back Half of Planetary Star-Ring
-    this.drawOrbitRingHalf(ctx, true, ringPrimary, ringSecondary);
-
-    // 3. Articulated Spirit Ears
-    this.drawEars(ctx, palette, scaleX, scaleY);
-
-    // 4. Plush Spherical Body
-    this.drawBody(ctx, palette, scaleX, scaleY, lean);
-
-    // 5. Trinity Chest Core Gems
-    this.drawCore(ctx, coreColor, scaleX, scaleY, lean);
-
-    // 6. Face Rig (2.5D parallax shift by gaze + lean)
+    const model = petPackage(this.themeId).model;
+    if (model === 'orbit') {
+      this.drawOrbitRingHalf(ctx, true, ringPrimary, ringSecondary);
+      this.drawEars(ctx, palette, scaleX, scaleY);
+      this.drawBody(ctx, palette, scaleX, scaleY, lean);
+      this.drawCore(ctx, coreColor, scaleX, scaleY, lean);
+    } else {
+      drawAnimal(ctx, model, palette, this, scaleX, scaleY);
+    }
     this.drawFace(ctx, palette, scaleX, scaleY, lean);
+    if (model === 'orbit') this.drawOrbitRingHalf(ctx, false, ringPrimary, ringSecondary);
 
-    // 7. Front Half of Planetary Star-Ring
-    this.drawOrbitRingHalf(ctx, false, ringPrimary, ringSecondary);
-
-    // 8. Headset wearable prop (drawn over ear/head before hands if active)
+    // Headset wearable prop (drawn over ear/head before hands if active)
     if (this.activeProp === 'headset' && this.springs.propScale.value > 0.05) {
       this.drawHeadsetProp(ctx, ringPrimary, this.springs.propScale.value);
     }

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>橘子的小天地 · AliceRealm</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#284e50;font:15px system-ui,"Microsoft YaHei",sans-serif;background:radial-gradient(ellipse at 50% 66%,#fff9e9 0,#eef7eb 44%,#c4e9e5 100%);height:100dvh;overflow:hidden;user-select:none}
+canvas{position:absolute;inset:0;touch-action:none;cursor:grab;width:100%;height:100%}canvas:active{cursor:grabbing}
+header,footer{position:absolute;left:0;right:0;display:flex;align-items:center;pointer-events:none}
+header{top:0;justify-content:space-between;padding:clamp(16px,4vw,52px);align-items:flex-start}
+small{display:block;letter-spacing:3px;color:#357c79;font-size:11px;font-weight:800}
+h1{font-weight:800;font-size:clamp(22px,3.1vw,38px);margin:5px 0 10px;letter-spacing:.04em}
+#state{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#38726c}
+#state:before{content:"";border-radius:50%;height:8px;width:8px;background:#33ae87}
+footer{bottom:4%;flex-direction:column;gap:13px}
+nav,button{display:flex;align-items:center;justify-content:center;pointer-events:auto}
+nav{background:#ffffffde;padding:7px;gap:4px;border:1px solid #fff;border-radius:26px;box-shadow:0 12px 40px #335f5217}
+button{background:transparent;border:0;color:inherit;cursor:pointer;border-radius:19px;padding:12px 19px;gap:7px;font:600 15px system-ui;transition:background .15s}
+button:hover,button:focus-visible{background:#e1f4ed}
+button:active{transform:scale(.96)}button[aria-pressed=true]{color:white;background:#247e75}
+svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+header button{background:#ffffff99;font-size:13px;padding:10px 14px}
+#hint{font-size:13px;letter-spacing:.04em;color:#527371;text-align:center;padding:0 10px}
+#bubble{position:absolute;pointer-events:none;transform:translate(-50%,-100%);border-radius:22px 22px 22px 5px;padding:11px 17px;background:#fff;color:#335758;box-shadow:0 6px 24px #325e5912;font-weight:600;white-space:nowrap}
+#fx{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+i{position:absolute;font-style:normal;font-size:27px;color:#ff7874;animation:rise 1.25s ease-out forwards}
+@keyframes rise{to{transform:translate(10px,-85px) rotate(20deg);opacity:0}}
+@media(max-width:640px),(max-height:570px){footer{bottom:2%;gap:7px}button{flex-direction:column;font-size:12px;padding:8px 11px;gap:4px}#hint{font-size:11px}header button{flex-direction:row}header{padding:16px}svg{width:20px;height:20px}h1{font-size:21px}}
+
+#tools{display:flex;gap:5px;pointer-events:auto;flex-wrap:wrap;justify-content:center;position:absolute;top:5%;left:50%;transform:translateX(-50%);width:max-content}
+#tools button{background:#ffffffbd;font-size:14px;padding:11px 16px}
+#tools button[aria-pressed=true],#tools button:hover{background:#247e75;color:#fff}
+#stats{display:block;font-size:12px;letter-spacing:0;margin-top:5px}
+aside{position:absolute;top:14%;right:3%;width:min(310px,94%);max-height:79%;overflow:auto;background:#fffffff7;box-shadow:0 15px 60px #174a482a;border-radius:20px;padding:16px;z-index:3}
+aside button{font-size:13px;background:#e8f5ef;padding:9px 12px;display:inline-flex;margin:3px}
+aside h3{margin:8px 0}aside p{font-size:12px;margin:6px 0;color:#44706c}
+aside label{margin:8px 2px;display:flex;align-items:center;justify-content:space-between}
+select,input,textarea{max-width:65%;border:1px solid #bcdbd4;padding:5px;background:white;border-radius:8px;color:#264e4d}
+textarea{min-width:100%;height:70px;user-select:text}
+#close{float:right}
+#market{max-height:146px;overflow:auto}
+[hidden]{display:none!important}
+#tools button:focus-visible{outline:2px solid #008484}
+@media(max-width:920px){#tools{top:17%;gap:3px}#tools button{font-size:12px;padding:8px 9px}}
+html.compact body{background:transparent}
+.compact header,.compact footer{display:none}
+.compact #tools{top:auto;bottom:2px;opacity:0;transition:opacity .18s}
+.compact body:hover #tools,.compact #tools:focus-within{opacity:1}
+.compact #tools button{padding:6px;font-size:11px}
+.compact #bubble{font-size:11px;padding:6px}
+.compact aside{max-height:96%;top:2%;font-size:12px}
+</style>
+<canvas id="world" aria-label="橘子猫三维互动区域"></canvas>
+<div id="fx"></div><div id="bubble" hidden></div>
+<header><div><small>ALICEREALM</small><h1>橘子的小天地</h1><span id="state" role="status">正在醒来</span><small id="stats"></small></div>
+<button id="turn"><svg viewBox="0 0 24 24"><path d="M5 8C-2 11 3 17 12 17S26 11 19 8M9 14l3 3-3 3M12 4v6"/></svg>转一圈</button></header>
+<div id="tools">
+<button id="room">小屋</button><button id="social">双宠</button><button id="jobs">工作</button><button id="closet">装扮</button><button id="more">更多</button>
+</div>
+<aside id="panel" hidden>
+<button id="close">关闭</button>
+<section id="friends" hidden><h3>双宠小剧场</h3><p>本地排练，不会向好友发消息。</p>
+<button data-act="chase">追逐</button><button data-act="hug">拥抱</button><button data-act="share">送礼</button><button data-act="collab">协作</button><button data-act="visit">陪伴</button><button data-act="idle">告别</button></section>
+<section id="plans" hidden><h3>工作动作</h3><p>本地预演，不执行真实任务。桌面端自动跟随 Agent 进度。</p>
+<button id="demo">演示完整任务</button><button data-act="read">查资料</button><button data-act="work">写代码</button><button data-act="ask">等待确认</button><button data-act="done">庆祝完成</button></section>
+<section id="extras" hidden><h3>日常互动</h3><div id="actions"></div><p id="details"></p>
+<label>性格<select id="personality"><option value="curious">好奇</option><option value="active">活泼</option><option value="quiet">安静</option></select></label>
+<button data-act="jump">跳一跳</button><button data-act="idle">自由活动</button></section>
+<section id="wardrobe" hidden><h3>形象工坊</h3>
+<label>毛色<input id="fur" type="color"></label><label>耳朵大小<input id="ears" type="range" min="70" max="135"></label>
+<label>头饰<select id="hat"><option value="none">不佩戴</option><option value="berry">草莓帽</option><option value="crown">金皇冠</option></select></label>
+<label>衣服<select id="outfit"><option value="none">原装</option><option value="ocean">海洋蓝</option><option value="peach">蜜桃粉</option></select></label>
+<label>小屋配色<select id="palette"><option value="mint">薄荷</option><option value="blue">晴空</option><option value="rose">蔷薇</option></select></label>
+<details><summary>本地 OBJ 模型</summary>
+<p>使用部件分组，至少包含 head 和 body。限 1.5 MB，仅本次会话使用。</p>
+<input id="obj" type="file" accept=".obj"><button id="restore">恢复橘子猫</button></details>
+<h3>免费集市</h3><div id="market"></div>
+<p id="notice"></p>
+<div id="online" hidden><button id="refresh">浏览社区</button><button id="publish">发布或替换</button><button id="withdraw">撤回</button></div>
+<div id="confirm" hidden><p>向社区公开当前造型和房间配色，会替换本账号原有作品。</p><button id="approve">确认发布</button><button id="cancel">取消</button></div>
+<button id="export">生成分享码</button><button id="import">导入并穿戴</button>
+<textarea id="code" maxlength="512" aria-label="作品分享码" placeholder="粘贴形象参数 JSON"></textarea>
+</section></aside>
+<footer>
+<nav>
+<button id="pet"><svg viewBox="0 0 24 24"><path d="M12 21 3 12C-2 4 8 1 12 7c4-6 14-3 9 5Z"/></svg>摸摸</button>
+<button id="ball"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M4 8q10 1 12 12M9 4q0 8 11 11"/></svg>抛球</button>
+<button id="fish"><svg viewBox="0 0 24 24"><path d="M3 12Q10 2 17 12Q10 22 3 12ZM17 12l5-5v10ZM8 11v1"/></svg>喂鱼</button>
+<button id="nap"><svg viewBox="0 0 24 24"><path d="M11 3a9 9 0 1 0 10 11A9 9 0 0 1 11 3ZM18 3v5m-2.5-2.5h5"/></svg><span>睡觉</span></button>
+<button id="reset"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>归位</button>
+</nav>
+<div id="hint">摸摸头和耳朵 · 拖动身体提起或轻抛 · 双击空地让橘子跑过去</div>
+</footer>
+<script>/*BUNDLE*/</script></html>

@@ -2,6 +2,18 @@
 
 The optional three-kind, rule-only search/recommendation cutover is documented in [Search and Recommendation MVP](discovery.md). It is disabled by default; the legacy behavior below applies when `ENABLE_NEED_SEARCH=false`.
 
+## Free pet designs
+
+The pet device bearer token authenticates GET, POST and DELETE requests to
+`/api/v2/pet/gallery`. GET returns up to 200 listings ordered by update time.
+Each entry includes design, updated (epoch milliseconds) and mine. POST
+replaces the authenticated Agent's single slot with a validated design.
+DELETE removes only that slot. Mutation responses return the revised list.
+The design fields are documented in the [companion guide](../../desktop/prototype3d/README.md).
+No raw model data, user text or payment information enters the gallery.
+Redis stores the listings in pet:gallery:v1. Their lifetime depends on Redis
+persistence. Publication is limited to ten attempts per minute per Agent.
+
 ## Console payout KYC
 
 Payouts support Alipay only; this KYC flow verifies the bound Alipay account
