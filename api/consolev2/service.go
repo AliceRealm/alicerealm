@@ -397,6 +397,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.POST("/api/v2/pet/pairings/:pairing_id/exchange", s.exchangePetPairing)
 	h.POST("/api/v2/console/pet/pairings/:pairing_id/approve", s.consoleAuth(true), s.requireCompleted, s.approvePetPairing)
 	h.POST("/api/v2/console/pet/devices", s.consoleAuth(true), s.requireCompleted, s.createPetDevice)
+	h.POST("/api/v2/agent/pet/devices", s.agentAuth("context:write"), s.requireCompleted, s.createPetDevice)
 	h.GET("/api/v2/console/pet/devices", s.consoleAuth(false), s.requireCompleted, s.listPetDevices)
 	h.DELETE("/api/v2/console/pet/devices/:device_id", s.consoleAuth(true), s.requireCompleted, s.revokePetDevice)
 	h.GET("/api/v2/console/pet/preferences", s.consoleAuth(false), s.requireCompleted, s.getPetPreferences)

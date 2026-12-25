@@ -1058,3 +1058,12 @@ test('extractAgentPetDuet supports lifting a friend pet high with spin and emoji
   assert.equal(lift.beats[1].guestPose.offsetY, -88);
   assert.equal(lift.beats[1].hostPose.offsetX, 90);
 });
+
+test('standalone pet-tauri crate stays isolated to the pet window and pet bundle', async () => {
+  const standaloneCap = JSON.parse(await readFile(new URL('./pet-tauri/capabilities/pet.json', import.meta.url), 'utf8'));
+  assert.deepEqual(standaloneCap.windows, ['pet']);
+  assert.doesNotMatch(JSON.stringify(standaloneCap), /main/i);
+  const vitePet = await readFile(new URL('./vite.pet.config.js', import.meta.url), 'utf8');
+  assert.match(vitePet, /ui\/pet\.html/);
+  assert.doesNotMatch(vitePet, /main\.html|settings\.html/);
+});

@@ -1,0 +1,59 @@
+[[permission]]
+identifier = "allow-ack-pet-interaction"
+description = "Allows the standalone pet renderer to acknowledge an interaction after its animation completes."
+commands.allow = ["ack_pet_interaction"]
+
+[[permission]]
+identifier = "allow-confirm-pet-action"
+description = "Allows the standalone pet renderer to confirm a pending friend action."
+commands.allow = ["confirm_pet_action"]
+
+[[permission]]
+identifier = "allow-cancel-pet-action"
+description = "Allows the standalone pet renderer to cancel a pending friend action."
+commands.allow = ["cancel_pet_action"]
+
+[[permission]]
+identifier = "allow-get-desktop-pet-preferences"
+description = "Allows the standalone pet renderer to read non-secret pet appearance preferences."
+commands.allow = ["get_desktop_pet_preferences"]
+
+[[permission]]
+identifier = "allow-desktop-agent-link-status"
+description = "Allows the standalone pet renderer to inspect local Agent activity without exposing bridge tokens."
+commands.allow = ["desktop_agent_link_status"]
+
+[[permission]]
+identifier = "allow-desktop-pet-status"
+description = "Allows the standalone pet renderer to read visibility, pairing, and connection state."
+commands.allow = ["desktop_pet_status"]
+
+[[permission]]
+identifier = "allow-set-desktop-pet-visibility"
+description = "Allows the standalone pet renderer to show or hide its window."
+commands.allow = ["set_desktop_pet_visibility"]
+
+[[permission]]
+identifier = "allow-set-desktop-pet-passthrough"
+description = "Allows the standalone pet renderer to toggle mouse pass-through."
+commands.allow = ["set_desktop_pet_passthrough"]
+
+[[permission]]
+identifier = "allow-pet-open-shell-module"
+description = "Gracefully handles shell navigation requests in standalone pet mode."
+commands.allow = ["pet_open_shell_module"]
+
+[[permission]]
+identifier = "allow-set-desktop-pet-stage-mode"
+description = "Allows the standalone pet renderer to switch between solo and duet stage sizes."
+commands.allow = ["set_desktop_pet_stage_mode"]
+
+[[permission]]
+identifier = "allow-reply-pet-interaction"
+description = "Allows the standalone pet renderer to send a quick reply to an incoming friend interaction."
+commands.allow = ["reply_pet_interaction"]
+
+[[permission]]
+identifier = "allow-move-desktop-pet-by"
+description = "Allows the standalone pet renderer to move its own transparent window using keyboard controls."
+commands.allow = ["move_desktop_pet_by"]

@@ -44,9 +44,12 @@ __pycache__
 /build/
 /desktop/node_modules/
 /desktop/dist/
+/desktop/dist-pet/
 /desktop/test-results/
 /desktop/src-tauri/target/
 /desktop/src-tauri/gen/schemas/
+/desktop/pet-tauri/target/
+/desktop/pet-tauri/gen/schemas/
 /.cache/
 .env
 configs/pm/friend_request_limits.yaml

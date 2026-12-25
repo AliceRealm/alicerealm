@@ -7,6 +7,7 @@
     "check": "node --test --test-isolation=none desktop.test.mjs",
     "e2e": "playwright test",
     "frontend:build": "vite build",
+    "frontend:build:pet": "vite build --config vite.pet.config.js",
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build"

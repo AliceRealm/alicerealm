@@ -301,7 +301,7 @@ func newAppCommand() *cobra.Command {
 			runtimeInstanceID, _ := cmd.Flags().GetString("runtime-instance-id")
 			status, _ := cmd.Flags().GetString("status")
 			label, _ := cmd.Flags().GetString("agent-label")
-			state, err := loadAppBridge()
+			state, err := loadPetBridgeFast()
 			if err != nil {
 				return err
 			}

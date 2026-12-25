@@ -63,8 +63,22 @@ func Uninstall(target string, apply bool, keepManifest ...bool) (*UninstallResul
 		seen[entry.Name] = true
 	}
 	r := &UninstallResult{Target: abs, Apply: apply, Removed: []string{}, Preserved: []string{}}
+	linkMeta, _ := ReadHostLinkMeta(abs)
 	for _, entry := range m.Skills {
 		path := filepath.Join(abs, entry.Name)
+		isLink, _, linkErr := isSkillDirLink(path)
+		if linkErr != nil {
+			return r, linkErr
+		}
+		if isLink {
+			if apply {
+				if err := removeSkillDirLink(path); err != nil {
+					return r, err
+				}
+			}
+			r.Removed = append(r.Removed, entry.Name)
+			continue
+		}
 		_, err := os.Lstat(path)
 		if os.IsNotExist(err) {
 			continue
@@ -82,6 +96,12 @@ func Uninstall(target string, apply bool, keepManifest ...bool) (*UninstallResul
 	if apply && len(r.Preserved) == 0 && !(len(keepManifest) > 0 && keepManifest[0]) {
 		if err := os.Remove(filepath.Join(abs, ManifestFileName)); err != nil && !os.IsNotExist(err) {
 			return r, err
+		}
+		if err := os.Remove(filepath.Join(abs, HostLinkMetaFileName)); err != nil && !os.IsNotExist(err) {
+			return r, err
+		}
+		if linkMeta != nil && linkMeta.SharedDir != "" {
+			_, _ = unregisterLinkedHost(filepath.Dir(linkMeta.SharedDir), abs)
 		}
 	}
 	return r, nil

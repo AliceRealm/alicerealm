@@ -35,7 +35,14 @@ func ListLocal(into, host string) (dir string, skills []LocalSkill, managed bool
 	for _, s := range m.Skills {
 		match := false
 		skillDir := filepath.Join(dir, s.Name)
-		if sum, e := dirSHA256(skillDir); e == nil {
+		hashDir := skillDir
+		if isLink, target, linkErr := isSkillDirLink(skillDir); linkErr == nil && isLink && target != "" {
+			hashDir = target
+			if resolved, evalErr := filepath.EvalSymlinks(target); evalErr == nil {
+				hashDir = resolved
+			}
+		}
+		if sum, e := dirSHA256(hashDir); e == nil {
 			match = sum == s.SHA256
 		}
 		displayVersion := s.DisplayVersion
@@ -43,7 +50,7 @@ func ListLocal(into, host string) (dir string, skills []LocalSkill, managed bool
 			// The manifest version describes the last synced artifact. A deliberate
 			// local development overlay can carry a newer Skill version, so report
 			// the version the host will actually load while retaining SHAMatch=false.
-			if localVersion := readDisplayVersion(filepath.Join(skillDir, "SKILL.md")); localVersion != "" {
+			if localVersion := readDisplayVersion(filepath.Join(hashDir, "SKILL.md")); localVersion != "" {
 				displayVersion = localVersion
 			}
 		}

@@ -64,6 +64,14 @@ jobs:
           cargo test --locked
           cargo fmt --check
           cargo clippy --locked -- -D warnings
+      - name: Build and verify standalone pet frontend
+        run: npm --prefix desktop run frontend:build:pet
+      - name: Test standalone pet Rust crate
+        working-directory: desktop/pet-tauri
+        run: |
+          cargo test --locked
+          cargo fmt --check
+          cargo clippy --locked -- -D warnings
       - name: Build an unsigned NSIS installer for acceptance
         working-directory: desktop
         shell: pwsh

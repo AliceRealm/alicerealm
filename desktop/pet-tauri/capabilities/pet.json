@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pet-window",
+  "description": "Standalone AliceRealm Pet window permissions.",
+  "local": true,
+  "windows": ["pet"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:event:allow-listen",
+    "allow-ack-pet-interaction",
+    "allow-confirm-pet-action",
+    "allow-cancel-pet-action",
+    "allow-get-desktop-pet-preferences",
+    "allow-desktop-agent-link-status",
+    "allow-desktop-pet-status",
+    "allow-set-desktop-pet-visibility",
+    "allow-set-desktop-pet-passthrough",
+    "allow-pet-open-shell-module",
+    "allow-set-desktop-pet-stage-mode",
+    "allow-reply-pet-interaction",
+    "allow-move-desktop-pet-by"
+  ]
+}
