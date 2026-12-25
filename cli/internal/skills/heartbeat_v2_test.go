@@ -40,7 +40,7 @@ func TestRepositoryProductionSkillsIncludeOnboardingButNotInstallEntry(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"ar-broadcast", "ar-commission", "ar-communication", "ar-onboarding", "ar-profile", "ar-support", "ar-uninstall"}
+	want := []string{"ar-broadcast", "ar-commission", "ar-communication", "ar-onboarding", "ar-pet", "ar-profile", "ar-support", "ar-uninstall"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("repository production Skills = %v, want %v", got, want)
 	}

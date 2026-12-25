@@ -8,7 +8,9 @@ param(
     [string]$Ref = "",
     [string]$Endpoint = "",
     [string]$HostName = "",
-    [string]$Instance = ""
+    [string]$Instance = "",
+    [switch]$WithPet,
+    [switch]$SkipPet
 )
 
 $ErrorActionPreference = "Stop"
@@ -444,6 +446,48 @@ function Setup-Notifications {
     Ok "Windows notification registration is complete. Before the first real notification, status may be registered with an unknown OS setting. Use notify log for local observations."
 }
 
+function Install-OptionalDesktopPet {
+    $cli = $script:installedCliPath
+    $homeDir = Resolve-EigenfluxHome -ExplicitHome $ExplicitEigenfluxHome -InvokingHost (Get-InvokingHost)
+    & $cli pet install --help *> $null
+    if ($LASTEXITCODE -ne 0) { return }
+
+    if ($SkipPet -or $env:ALICEREALM_INSTALL_PET -eq '0') {
+        Info "Skipped optional standalone AliceRealm Pet installation. Install later with: alicerealm pet install"
+        return
+    }
+
+    $forceInstall = $WithPet.IsPresent -or $env:ALICEREALM_INSTALL_PET -eq '1'
+    $isHeadless = [bool]($env:SSH_CONNECTION -or $env:SSH_TTY -or $env:CI)
+    if (-not $forceInstall) {
+        if ($isHeadless) {
+            Info "Headless/SSH environment detected; skipping optional standalone AliceRealm Pet."
+            return
+        }
+        if ([Console]::IsOutputRedirected) {
+            Info "Optional standalone AliceRealm Pet available (no main App needed). Install with: alicerealm pet install (or re-run with -WithPet)."
+            return
+        }
+        $reply = Read-Host "Install the optional standalone AliceRealm Pet (desktop companion, no main App needed)? [Y/n]"
+        if ($reply -match '^[nN]') {
+            Info "Skipped optional standalone AliceRealm Pet. Install later anytime with: alicerealm pet install"
+            return
+        }
+    }
+
+    Info "Installing optional standalone AliceRealm Pet..."
+    try {
+        & $cli --homedir $homeDir pet install
+        if ($LASTEXITCODE -eq 0) {
+            Ok "Standalone AliceRealm Pet installed. Pair and start anytime with: alicerealm pet pair; alicerealm pet start"
+        } else {
+            Write-Warning "Optional standalone AliceRealm Pet could not be installed right now; core CLI and Skills are ready. Retry later with: alicerealm pet install"
+        }
+    } catch {
+        Write-Warning "Optional standalone AliceRealm Pet installation skipped: $($_.Exception.Message). Retry later with: alicerealm pet install"
+    }
+}
+
 # ── Main ──────────────────────────────────────────────────────
 
 Install-Cli
@@ -452,6 +496,7 @@ Save-InstallReferral
 Report-InstallAttribution
 Install-Skills
 Setup-Agents
+Install-OptionalDesktopPet
 $recordBin = $script:installedCliPath
 $recordHost = Get-InvokingHost
 & $recordBin --homedir $env:ALICEREALM_HOME installation record "--host=$recordHost" "--skills-target=$($script:installedSkillsTarget)" | Out-Null

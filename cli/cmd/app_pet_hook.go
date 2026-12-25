@@ -127,7 +127,7 @@ func reportAppPetHook(parent context.Context, host, label string, reader io.Read
 	if runtimeID == "" {
 		return
 	}
-	state, err := loadAppBridge()
+	state, err := loadPetBridgeFast()
 	if err != nil {
 		return
 	}

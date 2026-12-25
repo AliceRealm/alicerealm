@@ -377,3 +377,23 @@ Omit routine technical details of successful CLI, Skill, plugin, version, and
 Home verification from normal responses unless the user asks. Answer questions
 about what was installed or changed directly. Do not use
 `ar-profile` to start a new onboarding flow.
+
+## Shared Skills store and optional standalone desktop pet
+
+The CLI stores official `ar-*` Skills once at `~/.alicerealm/skills/current`
+and links each host's load directory to it (Windows NTFS Junction or Unix
+symlink, falling back to a managed copy when linking is disallowed). Configure
+additional Agents on the same machine with `alicerealm skills link --host <host>`
+while keeping each Agent's `ALICEREALM_HOME` isolated.
+
+The standalone desktop pet (`alicerealm-pet`) is an optional companion that
+does not require installing the main desktop App. On interactive desktop
+environments, the installers prompt to install it by default (`[Y/n]`). Headless
+or SSH environments skip it automatically, and users can opt out with
+`-SkipPet` (PowerShell), `--skip-pet` (shell), or `ALICEREALM_INSTALL_PET=0`.
+Declining leaves all network, friend, and messaging features available; users
+can install it later at any time with `alicerealm pet install`.
+
+When installing through an Agent conversation on a desktop machine without an
+active pet or desktop App, offer this optional choice once after CLI and Skills
+verification (install and start the standalone pet by default, or skip for now).

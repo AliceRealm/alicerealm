@@ -7,6 +7,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/cloudwego/hertz/pkg/common/ut"
 	redis "github.com/redis/go-redis/v9"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -74,5 +75,57 @@ func TestPetPairingPublicCreateAndOneTimeExchange(t *testing.T) {
 	status, payload, _ = performJSON(t, h, http.MethodPost, "/api/v2/pet/pairings/"+pairingID+"/exchange", map[string]string{"pairing_secret": secret})
 	if status != http.StatusGone || responseErrorCode(t, payload) != "PET_PAIRING_EXPIRED" {
 		t.Fatalf("replayed exchange status=%d payload=%#v", status, payload)
+	}
+}
+
+func TestAgentTokenCreatePetDevice(t *testing.T) {
+	db := discoveryHandlerTestDB(t)
+	svc, err := NewService(db, &fixedIDGenerator{}, &config.Config{
+		ConsoleV2BootstrapSecret: "test-secret",
+		ConsoleV2OTPPepper:       "test-otp-pepper",
+		ConsoleV2PublicURL:       "https://console.example.test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.New()
+	svc.Register(h)
+
+	// Unauthenticated request rejected.
+	status, _, _ := performJSON(t, h, http.MethodPost, "/api/v2/agent/pet/devices", map[string]string{
+		"device_name": "Standalone pet",
+		"platform":    "windows",
+	})
+	if status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", status)
+	}
+
+	// Authenticated V2 Agent with context:write and completed onboarding succeeds.
+	status, payload, _ := performJSON(t, h, http.MethodPost, "/api/v2/agent/pet/devices", map[string]string{
+		"device_name": "Standalone pet",
+		"platform":    "windows",
+	}, ut.Header{Key: "Authorization", Value: "Bearer efv2a_discovery"})
+	if status != http.StatusCreated {
+		t.Fatalf("expected 201 creating agent pet device, got %d payload=%#v", status, payload)
+	}
+	data := responseData(t, payload)
+	token, _ := data["device_token"].(string)
+	if len(token) != len(pet.DeviceTokenPrefix)+64 {
+		t.Fatalf("unexpected issued device token: %q", token)
+	}
+	if data["token_displayed_once"] != true {
+		t.Fatalf("expected token_displayed_once=true, got %#v", data["token_displayed_once"])
+	}
+
+	// Incomplete onboarding must be rejected.
+	if err := db.Exec("UPDATE agent_onboarding_v2 SET state = 'in_progress' WHERE agent_id = 42").Error; err != nil {
+		t.Fatal(err)
+	}
+	status, _, _ = performJSON(t, h, http.MethodPost, "/api/v2/agent/pet/devices", map[string]string{
+		"device_name": "Standalone pet 2",
+		"platform":    "windows",
+	}, ut.Header{Key: "Authorization", Value: "Bearer efv2a_discovery"})
+	if status != http.StatusForbidden && status != http.StatusConflict && status != http.StatusUnauthorized {
+		t.Fatalf("expected onboarding gate rejection, got %d", status)
 	}
 }

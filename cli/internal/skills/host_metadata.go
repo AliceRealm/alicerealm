@@ -42,8 +42,9 @@ func removeInstallTree(root string) error {
 // Only these in-target entries belong to the installer. Staging, recovery and
 // lock paths live beside the target and do not participate in preservation.
 func isSkillsMetadata(name string) bool {
-	return name == ManifestFileName || name == StaleMarkerName ||
-		strings.HasPrefix(name, ".ef-manifest-") && strings.HasSuffix(name, ".tmp")
+	return name == ManifestFileName || name == StaleMarkerName || name == HostLinkMetaFileName ||
+		(strings.HasPrefix(name, ".ef-manifest-") && strings.HasSuffix(name, ".tmp")) ||
+		(strings.HasPrefix(name, ".ef-shared-link-") && strings.HasSuffix(name, ".tmp"))
 }
 
 // Host content is not a release archive: retain hidden entries, ordinary mode

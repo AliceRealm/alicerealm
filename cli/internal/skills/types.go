@@ -96,6 +96,8 @@ func (m *Manifest) names() map[string]string {
 // SyncOptions configures a Sync run.
 type SyncOptions struct {
 	Into         string       // explicit target dir; highest precedence
+	SharedDir    string       // optional override for the shared skills store dir
+	LinkMode     string       // auto|copy for linking a host dir to the shared store
 	Host         string       // openclaw|claude-code|codex|terminal; "" => autodetect
 	CLIVersion   string       // current binary version, supplied by the cmd layer
 	CDNBase      string       // default CDNDefault
@@ -124,6 +126,9 @@ type SyncResult struct {
 	TargetRevision     string   `json:"target_revision,omitempty"`
 	RequiredCLIVersion string   `json:"required_cli_version,omitempty"`
 	SkillsDir          string   `json:"skills_dir"`
+	SharedStore        string   `json:"shared_store,omitempty"`
+	LinkMode           string   `json:"link_mode,omitempty"`
+	LinkedTargets      []string `json:"linked_targets,omitempty"`
 	Source             string   `json:"source"` // cli/<ver> | cli/latest | local | bundle
 	CLIVersion         string   `json:"cli_version"`
 	VerifiedManifest   bool     `json:"verified_manifest"`

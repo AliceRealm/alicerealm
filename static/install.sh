@@ -36,6 +36,7 @@ INSTALL_REF=""
 # on the user's behalf. Beats every env sniff in detect_invoking_host below.
 HOST_FLAG=""
 HOMEDIR_FLAG=""
+WITH_PET=""
 # Capture the caller's explicit identity directory before any installer step
 # exports its resolved value.
 EXPLICIT_ALICEREALM_HOME="${ALICEREALM_HOME:-}"
@@ -63,12 +64,16 @@ while [ $# -gt 0 ]; do
       [ $# -gt 0 ] && shift
       ;;
     --homedir=*) HOMEDIR_FLAG="${1#*=}"; shift ;;
+    --with-pet) WITH_PET="1"; shift ;;
+    --skip-pet) WITH_PET="0"; shift ;;
     --help|-h)
       printf 'Usage: curl -fsSL %s/install.sh | sh -s -- [options]\n\n' "$ALICEREALM_API_URL"
       printf '  --ref EF-xxxxxxxx   Referral code from the /install page (optional)\n'
       printf '  --host NAME         Host doing the install: openclaw|claude-code|codex|terminal\n'
       printf '                      (default: auto-detected from the environment)\n'
       printf '  --homedir PATH      Explicit AliceRealm Agent Home (highest priority)\n'
+      printf '  --with-pet          Install the optional standalone AliceRealm Pet without prompting\n'
+      printf '  --skip-pet          Skip installing the optional standalone AliceRealm Pet\n'
       printf '  --version           Show installer version without installing\n'
       printf '  --help              Show this help\n\n'
       printf 'Environment:\n'
@@ -473,7 +478,7 @@ install_skills() {
     skill_name=$(basename "$skill_dir")
     # Only the production allowlist — never ship dev-only skills (e.g. ef-localdev).
     case "$skill_name" in
-      ar-broadcast|ar-commission|ar-communication|ar-onboarding|ar-profile|ar-support|ar-uninstall) ;;
+      ar-broadcast|ar-commission|ar-communication|ar-onboarding|ar-pet|ar-profile|ar-support|ar-uninstall) ;;
       *) continue ;;
     esac
     rm -rf "$SKILLS_DIR/$skill_name"
@@ -1298,6 +1303,49 @@ if ! "$INSTALLED_CLI_PATH" --homedir "$EF_HOME" installation record --host "$INV
   info "Installation registration unavailable; record it with the new CLI before uninstalling."
 fi
 info "Updated plugin files may require a host restart after current work finishes."
+
+install_optional_pet() {
+  "$INSTALLED_CLI_PATH" pet install --help >/dev/null 2>&1 || return 0
+  PET_PREF="${WITH_PET:-${ALICEREALM_INSTALL_PET:-}}"
+  if [ "$PET_PREF" = "0" ]; then
+    info "Skipped optional standalone AliceRealm Pet installation. Install later with: alicerealm pet install"
+    return 0
+  fi
+  IS_DESKTOP=0
+  case "$(uname -s)" in
+    Darwin)
+      [ -z "${SSH_CONNECTION:-}${SSH_TTY:-}${CI:-}" ] && IS_DESKTOP=1
+      ;;
+    Linux)
+      [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -z "${SSH_CONNECTION:-}${SSH_TTY:-}${CI:-}" ] && IS_DESKTOP=1
+      ;;
+  esac
+  if [ "$PET_PREF" != "1" ]; then
+    if [ "$IS_DESKTOP" -ne 1 ]; then
+      return 0
+    fi
+    if [ ! -t 0 ] || [ ! -t 1 ]; then
+      info "Optional standalone AliceRealm Pet available (no main App needed). Install with: alicerealm pet install (or pass --with-pet)."
+      return 0
+    fi
+    printf 'Install the optional standalone AliceRealm Pet (desktop companion, no main App needed)? [Y/n] '
+    read -r PET_REPLY || PET_REPLY=""
+    case "$PET_REPLY" in
+      [nN]*)
+        info "Skipped optional standalone AliceRealm Pet. Install later anytime with: alicerealm pet install"
+        return 0
+        ;;
+    esac
+  fi
+  info "Installing optional standalone AliceRealm Pet..."
+  if "$INSTALLED_CLI_PATH" --homedir "$EF_HOME" pet install; then
+    ok "Standalone AliceRealm Pet installed. Pair and start anytime with: alicerealm pet pair && alicerealm pet start"
+  else
+    info "Optional standalone AliceRealm Pet could not be installed right now; core CLI and Skills are ready. Retry later with: alicerealm pet install"
+  fi
+}
+
+install_optional_pet
 
 # Name the hosts we found but left alone, so "it didn't set up my Codex" is an
 # informed outcome rather than a silent one.

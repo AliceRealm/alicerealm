@@ -254,7 +254,7 @@ struct PetWindowState {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-struct PetAction {
+pub(crate) struct PetAction {
     receiver_agent_id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     receiver_name: String,
@@ -307,7 +307,10 @@ fn finish_platform_flow(app: &AppHandle, module: &str) {
     show_main_module(app, module);
 }
 
-fn set_pet_passthrough<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<(), String> {
+pub(crate) fn set_pet_passthrough<R: Runtime>(
+    app: &AppHandle<R>,
+    enabled: bool,
+) -> Result<(), String> {
     let window = app
         .get_webview_window("pet")
         .ok_or_else(|| "桌宠窗口不可用".to_string())?;
@@ -372,7 +375,7 @@ fn load_pet_preferences<R: Runtime>(app: &AppHandle<R>) -> Result<PetPreferences
     validate_pet_preferences(preferences)
 }
 
-fn save_pet_preferences<R: Runtime>(
+pub(crate) fn save_pet_preferences<R: Runtime>(
     app: &AppHandle<R>,
     preferences: &PetPreferences,
 ) -> Result<(), String> {
@@ -413,7 +416,7 @@ fn save_pet_window_state<R: Runtime>(app: &AppHandle<R>, state: &PetWindowState)
     }
 }
 
-fn persist_pet_visibility<R: Runtime>(app: &AppHandle<R>, visible: bool) {
+pub(crate) fn persist_pet_visibility<R: Runtime>(app: &AppHandle<R>, visible: bool) {
     let mut state = load_pet_window_state(app);
     let duet_active = app
         .try_state::<PetRuntime>()
@@ -1019,7 +1022,7 @@ fn sanitize_duet_script_value(input: &Value) -> Option<Value> {
     }))
 }
 
-async fn send_pet_action(app: AppHandle, action: PetAction) -> Result<(), String> {
+pub(crate) async fn send_pet_action(app: AppHandle, action: PetAction) -> Result<(), String> {
     let token = load_device_token().ok_or_else(|| "请先从托盘菜单连接桌宠设备".to_string())?;
     let scope = approval_bridge::get_active_account_scope(&app);
     let sender_name = approval_bridge::format_bound_agent_label(

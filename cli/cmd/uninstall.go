@@ -512,6 +512,7 @@ var uninstallCmd = &cobra.Command{Use: "uninstall", Short: "Preview or remove a 
 				return err
 			}
 		}
+		var removedSkillTargets []string
 		for i, result := range skillResults {
 			removed, err := skills.Uninstall(result.Target, true, true)
 			if removed != nil && len(removed.Removed) > 0 {
@@ -523,7 +524,15 @@ var uninstallCmd = &cobra.Command{Use: "uninstall", Short: "Preview or remove a 
 			if len(removed.Preserved) > 0 {
 				observation.Partial = true
 			}
+			removedSkillTargets = append(removedSkillTargets, result.Target)
 			skillResults[i] = removed
+		}
+		if scope != "current" && removeSkills {
+			if sharedDir, sErr := skills.SharedSkillsCurrentDir(); sErr == nil {
+				if pruned, pErr := skills.PruneSharedStore(sharedDir, removedSkillTargets); pErr == nil && pruned {
+					observation.Mutated = true
+				}
+			}
 		}
 		if runtime.GOOS != "windows" && scope != "current" {
 			if err := observation.removePackages(); err != nil {

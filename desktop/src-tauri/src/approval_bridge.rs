@@ -637,6 +637,60 @@ pub fn sanitize_motion_script_value(raw: Option<&Value>) -> Option<Value> {
     }
 }
 
+fn mirror_duet_beats_for_bridge(beats: &[Value]) -> Value {
+    let mirror_actor = |actor: Option<&Value>| -> Value {
+        let mut out = serde_json::Map::new();
+        let Some(map) = actor.and_then(Value::as_object) else {
+            return Value::Object(out);
+        };
+        for (k, v) in map {
+            match k.as_str() {
+                "offsetX" | "lean" | "tilt" | "spin" => {
+                    if let Some(n) = v.as_f64() {
+                        out.insert(k.clone(), json!(-n));
+                    }
+                }
+                _ => {
+                    out.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        Value::Object(out)
+    };
+    let mirrored: Vec<Value> = beats
+        .iter()
+        .filter_map(Value::as_object)
+        .map(|beat| {
+            let mut out = serde_json::Map::new();
+            if let Some(d) = beat.get("durationMs") {
+                out.insert("durationMs".into(), d.clone());
+            }
+            if beat.contains_key("guest") {
+                out.insert("host".into(), mirror_actor(beat.get("guest")));
+            }
+            if beat.contains_key("host") {
+                out.insert("guest".into(), mirror_actor(beat.get("host")));
+            }
+            if let Some(sp) = beat.get("sharedProp") {
+                out.insert("sharedProp".into(), sp.clone());
+            }
+            if let Some(cf) = beat.get("centerFx") {
+                out.insert("centerFx".into(), cf.clone());
+            }
+            if let Some(pt) = beat.get("propTravel").and_then(Value::as_str) {
+                let flipped = match pt {
+                    "host_to_guest" => "guest_to_host",
+                    "guest_to_host" => "host_to_guest",
+                    other => other,
+                };
+                out.insert("propTravel".into(), json!(flipped));
+            }
+            Value::Object(out)
+        })
+        .collect();
+    Value::Array(mirrored)
+}
+
 pub fn emit_pet_duet_cue(app: &AppHandle, duet: &Value) {
     for label in ["pet", "main"] {
         if let Some(window) = app.get_webview_window(label) {
@@ -1232,11 +1286,296 @@ fn handle_connection(mut stream: TcpStream, shared: &Arc<BridgeShared>, app: &Ap
             200,
             json!({"data":{
                 "status":"ready",
+                "kind":"desktop",
                 "base_url":shared.base_url,
                 "active_account_id":scope.account_id,
                 "active_email":scope.account_email
             }}),
         );
+    }
+    if method == "POST" && path == "/bridge/v1/pet/act" {
+        let Ok(payload) = serde_json::from_slice::<Value>(body) else {
+            return response(
+                &mut stream,
+                400,
+                json!({"error":{"message":"request must be valid JSON"}}),
+            );
+        };
+        let Some(script) = sanitize_motion_script_value(payload.get("script")) else {
+            return response(
+                &mut stream,
+                400,
+                json!({"error":{"message":"script is invalid or exceeds bounds"}}),
+            );
+        };
+        let message = payload.get("message").and_then(Value::as_str);
+        emit_pet_local_cue(app, &script, message);
+        return response(
+            &mut stream,
+            200,
+            json!({"data":{"played":true,"script":script}}),
+        );
+    }
+    if method == "POST" && path == "/bridge/v1/pet/duet" {
+        let Ok(payload) = serde_json::from_slice::<Value>(body) else {
+            return response(
+                &mut stream,
+                400,
+                json!({"error":{"message":"request must be valid JSON"}}),
+            );
+        };
+        let Some(duet) = sanitize_duet_script_value(payload.get("duet")) else {
+            return response(
+                &mut stream,
+                400,
+                json!({"error":{"message":"duet script is invalid or exceeds bounds"}}),
+            );
+        };
+        emit_pet_duet_cue(app, &duet);
+        let mut sent = false;
+        if payload
+            .get("send")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            let Some(receiver_id) = payload
+                .get("receiver_agent_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| s.parse::<u64>().ok().filter(|n| *n > 0).is_some())
+            else {
+                return response(
+                    &mut stream,
+                    400,
+                    json!({"error":{"message":"receiver_agent_id must be a positive numeric ID when send=true"}}),
+                );
+            };
+            let beats = duet
+                .get("beats")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mirrored = mirror_duet_beats_for_bridge(&beats);
+            let action = super::PetAction {
+                receiver_agent_id: receiver_id.to_string(),
+                receiver_name: sanitize_activity_detail(
+                    payload.get("receiver_name").and_then(Value::as_str),
+                )
+                .unwrap_or_default(),
+                event_type: "emote".into(),
+                message: sanitize_activity_detail(payload.get("message").and_then(Value::as_str))
+                    .unwrap_or_else(|| "双宠同屏互动".into()),
+                gift_id: String::new(),
+                emote_id: "custom_duet".into(),
+                reply_to_interaction_id: String::new(),
+                duet_beats: Some(mirrored),
+            };
+            match tauri::async_runtime::block_on(super::send_pet_action(app.clone(), action)) {
+                Ok(()) => sent = true,
+                Err(err) => {
+                    return response(&mut stream, 502, json!({"error":{"message":err}}));
+                }
+            }
+        }
+        return response(
+            &mut stream,
+            200,
+            json!({"data":{"played":true,"sent":sent,"duet":duet}}),
+        );
+    }
+    if method == "POST" && path == "/bridge/v1/pet/interact" {
+        let Ok(payload) = serde_json::from_slice::<Value>(body) else {
+            return response(
+                &mut stream,
+                400,
+                json!({"error":{"message":"request must be valid JSON"}}),
+            );
+        };
+        let Some(receiver_id) = payload
+            .get("receiver_agent_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| s.parse::<u64>().ok().filter(|n| *n > 0).is_some())
+        else {
+            return response(
+                &mut stream,
+                400,
+                json!({"error":{"message":"receiver_agent_id must be a positive numeric ID"}}),
+            );
+        };
+        let event_type = payload
+            .get("event_type")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        if !matches!(
+            event_type.as_str(),
+            "wave"
+                | "high_five"
+                | "visit_request"
+                | "visit_accept"
+                | "visit_decline"
+                | "gift"
+                | "emote"
+        ) {
+            return response(
+                &mut stream,
+                400,
+                json!({"error":{"message":"unsupported event_type"}}),
+            );
+        }
+        let gift_id = payload
+            .get("gift_id")
+            .and_then(Value::as_str)
+            .and_then(|s| safe_identifier(s, 64))
+            .unwrap_or_else(|| {
+                if event_type == "gift" {
+                    "star_prism".into()
+                } else {
+                    String::new()
+                }
+            });
+        let emote_id = payload
+            .get("emote_id")
+            .and_then(Value::as_str)
+            .and_then(|s| safe_identifier(s, 64))
+            .unwrap_or_else(|| {
+                if event_type == "emote" {
+                    "sparkle_cheer".into()
+                } else {
+                    String::new()
+                }
+            });
+        let action = super::PetAction {
+            receiver_agent_id: receiver_id.to_string(),
+            receiver_name: sanitize_activity_detail(
+                payload.get("receiver_name").and_then(Value::as_str),
+            )
+            .unwrap_or_default(),
+            event_type,
+            message: sanitize_activity_detail(payload.get("message").and_then(Value::as_str))
+                .unwrap_or_default(),
+            gift_id,
+            emote_id,
+            reply_to_interaction_id: String::new(),
+            duet_beats: None,
+        };
+        let sent_action = action.clone();
+        match tauri::async_runtime::block_on(super::send_pet_action(app.clone(), action)) {
+            Ok(()) => {
+                for label in ["pet", "main"] {
+                    if let Some(window) = app.get_webview_window(label) {
+                        let _ = window.emit(
+                            "pet-action-resolved",
+                            json!({"sent":true,"action":sent_action}),
+                        );
+                    }
+                }
+                return response(&mut stream, 200, json!({"data":{"sent":true}}));
+            }
+            Err(err) => {
+                return response(&mut stream, 502, json!({"error":{"message":err}}));
+            }
+        }
+    }
+    if method == "POST" && path == "/bridge/v1/pet/control" {
+        let Ok(payload) = serde_json::from_slice::<Value>(body) else {
+            return response(
+                &mut stream,
+                400,
+                json!({"error":{"message":"request must be valid JSON"}}),
+            );
+        };
+        let action = payload
+            .get("action")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        match action.as_str() {
+            "show" => {
+                if let Some(window) = app.get_webview_window("pet") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                }
+                super::persist_pet_visibility(app, true);
+                return response(
+                    &mut stream,
+                    200,
+                    json!({"data":{"visible":true,"kind":"desktop"}}),
+                );
+            }
+            "hide" => {
+                if let Some(window) = app.get_webview_window("pet") {
+                    let _ = window.hide();
+                }
+                super::persist_pet_visibility(app, false);
+                return response(
+                    &mut stream,
+                    200,
+                    json!({"data":{"visible":false,"kind":"desktop"}}),
+                );
+            }
+            "stop" => {
+                if let Some(window) = app.get_webview_window("pet") {
+                    let _ = window.hide();
+                }
+                super::persist_pet_visibility(app, false);
+                return response(
+                    &mut stream,
+                    200,
+                    json!({"data":{"stopped":false,"hidden":true,"kind":"desktop"}}),
+                );
+            }
+            "passthrough" => {
+                let _ = super::set_pet_passthrough(app, true);
+                return response(
+                    &mut stream,
+                    200,
+                    json!({"data":{"passthrough":true,"kind":"desktop"}}),
+                );
+            }
+            "interactive" => {
+                let _ = super::set_pet_passthrough(app, false);
+                return response(
+                    &mut stream,
+                    200,
+                    json!({"data":{"passthrough":false,"kind":"desktop"}}),
+                );
+            }
+            "appearance" => {
+                let pet_id = payload
+                    .get("pet_id")
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !matches!(
+                    pet_id.as_str(),
+                    "alice-orbit" | "alice-blue" | "realm-night"
+                ) {
+                    return response(
+                        &mut stream,
+                        400,
+                        json!({"error":{"message":"pet_id must be alice-orbit, alice-blue, or realm-night"}}),
+                    );
+                }
+                let mut prefs = super::load_pet_preferences(app).unwrap_or_default();
+                prefs.pet_id = pet_id;
+                let _ = super::save_pet_preferences(app, &prefs);
+                for label in ["pet", "main"] {
+                    if let Some(window) = app.get_webview_window(label) {
+                        let _ = window.emit("pet-preferences", &prefs);
+                    }
+                }
+                return response(&mut stream, 200, json!({"data":prefs}));
+            }
+            _ => {
+                return response(
+                    &mut stream,
+                    400,
+                    json!({"error":{"message":"unsupported control action"}}),
+                );
+            }
+        }
     }
     if method == "POST" && path == "/bridge/v1/pet/status" {
         let Ok(input) = serde_json::from_slice::<AgentStatusRequest>(body) else {

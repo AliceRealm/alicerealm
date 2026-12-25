@@ -39,6 +39,27 @@ func ReadSignedFile(dir, skillName, relativePath string, maxBytes int64) ([]byte
 	if err != nil {
 		return nil, err
 	}
+	if linkMeta, metaErr := ReadHostLinkMeta(real); metaErr == nil && linkMeta != nil &&
+		(linkMeta.Mode == LinkModeJunction || linkMeta.Mode == LinkModeSymlink) {
+		sharedReal, evalErr := filepath.EvalSymlinks(linkMeta.SharedDir)
+		if evalErr != nil {
+			return nil, fmt.Errorf("shared Skill store unavailable: %w", evalErr)
+		}
+		sharedReal, err = filepath.Abs(sharedReal)
+		if err != nil {
+			return nil, err
+		}
+		linkedSkill := filepath.Join(real, skillName)
+		isLink, linkTarget, linkErr := isSkillDirLink(linkedSkill)
+		expectedSkill := filepath.Join(sharedReal, skillName)
+		if linkErr != nil || !isLink {
+			return nil, fmt.Errorf("linked Skill %q is not a managed directory link", skillName)
+		}
+		if resolvedTarget, evalTargetErr := filepath.EvalSymlinks(linkTarget); evalTargetErr != nil || !sameLinkPath(resolvedTarget, expectedSkill) {
+			return nil, fmt.Errorf("linked Skill %q does not point to the shared store", skillName)
+		}
+		real = sharedReal
+	}
 	if err := signedReadSyncIdle(real); err != nil {
 		return nil, err
 	}
