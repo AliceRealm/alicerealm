@@ -1144,16 +1144,24 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   assert.doesNotMatch(vitePet, /main\.html|settings\.html/);
   assert.match(petHTML, /data-pet-menu="agent">💬 打开对话与消息</);
   assert.doesNotMatch(petHTML, /data-pet-menu="messages"/);
+  assert.match(petHTML, /id="pet-context-submenu"/);
+  for (const group of ['daily', 'work', 'duet']) {
+    assert.match(petHTML, new RegExp(`data-pet-submenu="${group}"`));
+  }
+  assert.match(petJS, /PET_ACTION_SUBMENUS/);
+  assert.match(petJS, /function runPresetAction\(/);
+  assert.doesNotMatch(petJS, /innerHTML/);
+  for (const act of ['spin', 'ball', 'fish', 'demo', 'duet_lift', 'room']) {
+    assert.match(petJS, new RegExp(`action: '${act}'`));
+  }
+  assert.match(petJS, /listen\('pet-preset-action'/);
   const miniHTML = await readFile(new URL('./ui/pet-mini.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(miniHTML, /data-preset-action=/);
   assert.match(miniHTML, /id="tab-settings"/);
   assert.match(miniHTML, /value="ginger-cat"/);
   assert.match(miniHTML, /value="mint-bunny"/);
   assert.match(miniHTML, /id="set-pet3d"/);
   assert.match(miniHTML, /id="set-roam"/);
-  for (const act of ['spin', 'ball', 'fish', 'demo', 'duet_lift', 'room']) {
-    assert.match(miniHTML, new RegExp(`data-preset-action="${act}"`));
-  }
-  assert.match(petJS, /listen\('pet-preset-action'/);
   assert.match(miniHTML, /id="save-pet-settings-btn"/);
   assert.match(miniHTML, /id="save-routes-btn"/);
   assert.match(miniHTML, /id="save-platform-settings-btn"/);

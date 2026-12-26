@@ -410,11 +410,12 @@ body {
   transform: translateY(0);
 }
 
-.pet-context-menu {
+.pet-context-menu,
+.pet-context-submenu {
   position: absolute;
-  top: 16px;
-  right: 12px;
-  width: 158px;
+  top: 12px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
   padding: 5px;
   display: grid;
   gap: 2px;
@@ -423,17 +424,30 @@ body {
   background: rgba(255, 255, 255, .96);
   box-shadow: 0 14px 32px rgba(15, 52, 110, .24);
   backdrop-filter: blur(12px);
+}
+
+.pet-context-menu {
+  right: 8px;
+  width: 140px;
   z-index: 8;
 }
 
-.pet-context-menu[hidden] {
+.pet-context-submenu {
+  right: 152px;
+  width: 124px;
+  z-index: 9;
+}
+
+.pet-context-menu[hidden],
+.pet-context-submenu[hidden] {
   display: none;
 }
 
-.pet-context-menu button {
+.pet-context-menu button,
+.pet-context-submenu button {
   width: 100%;
-  min-height: 28px;
-  padding: 4px 9px;
+  min-height: 26px;
+  padding: 3px 8px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -446,7 +460,22 @@ body {
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.pet-context-menu button:hover {
+.pet-context-menu button.has-submenu {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.pet-context-menu .submenu-arrow {
+  opacity: 0.65;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.pet-context-menu button:hover,
+.pet-context-menu button.active,
+.pet-context-submenu button:hover {
   background: rgba(23, 105, 224, .1);
   color: #0e56c4;
 }
@@ -533,6 +562,7 @@ body {
 :root[data-pet-id="realm-night"] .pet-symbol,
 :root[data-pet-id="realm-night"] .pet-status,
 :root[data-pet-id="realm-night"] .pet-context-menu,
+:root[data-pet-id="realm-night"] .pet-context-submenu,
 :root[data-pet-id="realm-night"] .pet-action-confirmation,
 :root[data-pet-id="realm-night"] .pet-duet-bubble,
 :root[data-pet-id="realm-night"] .pet-duet-name,
@@ -543,11 +573,14 @@ body {
   box-shadow: 0 12px 30px rgba(4, 12, 36, .42);
 }
 
-:root[data-pet-id="realm-night"] .pet-context-menu button {
+:root[data-pet-id="realm-night"] .pet-context-menu button,
+:root[data-pet-id="realm-night"] .pet-context-submenu button {
   color: #dceaff;
 }
 
-:root[data-pet-id="realm-night"] .pet-context-menu button:hover {
+:root[data-pet-id="realm-night"] .pet-context-menu button:hover,
+:root[data-pet-id="realm-night"] .pet-context-menu button.active,
+:root[data-pet-id="realm-night"] .pet-context-submenu button:hover {
   background: rgba(122, 169, 255, .18);
   color: #ffffff;
 }
