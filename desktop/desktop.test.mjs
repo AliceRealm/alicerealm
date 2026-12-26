@@ -1142,14 +1142,16 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   assert.match(vitePet, /pet-3d-window/);
   assert.match(vitePet, /stage\.html/);
   assert.doesNotMatch(vitePet, /main\.html|settings\.html/);
-  assert.match(petHTML, /data-pet-menu="agent">💬 打开对话与消息</);
-  assert.match(petHTML, /data-pet-menu="pet">⚙️ 桌宠与平台设置</);
+  assert.match(petHTML, /data-pet-submenu="switch"/);
+  assert.match(petHTML, /data-pet-submenu="interact"/);
+  assert.match(petHTML, /data-pet-menu="agent">💬 对话与消息</);
+  assert.match(petHTML, /data-pet-menu="pet">⚙️ 平台设置</);
   assert.doesNotMatch(petHTML, /id="move3d"/);
   assert.doesNotMatch(petHTML, /data-pet-menu="messages"/);
+  assert.doesNotMatch(petHTML, /data-pet-menu="hide"/);
+  assert.doesNotMatch(petHTML, /data-pet-submenu="work"/);
+  assert.doesNotMatch(petHTML, /data-pet-submenu="duet"/);
   assert.match(petHTML, /id="pet-context-submenu"/);
-  for (const group of ['daily', 'work', 'duet']) {
-    assert.match(petHTML, new RegExp(`data-pet-submenu="${group}"`));
-  }
   const petCSS = await readFile(new URL('./ui/pet.css', import.meta.url), 'utf8');
   assert.match(petCSS, /\.pet-context-menu\s*\{[^}]*left:\s*8px/);
   assert.match(petCSS, /\.pet-context-submenu\s*\{[^}]*left:\s*150px/);
@@ -1160,7 +1162,9 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   assert.match(protoMain, /sizeScale/);
   assert.match(protoMain, /onPairModeChange/);
   assert.match(protoMain, /wardrobe\(patch\)/);
-  assert.match(petJS, /PET_ACTION_SUBMENUS/);
+  assert.match(petJS, /PET_SWITCH_OPTIONS/);
+  assert.match(petJS, /PET_INTERACT_ITEMS/);
+  assert.match(petJS, /好友互动/);
   assert.match(petJS, /function runPresetAction\(/);
   assert.match(petJS, /action === 'play_scene'/);
   assert.match(petJS, /action === 'toggle_duet'/);
@@ -1174,6 +1178,7 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   assert.match(petJS, /listen\('pet-preset-action'/);
   const miniHTML = await readFile(new URL('./ui/pet-mini.html', import.meta.url), 'utf8');
   assert.doesNotMatch(miniHTML, /data-preset-action=/);
+  assert.match(miniHTML, /id="toggle-pet-visible-btn"/);
   assert.match(miniHTML, /id="card-3d-wardrobe"/);
   assert.match(miniHTML, /id="tab-settings"/);
   assert.match(miniHTML, /value="ginger-cat"/);

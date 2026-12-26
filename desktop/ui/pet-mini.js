@@ -348,6 +348,7 @@ async function loadMiniSettings() {
     document.querySelector('#set-shortcuts').checked = Boolean(currentPetPrefs.globalShortcutsEnabled);
     document.querySelector('#set-passthrough').checked = Boolean(snap?.passthrough);
     document.querySelector('#set-visible').checked = snap?.visible !== false;
+    syncVisibleButtonLabel();
     load3dWardrobeControls();
 
     const r = snap?.routes || {};
@@ -487,7 +488,13 @@ document.querySelector('#set-roam').addEventListener('change', async (event) => 
   }
 });
 
-document.querySelector('#save-pet-settings-btn').addEventListener('click', async () => {
+function syncVisibleButtonLabel() {
+  const btn = document.querySelector('#toggle-pet-visible-btn');
+  const visible = document.querySelector('#set-visible').checked;
+  if (btn) btn.textContent = visible ? '隐藏桌宠' : '显示桌宠';
+}
+
+async function savePetSettings(statusMsg = '桌宠设置已保存并立即生效') {
   try {
     const nextPrefs = {
       ...currentPetPrefs,
@@ -508,10 +515,26 @@ document.querySelector('#save-pet-settings-btn').addEventListener('click', async
       visible: document.querySelector('#set-visible').checked,
       passthrough: document.querySelector('#set-passthrough').checked,
     });
-    setSettingStatus('#set-pet-status', '桌宠设置已保存并立即生效');
+    syncVisibleButtonLabel();
+    setSettingStatus('#set-pet-status', statusMsg);
   } catch (error) {
     setSettingStatus('#set-pet-status', String(error || '保存失败'), true);
   }
+}
+
+document.querySelector('#save-pet-settings-btn').addEventListener('click', () => savePetSettings());
+document.querySelector('#set-visible').addEventListener('change', () => {
+  const visible = document.querySelector('#set-visible').checked;
+  savePetSettings(visible ? '已显示桌宠' : '已隐藏桌宠（可在托盘或此处恢复）');
+});
+document.querySelector('#set-passthrough').addEventListener('change', () => {
+  const enabled = document.querySelector('#set-passthrough').checked;
+  savePetSettings(enabled ? '已开启鼠标穿透' : '已关闭鼠标穿透');
+});
+document.querySelector('#toggle-pet-visible-btn').addEventListener('click', () => {
+  const checkbox = document.querySelector('#set-visible');
+  checkbox.checked = !checkbox.checked;
+  savePetSettings(checkbox.checked ? '已显示桌宠' : '已隐藏桌宠（可在托盘或此处恢复）');
 });
 
 document.querySelector('#add-item-route-btn').addEventListener('click', () => {

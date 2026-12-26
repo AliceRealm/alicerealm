@@ -27,37 +27,40 @@ const status = document.querySelector('#pet-status');
 const symbol = document.querySelector('#pet-symbol');
 const contextMenu = document.querySelector('#pet-context-menu');
 const contextSubmenu = document.querySelector('#pet-context-submenu');
-const PET_ACTION_SUBMENUS = {
-  daily: [
-    { action: 'pet', label: '🐾 摸摸' },
-    { action: 'spin', label: '🔄 转一圈' },
-    { action: 'jump', label: '⬆️ 跳一跳' },
-    { action: 'ball', label: '🧶 抛球' },
-    { action: 'fish', label: '🐟 喂鱼' },
-    { action: 'nap', label: '😴 睡觉' },
-    { action: 'stretch', label: '🧘 伸懒腰' },
-    { action: 'room', label: '🏡 小屋' },
-    { action: 'reset', label: '🏠 归位' },
-  ],
-  work: [
-    { action: 'read', label: '🔍 查资料' },
-    { action: 'work', label: '💻 写代码' },
-    { action: 'chat', label: '💬 聊私信' },
-    { action: 'ask', label: '🙋 求确认' },
-    { action: 'done', label: '🎉 庆祝完成' },
-    { action: 'demo', label: '▶️ 完整演示' },
-  ],
-  duet: [
-    { action: 'duet_chase', label: '🏃 追逐' },
-    { action: 'duet_hug', label: '🤗 拥抱' },
-    { action: 'duet_share', label: '🎁 送礼' },
-    { action: 'duet_collab', label: '🤝 协作交付' },
-    { action: 'duet_visit', label: '🏡 好友串门' },
-    { action: 'duet_high_five', label: '🙌 一起击掌' },
-    { action: 'duet_lift', label: '🏆 举高高' },
-    { action: 'duet_stop', label: '⏹ 结束' },
-  ],
-};
+const PET_SWITCH_OPTIONS = [
+  { id: '3d-orange', label: '🧊 3D 橘子猫', pet3d: true, petId: null },
+  { id: 'alice-orbit', label: '✨ 2D Alice 星环', pet3d: false, petId: 'alice-orbit' },
+  { id: 'alice-blue', label: '💧 2D Alice 蓝', pet3d: false, petId: 'alice-blue' },
+  { id: 'realm-night', label: '🌙 2D Realm 夜色', pet3d: false, petId: 'realm-night' },
+  { id: 'ginger-cat', label: '🐱 2D 橘子猫', pet3d: false, petId: 'ginger-cat' },
+  { id: 'mint-bunny', label: '🐰 2D 薄荷兔', pet3d: false, petId: 'mint-bunny' },
+];
+const PET_INTERACT_ITEMS = [
+  { action: 'pet', label: '🐾 摸摸' },
+  { action: 'spin', label: '🔄 转一圈' },
+  { action: 'jump', label: '⬆️ 跳一跳' },
+  { action: 'ball', label: '🧶 抛球' },
+  { action: 'fish', label: '🐟 喂鱼' },
+  { action: 'nap', label: '😴 睡觉' },
+  { action: 'stretch', label: '🧘 伸懒腰' },
+  { action: 'room', label: '🏡 小屋' },
+  { action: 'read', label: '🔍 查资料' },
+  { action: 'work', label: '💻 写代码' },
+  { action: 'chat', label: '💬 聊私信' },
+  { action: 'ask', label: '🙋 求确认' },
+  { action: 'done', label: '🎉 庆祝完成' },
+  { action: 'demo', label: '▶️ 完整演示' },
+  { action: 'reset', label: '🏠 归位' },
+  { divider: '好友互动' },
+  { action: 'duet_chase', label: '🏃 追逐' },
+  { action: 'duet_hug', label: '🤗 拥抱' },
+  { action: 'duet_share', label: '🎁 送礼' },
+  { action: 'duet_collab', label: '🤝 协作交付' },
+  { action: 'duet_visit', label: '🏡 好友串门' },
+  { action: 'duet_high_five', label: '🙌 一起击掌' },
+  { action: 'duet_lift', label: '🏆 举高高' },
+  { action: 'duet_stop', label: '⏹ 结束互动' },
+];
 const confirmation = document.querySelector('#pet-action-confirmation');
 const actionCopy = document.querySelector('#pet-action-copy');
 const confirmAction = document.querySelector('#pet-action-confirm');
@@ -65,7 +68,6 @@ const cancelAction = document.querySelector('#pet-action-cancel');
 const sprite = document.querySelector('#pet-sprite');
 
 const worldFrame = document.querySelector('#world3d');
-const dimension = document.querySelector('[data-pet-menu="dimension"]');
 let bridge = null;
 let latestPose;
 let latestBeat = null;
@@ -79,7 +81,6 @@ function changeDepth(enabled) {
   bridge = enabled ? worldFrame.contentWindow.petBridge : null;
   document.documentElement.toggleAttribute('data-depth', !!bridge);
   worldFrame.hidden = !bridge;
-  dimension.textContent = bridge ? '切换到 2D 桌宠' : '切换到 3D 橘子猫';
   localStorage.setItem('pet3d.enabled', String(!!bridge));
   if (bridge) {
     bridge.settings(preferences);
@@ -445,21 +446,52 @@ function closeContextSubmenu() {
 
 function openContextSubmenu(groupKey, triggerEl) {
   clearSubmenuCloseTimer();
-  const items = PET_ACTION_SUBMENUS[groupKey];
-  if (!items) return;
+  if (groupKey !== 'switch' && groupKey !== 'interact') return;
   activeSubmenuKey = groupKey;
   contextSubmenu.replaceChildren();
-  for (const item of items) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.setAttribute('role', 'menuitem');
-    btn.dataset.petSubmenuAction = item.action;
-    btn.textContent = item.label;
-    btn.addEventListener('click', () => {
-      closeContextMenu();
-      runPresetAction(item.action);
-    });
-    contextSubmenu.appendChild(btn);
+  if (groupKey === 'switch') {
+    const activePetId = preferences?.petId || 'alice-orbit';
+    for (const opt of PET_SWITCH_OPTIONS) {
+      const isSelected = opt.pet3d ? Boolean(bridge) : (!bridge && activePetId === opt.petId);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitem');
+      btn.dataset.petSwitch = opt.id;
+      btn.classList.toggle('selected', isSelected);
+      btn.textContent = isSelected ? `✓ ${opt.label}` : opt.label;
+      btn.addEventListener('click', async () => {
+        closeContextMenu();
+        try {
+          const saved = await invoke('set_desktop_pet_appearance', { petId: opt.petId, enabled: opt.pet3d });
+          await refreshPreferences(saved);
+        } catch (error) {
+          status.textContent = String(error || '切换桌宠失败');
+          status.classList.add('visible');
+        }
+      });
+      contextSubmenu.appendChild(btn);
+    }
+  } else {
+    for (const item of PET_INTERACT_ITEMS) {
+      if (item.divider) {
+        const divider = document.createElement('div');
+        divider.className = 'submenu-divider';
+        divider.setAttribute('role', 'presentation');
+        divider.textContent = item.divider;
+        contextSubmenu.appendChild(divider);
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitem');
+      btn.dataset.petSubmenuAction = item.action;
+      btn.textContent = item.label;
+      btn.addEventListener('click', () => {
+        closeContextMenu();
+        runPresetAction(item.action);
+      });
+      contextSubmenu.appendChild(btn);
+    }
   }
   const activeTrigger = triggerEl || contextMenu.querySelector(`[data-pet-submenu="${groupKey}"]`);
   for (const trigger of contextMenu.querySelectorAll('[data-pet-submenu]')) {
