@@ -712,6 +712,32 @@ fn sync_cloud_pet_preferences(app: AppHandle, cfg: PetDeviceConfig) {
     });
 }
 
+pub(crate) fn push_cloud_pet_dnd(app: &AppHandle, dnd: bool) {
+    let Some(cfg) = load_device_config() else {
+        return;
+    };
+    let api_origin = cfg
+        .api_origin
+        .as_deref()
+        .map(|s| s.trim().trim_end_matches('/'))
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_API_ORIGIN)
+        .to_string();
+    let token = cfg.device_token.trim().to_string();
+    let client = app
+        .try_state::<PetRuntime>()
+        .map(|rt| rt.client.clone())
+        .unwrap_or_else(Client::new);
+    tauri::async_runtime::spawn(async move {
+        let _ = client
+            .put(format!("{api_origin}/api/v2/pet/preferences"))
+            .bearer_auth(token)
+            .json(&json!({ "do_not_disturb": dnd }))
+            .send()
+            .await;
+    });
+}
+
 pub fn reload_device_connection(app: &AppHandle) -> bool {
     let cfg = load_device_config();
     update_tray_identity_display(app, cfg.as_ref());

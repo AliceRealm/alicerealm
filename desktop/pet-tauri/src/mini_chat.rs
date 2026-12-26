@@ -13,7 +13,7 @@ use crate::{
     },
     save_pet_preferences, send_pet_action, set_pet_passthrough_internal,
     set_pet_visibility_internal, sync_account_and_reload, sync_global_shortcuts, user_home_dir,
-    PetAction, PetPreferences, PetRuntime,
+    push_cloud_pet_dnd, PetAction, PetPreferences, PetRuntime,
 };
 
 const MINI_WIDTH: i32 = 368;
@@ -626,6 +626,7 @@ pub fn pet_mini_save_pet_settings(
     save_pet_preferences(&preferences)?;
     sync_global_shortcuts(&app, preferences.global_shortcuts_enabled);
     emit_preferences_to_windows(&app, &preferences);
+    push_cloud_pet_dnd(&app, preferences.agent_do_not_disturb);
     if let Some(v) = visible {
         let _ = set_pet_visibility_internal(&app, v);
     }

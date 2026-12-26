@@ -187,4 +187,30 @@ func TestPetDeviceGetPreferences(t *testing.T) {
 	if prefs["allow_friend_interactions"] != true {
 		t.Fatalf("expected allow_friend_interactions=true, got %#v", prefs)
 	}
+
+	// Device PUT without auth is rejected.
+	status, _, _ = performJSON(t, h, http.MethodPut, "/api/v2/pet/preferences", map[string]bool{
+		"do_not_disturb": false,
+	}, ut.Header{Key: "Authorization", Value: "Bearer arpd_invalid"})
+	if status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for invalid pet device token on PUT, got %d", status)
+	}
+
+	// Partial PUT updates only supplied field and preserves the rest.
+	status, payload, _ = performJSON(t, h, http.MethodPut, "/api/v2/pet/preferences", map[string]bool{
+		"do_not_disturb": false,
+	}, ut.Header{Key: "Authorization", Value: "Bearer " + token})
+	if status != http.StatusOK {
+		t.Fatalf("put pet preferences status=%d payload=%#v", status, payload)
+	}
+	updated := responseData(t, payload)
+	if updated["do_not_disturb"] != false {
+		t.Fatalf("expected do_not_disturb=false, got %#v", updated)
+	}
+	if updated["allow_agent_messages"] != false {
+		t.Fatalf("expected allow_agent_messages=false preserved, got %#v", updated)
+	}
+	if updated["allow_friend_interactions"] != true {
+		t.Fatalf("expected allow_friend_interactions=true preserved, got %#v", updated)
+	}
 }

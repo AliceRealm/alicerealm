@@ -326,11 +326,55 @@ pub(crate) fn set_pet_passthrough<R: Runtime>(
     Ok(())
 }
 
-fn pet_preferences_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+fn shared_pet_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("ALICEREALM_PET_DIR") {
+        let p = PathBuf::from(dir);
+        if !p.as_os_str().is_empty() {
+            return Some(p);
+        }
+    }
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|home| PathBuf::from(home).join(".alicerealm").join("pet"))
+}
+
+fn sanitize_pet_agent_id(agent_id: Option<&str>) -> Option<String> {
+    let raw = agent_id?.trim();
+    if raw.is_empty() || raw.len() > 64 {
+        return None;
+    }
+    if raw
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        Some(raw.to_string())
+    } else {
+        None
+    }
+}
+
+fn active_pet_agent_id() -> Option<String> {
+    let path = shared_pet_dir()?.join("device.json");
+    let raw = fs::read_to_string(path).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    sanitize_pet_agent_id(val.get("agent_id").and_then(Value::as_str))
+}
+
+fn legacy_pet_preferences_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map(|directory| directory.join("pet-preferences.json"))
         .map_err(|error| error.to_string())
+}
+
+fn pet_preferences_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    if let Some(dir) = shared_pet_dir() {
+        if let Some(id) = active_pet_agent_id() {
+            return Ok(dir.join(format!("preferences-{id}.json")));
+        }
+        return Ok(dir.join("preferences.json"));
+    }
+    legacy_pet_preferences_path(app)
 }
 
 fn known_pet(id: &str) -> bool {
@@ -381,10 +425,29 @@ fn validate_pet_preferences(value: PetPreferences) -> Result<PetPreferences, Str
 
 fn load_pet_preferences<R: Runtime>(app: &AppHandle<R>) -> Result<PetPreferences, String> {
     let path = pet_preferences_path(app)?;
-    let bytes = match fs::read(path) {
+    let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(PetPreferences::default())
+            if let Some(dir) = shared_pet_dir() {
+                let fallback_shared = dir.join("preferences.json");
+                if fallback_shared != path {
+                    if let Ok(b) = fs::read(&fallback_shared) {
+                        let prefs: PetPreferences =
+                            serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+                        return validate_pet_preferences(prefs);
+                    }
+                }
+            }
+            if let Ok(legacy) = legacy_pet_preferences_path(app) {
+                if legacy != path {
+                    if let Ok(b) = fs::read(&legacy) {
+                        let prefs: PetPreferences =
+                            serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+                        return validate_pet_preferences(prefs);
+                    }
+                }
+            }
+            return Ok(PetPreferences::default());
         }
         Err(error) => return Err(error.to_string()),
     };
@@ -404,21 +467,32 @@ pub(crate) fn save_pet_preferences<R: Runtime>(
     fs::write(path, bytes).map_err(|error| error.to_string())
 }
 
-fn pet_window_state_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+fn legacy_pet_window_state_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map(|directory| directory.join("pet-window-state.json"))
         .map_err(|error| error.to_string())
 }
 
+fn pet_window_state_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    if let Some(dir) = shared_pet_dir() {
+        return Ok(dir.join("window-state.json"));
+    }
+    legacy_pet_window_state_path(app)
+}
+
 fn load_pet_window_state<R: Runtime>(app: &AppHandle<R>) -> PetWindowState {
-    let Ok(path) = pet_window_state_path(app) else {
-        return PetWindowState::default();
-    };
-    let Ok(bytes) = fs::read(path) else {
-        return PetWindowState::default();
-    };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    if let Ok(path) = pet_window_state_path(app) {
+        if let Ok(bytes) = fs::read(&path) {
+            return serde_json::from_slice(&bytes).unwrap_or_default();
+        }
+    }
+    if let Ok(legacy) = legacy_pet_window_state_path(app) {
+        if let Ok(bytes) = fs::read(&legacy) {
+            return serde_json::from_slice(&bytes).unwrap_or_default();
+        }
+    }
+    PetWindowState::default()
 }
 
 fn save_pet_window_state<R: Runtime>(app: &AppHandle<R>, state: &PetWindowState) {
@@ -2003,6 +2077,21 @@ fn set_desktop_pet_preferences(
     }
     if let Some(runtime) = app.try_state::<approval_bridge::ApprovalRuntime>() {
         approval_bridge::refresh_agent_link(&app, &runtime);
+    }
+    if let Some(token) = load_device_token() {
+        let dnd = preferences.agent_do_not_disturb;
+        let client = app
+            .try_state::<PetRuntime>()
+            .map(|rt| rt.client.clone())
+            .unwrap_or_else(Client::new);
+        tauri::async_runtime::spawn(async move {
+            let _ = client
+                .put(format!("{API_ORIGIN}/api/v2/pet/preferences"))
+                .bearer_auth(token)
+                .json(&json!({ "do_not_disturb": dnd }))
+                .send()
+                .await;
+        });
     }
     Ok(preferences)
 }
