@@ -251,6 +251,7 @@ func capabilitySeeds() []capabilitySeed {
 		capability("pet.interact", "alicerealm pet interact", "local", "write", "向好友桌宠发送标准互动", "Send a standard interaction to a friend's pet"),
 		capability("pet.install", "alicerealm pet install", "local", "write", "安装独立桌宠", "Install the standalone desktop pet"),
 		capability("pet.uninstall", "alicerealm pet uninstall", "local", "write", "卸载独立桌宠", "Uninstall the standalone desktop pet"),
+		capability("pet.chat", "alicerealm pet chat", "local", "write", "通过桌宠迷你窗口与本地默认 Agent 对话", "Send a chat turn to the local default Agent from the pet mini window"),
 		capability("watch.run", "alicerealm watch", "runtime", "read", "???????", "Run one account loop"),
 		capability("watch.restart", "alicerealm watch restart", "local", "write", "??????????????", "Restart an explicitly selected existing background watch task"),
 		capability("watch.start", "alicerealm watch start", "local", "write", "?? Windows ??????", "Start the Windows order notification watch"),

@@ -937,6 +937,7 @@ func newPetCommand() *cobra.Command {
 		interactCmd,
 		installCmd,
 		uninstallCmd,
+		newPetChatCmd(),
 	)
 	return root
 }

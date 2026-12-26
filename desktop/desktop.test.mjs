@@ -1090,3 +1090,20 @@ test('desktop shell exposes default agent, event routes, fallback policy, and pe
   assert.match(mainJS, /buildItemAgentAssignControl\('service', service\.id\)/);
   assert.doesNotMatch(mainJS, /innerHTML/);
 });
+
+test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and live choreography', async () => {
+  const miniCap = JSON.parse(await readFile(new URL('./pet-tauri/capabilities/pet-mini.json', import.meta.url), 'utf8'));
+  assert.deepEqual(miniCap.windows, ['pet-mini']);
+  assert.doesNotMatch(JSON.stringify(miniCap), /"main"/i);
+  const vitePet = await readFile(new URL('./vite.pet.config.js', import.meta.url), 'utf8');
+  assert.match(vitePet, /ui\/pet\.html/);
+  assert.match(vitePet, /ui\/pet-mini\.html/);
+  assert.doesNotMatch(vitePet, /main\.html|settings\.html/);
+  const miniJS = await readFile(new URL('./ui/pet-mini.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(miniJS, /innerHTML/);
+  assert.match(miniJS, /listen\('pet-account-reset'/);
+  assert.match(miniJS, /extractAgentPetScript/);
+  assert.match(miniJS, /extractAgentPetDuet/);
+  assert.match(miniJS, /pet_mini_play_script/);
+  assert.match(miniJS, /pet_mini_play_duet/);
+});

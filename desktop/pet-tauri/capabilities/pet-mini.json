@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pet-mini-window",
+  "description": "Standalone AliceRealm Pet dual-tab mini chat window permissions.",
+  "local": true,
+  "windows": ["pet-mini"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:event:allow-listen",
+    "allow-pet-mini-toggle",
+    "allow-pet-mini-hide",
+    "allow-pet-mini-identity",
+    "allow-pet-mini-agent-send",
+    "allow-pet-mini-list-conversations",
+    "allow-pet-mini-conversation-history",
+    "allow-pet-mini-send-message",
+    "allow-pet-mini-send-pet-interact",
+    "allow-pet-mini-play-script",
+    "allow-pet-mini-play-duet",
+    "allow-pet-mini-switch-account",
+    "allow-pet-mini-sync-account"
+  ]
+}

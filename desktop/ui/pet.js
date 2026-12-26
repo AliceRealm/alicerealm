@@ -574,6 +574,11 @@ pet.addEventListener('click', (event) => {
   machine.playScriptCue(script, '你好，我是你的桌面伙伴~');
 });
 
+pet.addEventListener('dblclick', () => {
+  closeContextMenu();
+  invoke('pet_open_shell_module', { module: 'agent' }).catch(() => {});
+});
+
 duetStageEl?.addEventListener('click', () => {
   pet.focus();
 });

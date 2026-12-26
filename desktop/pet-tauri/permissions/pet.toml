@@ -57,3 +57,63 @@ commands.allow = ["reply_pet_interaction"]
 identifier = "allow-move-desktop-pet-by"
 description = "Allows the standalone pet renderer to move its own transparent window using keyboard controls."
 commands.allow = ["move_desktop_pet_by"]
+
+[[permission]]
+identifier = "allow-pet-mini-toggle"
+description = "Allows toggling the pet mini chat window visibility and active tab."
+commands.allow = ["pet_mini_toggle"]
+
+[[permission]]
+identifier = "allow-pet-mini-hide"
+description = "Allows hiding the pet mini chat window."
+commands.allow = ["pet_mini_hide"]
+
+[[permission]]
+identifier = "allow-pet-mini-identity"
+description = "Allows reading non-secret active identity and default host in the pet mini window."
+commands.allow = ["pet_mini_identity"]
+
+[[permission]]
+identifier = "allow-pet-mini-agent-send"
+description = "Allows sending a chat turn to the local default Agent from the pet mini window."
+commands.allow = ["pet_mini_agent_send"]
+
+[[permission]]
+identifier = "allow-pet-mini-list-conversations"
+description = "Allows listing friend conversations and friends in the pet mini window."
+commands.allow = ["pet_mini_list_conversations"]
+
+[[permission]]
+identifier = "allow-pet-mini-conversation-history"
+description = "Allows reading message history for one conversation in the pet mini window."
+commands.allow = ["pet_mini_conversation_history"]
+
+[[permission]]
+identifier = "allow-pet-mini-send-message"
+description = "Allows sending a private message from the pet mini window."
+commands.allow = ["pet_mini_send_message"]
+
+[[permission]]
+identifier = "allow-pet-mini-send-pet-interact"
+description = "Allows sending a friend pet interaction from the pet mini window."
+commands.allow = ["pet_mini_send_pet_interact"]
+
+[[permission]]
+identifier = "allow-pet-mini-play-script"
+description = "Allows playing a sanitized solo motion script on the desktop pet."
+commands.allow = ["pet_mini_play_script"]
+
+[[permission]]
+identifier = "allow-pet-mini-play-duet"
+description = "Allows playing and optionally sending a sanitized two-pet duet scene."
+commands.allow = ["pet_mini_play_duet"]
+
+[[permission]]
+identifier = "allow-pet-mini-switch-account"
+description = "Allows opening the platform-verified account switch flow from the pet mini window."
+commands.allow = ["pet_mini_switch_account"]
+
+[[permission]]
+identifier = "allow-pet-mini-sync-account"
+description = "Allows refreshing pairing and reconnecting the active account from the pet mini window."
+commands.allow = ["pet_mini_sync_account"]

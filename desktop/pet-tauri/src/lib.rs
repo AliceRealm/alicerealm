@@ -24,6 +24,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use url::Url;
 use uuid::Uuid;
 
+mod mini_chat;
 mod pet_bridge;
 mod pet_protocol;
 
@@ -395,7 +396,16 @@ fn emit_connection(app: &AppHandle, state: &'static str, message: impl Into<Stri
         }
     }
     if let Some(window) = app.get_webview_window("pet") {
-        let _ = window.emit("pet-connection", PetConnectionEvent { state, message });
+        let _ = window.emit(
+            "pet-connection",
+            PetConnectionEvent {
+                state,
+                message: message.clone(),
+            },
+        );
+    }
+    if let Some(mini) = app.get_webview_window("pet-mini") {
+        let _ = mini.emit("pet-connection", PetConnectionEvent { state, message });
     }
 }
 
@@ -492,7 +502,7 @@ fn extract_console_switch_url(raw_json: &str) -> Option<String> {
     }
 }
 
-fn find_alicerealm_cli() -> PathBuf {
+pub(crate) fn find_alicerealm_cli() -> PathBuf {
     if let Some(override_bin) = std::env::var_os("ALICEREALM_CLI_BIN") {
         let p = PathBuf::from(override_bin);
         if !p.as_os_str().is_empty() && p.exists() {
@@ -535,7 +545,7 @@ fn find_alicerealm_cli() -> PathBuf {
     PathBuf::from(bin_name)
 }
 
-fn hidden_command(program: &PathBuf) -> std::process::Command {
+pub(crate) fn hidden_command(program: &PathBuf) -> std::process::Command {
     #[allow(unused_mut)]
     let mut cmd = std::process::Command::new(program);
     #[cfg(windows)]
@@ -578,7 +588,7 @@ fn open_url_in_browser(url: &str) -> Result<(), String> {
     }
 }
 
-fn launch_account_switch_flow(app: AppHandle) {
+pub(crate) fn launch_account_switch_flow(app: AppHandle) {
     std::thread::spawn(move || {
         let cli = find_alicerealm_cli();
         let output = hidden_command(&cli)
@@ -613,7 +623,7 @@ fn launch_account_switch_flow(app: AppHandle) {
     });
 }
 
-fn sync_account_and_reload(app: AppHandle) {
+pub(crate) fn sync_account_and_reload(app: AppHandle) {
     std::thread::spawn(move || {
         let cli = find_alicerealm_cli();
         let _ = hidden_command(&cli)
@@ -723,6 +733,15 @@ pub fn reload_device_connection(app: &AppHandle) -> bool {
                 }),
             );
             let _ = window.emit("pet-preferences", &prefs);
+        }
+        if let Some(mini) = app.get_webview_window("pet-mini") {
+            let _ = mini.emit(
+                "pet-account-reset",
+                json!({
+                    "agentId": new_agent_id,
+                    "agentName": new_agent_name,
+                }),
+            );
         }
     }
 
@@ -996,15 +1015,11 @@ fn set_desktop_pet_passthrough(app: AppHandle, enabled: bool) -> Result<(), Stri
 
 #[tauri::command]
 fn pet_open_shell_module(app: AppHandle, module: String) -> Result<(), String> {
-    if module.trim() == "pet" {
-        return set_pet_visibility_internal(&app, true);
+    match module.trim() {
+        "messages" => mini_chat::open_mini_window(&app, Some("messages")),
+        "agent" | "pet" => mini_chat::open_mini_window(&app, Some("agent")),
+        _ => set_pet_visibility_internal(&app, true),
     }
-    emit_connection(
-        &app,
-        "connected",
-        "当前为独立桌宠模式，请使用网页端或 CLI 管理网络与好友",
-    );
-    Ok(())
 }
 
 #[tauri::command]
@@ -1237,7 +1252,19 @@ pub fn run() {
             pet_open_shell_module,
             set_desktop_pet_stage_mode,
             reply_pet_interaction,
-            move_desktop_pet_by
+            move_desktop_pet_by,
+            mini_chat::pet_mini_toggle,
+            mini_chat::pet_mini_hide,
+            mini_chat::pet_mini_identity,
+            mini_chat::pet_mini_agent_send,
+            mini_chat::pet_mini_list_conversations,
+            mini_chat::pet_mini_conversation_history,
+            mini_chat::pet_mini_send_message,
+            mini_chat::pet_mini_send_pet_interact,
+            mini_chat::pet_mini_play_script,
+            mini_chat::pet_mini_play_duet,
+            mini_chat::pet_mini_switch_account,
+            mini_chat::pet_mini_sync_account
         ])
         .setup(|app| {
             let bridge = pet_bridge::start(app.handle().clone())?;
@@ -1260,6 +1287,8 @@ pub fn run() {
                 false,
                 None::<&str>,
             )?;
+            let open_mini =
+                MenuItem::with_id(app, "open_mini", "打开迷你对话", true, None::<&str>)?;
             let switch_account =
                 MenuItem::with_id(app, "switch_account", "切换平台账号…", true, None::<&str>)?;
             let show_pet = MenuItem::with_id(app, "show_pet", "显示桌宠", true, None::<&str>)?;
@@ -1286,6 +1315,7 @@ pub fn run() {
                 app,
                 &[
                     &account_status,
+                    &open_mini,
                     &switch_account,
                     &show_pet,
                     &hide_pet,
@@ -1305,6 +1335,9 @@ pub fn run() {
                     .menu(&menu)
                     .tooltip("AliceRealm Pet")
                     .on_menu_event(|app, event| match event.id.as_ref() {
+                        "open_mini" => {
+                            let _ = mini_chat::open_mini_window(app, Some("agent"));
+                        }
                         "switch_account" => {
                             launch_account_switch_flow(app.clone());
                         }
@@ -1359,6 +1392,13 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "pet-mini" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                return;
+            }
             if window.label() == "pet" {
                 if let WindowEvent::Moved(pos) = event {
                     let app = window.app_handle();

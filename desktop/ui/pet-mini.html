@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AliceRealm 迷你对话</title>
+    <link rel="stylesheet" href="./pet-mini.css" />
+  </head>
+  <body>
+    <div class="mini-shell">
+      <header class="mini-header" data-tauri-drag-region>
+        <div class="mini-identity" data-tauri-drag-region>
+          <span id="mini-avatar" class="mini-avatar">AR</span>
+          <div class="mini-identity-copy" data-tauri-drag-region>
+            <strong id="mini-account-name">正在读取身份…</strong>
+            <span class="mini-status-line">
+              <span id="mini-conn-dot" class="mini-conn-dot offline"></span>
+              <span id="mini-conn-text">未连接</span>
+            </span>
+          </div>
+        </div>
+        <div class="mini-header-actions">
+          <button id="mini-switch-btn" type="button" class="mini-icon-btn" title="切换平台账号">切号</button>
+          <button id="mini-sync-btn" type="button" class="mini-icon-btn" title="同步账号并重连">重连</button>
+          <button id="mini-close-btn" type="button" class="mini-icon-btn close" title="收起 (Esc)">×</button>
+        </div>
+      </header>
+
+      <nav class="mini-tabs" role="tablist" aria-label="迷你对话切换">
+        <button id="tab-agent" type="button" class="mini-tab active" data-mini-tab="agent" role="tab" aria-selected="true">对话 Agent</button>
+        <button id="tab-messages" type="button" class="mini-tab" data-mini-tab="messages" role="tab" aria-selected="false">
+          好友消息
+          <span id="mini-unread-badge" class="mini-badge" hidden>0</span>
+        </button>
+      </nav>
+
+      <!-- Tab 1: Default Agent Chat -->
+      <section id="panel-agent" class="mini-panel" data-panel="agent">
+        <div class="mini-toolbar">
+          <label class="mini-host-picker">
+            <span>执行端</span>
+            <select id="agent-host-select">
+              <option value="">默认</option>
+              <option value="workbuddy">WorkBuddy</option>
+              <option value="codex">Codex</option>
+              <option value="claude-code">Claude Code</option>
+              <option value="hermes">Hermes</option>
+            </select>
+          </label>
+          <button id="agent-new-session" type="button" class="mini-pill-btn">新对话</button>
+        </div>
+
+        <div id="agent-feed" class="mini-feed" aria-live="polite">
+          <div id="agent-empty" class="mini-empty">
+            <p>直接和默认 Agent 对话，或让桌宠做动作、查好友消息。</p>
+            <div class="mini-chips">
+              <button type="button" class="mini-chip" data-quick-prompt="帮我查一下 AliceRealm 有没有未读消息">查未读消息</button>
+              <button type="button" class="mini-chip" data-quick-prompt="让桌宠开心转个圈并冒出星星">让桌宠转圈</button>
+              <button type="button" class="mini-chip" data-quick-prompt="看看我的好友列表">看好友列表</button>
+            </div>
+          </div>
+        </div>
+
+        <form id="agent-form" class="mini-composer">
+          <textarea id="agent-input" rows="2" maxlength="4000" placeholder="给默认 Agent 发指令…（Enter 发送）"></textarea>
+          <button id="agent-send-btn" type="submit" class="mini-send-btn">发送</button>
+        </form>
+      </section>
+
+      <!-- Tab 2: Friends & Messages -->
+      <section id="panel-messages" class="mini-panel" data-panel="messages" hidden>
+        <div id="messages-list-view" class="mini-subview">
+          <div class="mini-toolbar">
+            <span class="mini-toolbar-label">最近会话与好友</span>
+            <button id="messages-refresh-btn" type="button" class="mini-pill-btn">刷新</button>
+          </div>
+          <div id="conv-list" class="mini-conv-list"></div>
+        </div>
+
+        <div id="messages-thread-view" class="mini-subview" hidden>
+          <div class="mini-thread-header">
+            <button id="thread-back-btn" type="button" class="mini-pill-btn">← 返回</button>
+            <strong id="thread-peer-name" class="mini-thread-peer">好友</strong>
+            <div class="mini-pet-actions">
+              <button type="button" class="mini-emote-btn" data-pet-interact="wave" title="挥手">👋</button>
+              <button type="button" class="mini-emote-btn" data-pet-interact="high_five" title="击掌">🙌</button>
+              <button type="button" class="mini-emote-btn" data-pet-interact="gift" title="送礼">🎁</button>
+            </div>
+          </div>
+          <div id="thread-feed" class="mini-feed"></div>
+          <form id="thread-form" class="mini-composer">
+            <textarea id="thread-input" rows="2" maxlength="4000" placeholder="回复好友消息…（Enter 发送）"></textarea>
+            <button id="thread-send-btn" type="submit" class="mini-send-btn">发送</button>
+          </form>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="./pet-mini.js"></script>
+  </body>
+</html>

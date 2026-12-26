@@ -9,6 +9,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         pet: resolve(import.meta.dirname, 'ui/pet.html'),
+        petMini: resolve(import.meta.dirname, 'ui/pet-mini.html'),
       },
     },
   },
