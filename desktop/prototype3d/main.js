@@ -12,7 +12,7 @@ const scene=new T.Scene(),camera=new T.OrthographicCamera(-6,6,4,-4,.1,70);
 const cat=createCat(scene),toys=createToys(scene);
 const keepModel=modelPicker(cat,text=>$('notice').textContent=text);
 const world=studio(scene,cat),directFrame=direct(world,cat,scene);
-let started=0,plan=[],ambient='idle',livePair=false,reduced=false,speed=1,muted=false;
+let started=0,plan=[],ambient='idle',livePair=false,reduced=false,speed=1,muted=false,sizeScale=1;
 let mind;
 const embedded=window.parent!==window;
 document.documentElement.classList.toggle('compact',embedded);
@@ -45,7 +45,7 @@ const labels={read:'查阅资料',work:'正在工作',think:'思考中',done:'�
 function state(name,seconds=0) {
   const wasPair=isPair(mode);
   mode=name;started=now;until=now+seconds;
-  if(wasPair!==isPair(mode)){x=target=0;resize();}
+  if(wasPair!==isPair(mode)){x=target=0;resize();window.onPairModeChange?.(isPair(mode));}
   if(['eat','pet','paw'].includes(mode))mind?.reward(now,mode);
   heldToy=null;
   canvas.removeAttribute('data-held');
@@ -79,7 +79,7 @@ function resize(){
   // A hidden WebView iframe can initially be 0 x 0. Never clamp positions against NaN.
   if (!innerWidth || !innerHeight) return;
   floor=innerHeight*.742;
-  unit=Math.min(innerHeight*(world.room.visible?.122:.152),innerWidth/(world.room.visible?9.45:isPair(mode)?8.35:4.29));
+  unit=Math.min(innerHeight*(world.room.visible?.122:.152),innerWidth/(world.room.visible?9.45:isPair(mode)?8.35:4.29))*sizeScale;
   const half=innerWidth/(2*unit);
   limit=Math.min(world.room.visible?2.66:Infinity,Math.max(.32,half-1.95));
   camera.left=-half;camera.right=half;
@@ -131,10 +131,14 @@ canvas.addEventListener('pointerdown',e=>{
   }
   if(!zone)return;
   canvas.setPointerCapture(e.pointerId);
+  if(embedded && window.dragPet && !e.shiftKey){
+    grab={id:e.pointerId,sx:e.screenX,sy:e.screenY,dx:e.clientX-x*unit,dy:e.clientY+y*unit,time:e.timeStamp,moved:false,zone};
+    return;
+  }
   if(zone!=='body'){
     interact(zone);strokeTime=now;return;
   }
-  grab={id:e.pointerId,sx:e.screenX,sy:e.screenY,dx:e.clientX-x*unit,dy:e.clientY+y*unit,time:e.timeStamp,moved:false};
+  grab={id:e.pointerId,sx:e.screenX,sy:e.screenY,dx:e.clientX-x*unit,dy:e.clientY+y*unit,time:e.timeStamp,moved:false,zone};
   state('hold');turn=0;vx=vy=0;
 });
 canvas.addEventListener('pointermove',e=>{
@@ -150,7 +154,7 @@ canvas.addEventListener('pointermove',e=>{
     return;
   }
   if(grab&&grab.id===e.pointerId){
-    if(embedded && window.dragPet && !world.room.visible && (grab.desktop || !e.shiftKey)){
+    if(embedded && window.dragPet && (grab.desktop || !e.shiftKey)){
       const dx=e.screenX-grab.sx,dy=e.screenY-grab.sy;
       if(grab.desktop || Math.hypot(dx,dy)>5){
         grab.desktop=grab.moved=true;
@@ -179,13 +183,16 @@ function release(e){
     return;
   }
   if(!grab||grab.id!==e.pointerId)return;
-  if(grab.desktop){state('idle');return;}
-  if(!grab.moved){interact('paw');return;}
-  if(e.timeStamp-grab.time>90||e.type==='pointercancel')vx=vy=0;
+  const released=grab;
+  grab=null;
+  if(released.desktop){if(mode==='hold')state('idle');return;}
+  if(!released.moved){interact(released.zone||'paw');return;}
+  if(e.timeStamp-released.time>90||e.type==='pointercancel')vx=vy=0;
   state('air');
 }
 for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,release);
 canvas.addEventListener('dblclick',e=>{
+  if(embedded && window.openPetChat && (!world.room.visible || hit(e))){window.openPetChat();return;}
   if(livePair||hit(e))return;
   target=clamp((e.clientX-innerWidth/2)/unit,-limit,limit);state('run');
 });
@@ -221,7 +228,15 @@ mind=life(world,perform);
 window.petBridge={
   canRoam:retrying=>(mode==='idle'||(retrying&&['think','ask','work','read'].includes(mode)))&&!livePair&&!grab&&!heldToy&&!world.room.visible&&$('panel').hidden,
   stride(direction){stride=direction;},
-  settings(p){reduced=p.motion==='reduced';speed=p.animationSpeed||1;muted=!!p.agentDoNotDisturb;},
+  settings(p){
+    reduced=p?.motion==='reduced';
+    speed=p?.animationSpeed||1;
+    muted=!!p?.agentDoNotDisturb;
+    sizeScale=p?.size==='small'?0.78:p?.size==='large'?1.14:1;
+    resize();
+  },
+  wardrobe(patch){return mind.setDesign(patch);},
+  getWardrobe(){return {design:mind.memory.design,personality:mind.memory.personality,room:mind.memory.room};},
   perform(action){
     switch(action){
       case 'pet': pet(); break;
@@ -230,7 +245,8 @@ window.petBridge={
       case 'fish': toy('fish'); break;
       case 'reset':
       case 'idle': x=0; turn=0; land=0; eyeClose=0; mouse=null; state('idle'); break;
-      case 'room': world.room.visible=!world.room.visible; resize(); break;
+      case 'room': mind.setRoom(!world.room.visible); break;
+      case 'wardrobe': mind.openWardrobe(); break;
       case 'nap': state(mode==='nap'?'stretch':'nap',1.5); break;
       default: perform(action); break;
     }
@@ -277,7 +293,7 @@ function step(dt){
       if(vy < -4){vy*=-.24;vx*=.63;}else state('idle');
     }
   }
-  if(mode==='hold'&&performance.now()-grab.time>100)vx*=Math.exp(-10*dt);
+  if(mode==='hold'&&grab&&performance.now()-grab.time>100)vx*=Math.exp(-10*dt);
   if(mode==='ball'||mode==='fish'){
     const ball=mode==='ball',r=ball?.264:.2;
     if(!heldToy&&now>=releaseAt){

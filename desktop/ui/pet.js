@@ -66,7 +66,6 @@ const sprite = document.querySelector('#pet-sprite');
 
 const worldFrame = document.querySelector('#world3d');
 const dimension = document.querySelector('[data-pet-menu="dimension"]');
-const moveHandle = document.querySelector('#move3d');
 let bridge = null;
 let latestPose;
 let latestBeat = null;
@@ -79,8 +78,8 @@ function changeDepth(enabled) {
   }
   bridge = enabled ? worldFrame.contentWindow.petBridge : null;
   document.documentElement.toggleAttribute('data-depth', !!bridge);
-  worldFrame.hidden = moveHandle.hidden = !bridge;
-  dimension.textContent = bridge ? '切换到二维桌宠' : '切换到 3D 橘子猫';
+  worldFrame.hidden = !bridge;
+  dimension.textContent = bridge ? '切换到 2D 桌宠' : '切换到 3D 橘子猫';
   localStorage.setItem('pet3d.enabled', String(!!bridge));
   if (bridge) {
     bridge.settings(preferences);
@@ -89,6 +88,7 @@ function changeDepth(enabled) {
     renderer.rig.stop();
   } else {
     worldFrame.removeAttribute('src');
+    if (activeDuetMode === 'duet' && !duetStage.active) applyStageMode('solo');
     renderer.setState(renderer.state, renderer.agent);
   }
 }
@@ -107,12 +107,26 @@ worldFrame.addEventListener('load', () => {
     pendingDy += Math.round(dy);
     flushPetMove();
   };
+  win.openPetChat = () => {
+    closeContextMenu();
+    invoke('pet_open_shell_module', { module: 'agent' }).catch(() => {});
+  };
+  win.onPairModeChange = (paired) => {
+    if (!duetStage.active) applyStageMode(paired ? 'duet' : 'solo', { keepDuetElHidden: true });
+  };
   win.addEventListener('keydown', e => {
-    if (/^(Arrow|Key[WASD]$|Shift)/.test(e.code)) keyboard.handleKeyDown(e);
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (/^(Arrow|Key[WASDEG]$|Space$|Digit[1-5]$|Shift|Escape$)/.test(e.code)) {
+      keyboard.handleKeyDown(e);
+    }
   });
   win.addEventListener('keyup', e => keyboard.handleKeyUp(e));
   win.addEventListener('blur', () => keyboard.releaseAll());
-  win.addEventListener('pointerdown', pauseWalk);
+  win.addEventListener('pointerdown', (e) => {
+    pauseWalk();
+    if (e.button === 0) closeContextMenu();
+  });
   win.marketRequest = (action, design) => invoke('pet_gallery', { action, design });
   win.document.querySelector('#online').hidden = false;
   win.document.querySelector('#notice').textContent = '免费分享 · 每个账号一个公开作品';
@@ -120,7 +134,6 @@ worldFrame.addEventListener('load', () => {
     event.preventDefault();
     toggleContextMenu();
   });
-  win.addEventListener('pointerdown', closeContextMenu);
   changeDepth(true);
 });
 let preferences = null;
@@ -150,12 +163,12 @@ function syncStagePowerState() {
   duetStage.setPaused(!inDuet);
 }
 
-function applyStageMode(mode) {
+function applyStageMode(mode, { keepDuetElHidden = false } = {}) {
   const next = mode === 'duet' ? 'duet' : 'solo';
   if (activeDuetMode === next) return;
   activeDuetMode = next;
   document.documentElement.dataset.stageMode = next;
-  if (duetStageEl) duetStageEl.hidden = next !== 'duet';
+  if (duetStageEl) duetStageEl.hidden = keepDuetElHidden || next !== 'duet';
   syncStagePowerState();
   invoke('set_desktop_pet_stage_mode', { mode: next }).catch(() => {});
 }
@@ -405,8 +418,22 @@ const machine = new PetStateMachine((view) => {
 });
 
 let activeSubmenuKey = null;
+let submenuCloseTimer = null;
+
+function clearSubmenuCloseTimer() {
+  if (submenuCloseTimer) {
+    clearTimeout(submenuCloseTimer);
+    submenuCloseTimer = null;
+  }
+}
+
+function scheduleSubmenuClose() {
+  clearSubmenuCloseTimer();
+  submenuCloseTimer = setTimeout(closeContextSubmenu, 140);
+}
 
 function closeContextSubmenu() {
+  clearSubmenuCloseTimer();
   activeSubmenuKey = null;
   contextSubmenu.hidden = true;
   contextSubmenu.replaceChildren();
@@ -416,7 +443,8 @@ function closeContextSubmenu() {
   }
 }
 
-function openContextSubmenu(groupKey) {
+function openContextSubmenu(groupKey, triggerEl) {
+  clearSubmenuCloseTimer();
   const items = PET_ACTION_SUBMENUS[groupKey];
   if (!items) return;
   activeSubmenuKey = groupKey;
@@ -433,12 +461,20 @@ function openContextSubmenu(groupKey) {
     });
     contextSubmenu.appendChild(btn);
   }
+  const activeTrigger = triggerEl || contextMenu.querySelector(`[data-pet-submenu="${groupKey}"]`);
   for (const trigger of contextMenu.querySelectorAll('[data-pet-submenu]')) {
     const matched = trigger.dataset.petSubmenu === groupKey;
     trigger.classList.toggle('active', matched);
     trigger.setAttribute('aria-expanded', String(matched));
   }
   contextSubmenu.hidden = false;
+  if (activeTrigger) {
+    const desiredTop = activeTrigger.offsetTop + contextMenu.offsetTop - 5;
+    const maxTop = Math.max(10, stage.clientHeight - contextSubmenu.offsetHeight - 10);
+    contextSubmenu.style.top = `${Math.max(10, Math.min(desiredTop, maxTop))}px`;
+  } else {
+    contextSubmenu.style.top = '12px';
+  }
 }
 
 function toggleContextMenu() {
@@ -475,11 +511,17 @@ function runPresetAction(action, enabled) {
       duet_share: 'share',
       duet_collab: 'collab',
       duet_visit: 'visit',
-      duet_high_five: 'hug',
-      duet_lift: 'chase',
+      duet_high_five: 'five',
+      duet_lift: 'hug',
       duet_stop: 'idle',
+      wardrobe: 'wardrobe',
     };
     bridge.perform(map3d[key] || key);
+    return;
+  }
+  if (key === 'wardrobe') {
+    status.textContent = '请先开启 3D 橘子猫模式';
+    status.classList.add('visible');
     return;
   }
   if (key === 'duet_stop') {
@@ -651,14 +693,28 @@ const unlisten = await Promise.all([
       renderer.triggerTapImpulse();
       status.textContent = '键盘操控已就绪：WASD移动 · 空格跳 · 1-5动作 · G小剧场';
       status.classList.add('visible');
-    } else if (action === 'play') {
-      if (activeDuetMode === 'duet') duetStage.exitDuet();
-      const scenes = Object.values(BUILTIN_PET_SCENES);
-      const picked = scenes[sceneRotateIndex % scenes.length];
-      sceneRotateIndex += 1;
-      machine.playScriptCue(picked.script, picked.label);
-    } else if (action === 'duet') {
-      if (activeDuetMode === 'duet') {
+    } else if (action === 'play' || action === 'play_scene') {
+      if (bridge?.perform) {
+        const scenes3d = ['pet', 'spin', 'jump', 'ball', 'fish', 'read', 'work', 'done'];
+        runPresetAction(scenes3d[sceneRotateIndex % scenes3d.length]);
+        sceneRotateIndex += 1;
+      } else {
+        if (activeDuetMode === 'duet') duetStage.exitDuet();
+        const scenes = Object.values(BUILTIN_PET_SCENES);
+        const picked = scenes[sceneRotateIndex % scenes.length];
+        sceneRotateIndex += 1;
+        machine.playScriptCue(picked.script, picked.label);
+      }
+    } else if (action === 'duet' || action === 'toggle_duet') {
+      if (bridge?.perform) {
+        if (activeDuetMode === 'duet') {
+          bridge.perform('idle');
+        } else {
+          const pairs3d = ['chase', 'hug', 'share', 'collab', 'visit', 'five'];
+          bridge.perform(pairs3d[duetRotateIndex % pairs3d.length]);
+          duetRotateIndex += 1;
+        }
+      } else if (activeDuetMode === 'duet') {
         duetStage.exitDuet();
       } else {
         const scenes = Object.values(BUILTIN_DUET_SCENES);
@@ -672,6 +728,11 @@ const unlisten = await Promise.all([
         ? '已开启鼠标穿透（Ctrl+Alt+T 恢复）'
         : '已恢复拖动与键盘操控';
       status.classList.add('visible');
+    }
+  }),
+  listen('pet-3d-wardrobe', (event) => {
+    if (bridge?.wardrobe && event.payload) {
+      bridge.wardrobe(event.payload);
     }
   }),
 ]);
@@ -842,6 +903,10 @@ const keyboard = new PetKeyboardController({
     }
   },
   onJump: () => {
+    if (bridge?.perform) {
+      bridge.perform('jump');
+      return;
+    }
     renderer.triggerTapImpulse();
     machine.playScriptCue({
       steps: [
@@ -872,12 +937,27 @@ const keyboard = new PetKeyboardController({
     }, '起跳~！', '⭐');
   },
   onScene: (sceneKey) => {
+    if (bridge?.perform) {
+      const sceneMap = {
+        research: 'read',
+        debug: 'work',
+        takeover_chat: 'work',
+        confirm_needed: 'ask',
+        deliver: 'done',
+      };
+      bridge.perform(sceneMap[sceneKey] || 'work');
+      return;
+    }
     const scene = BUILTIN_PET_SCENES[sceneKey];
     if (!scene?.script) return;
     if (activeDuetMode === 'duet') duetStage.exitDuet();
     machine.playScriptCue(scene.script, scene.label);
   },
   onWave: () => {
+    if (bridge?.perform) {
+      bridge.perform('pet');
+      return;
+    }
     if (activeDuetMode === 'duet') duetStage.exitDuet();
     machine.playScriptCue({
       steps: [
@@ -897,6 +977,16 @@ const keyboard = new PetKeyboardController({
     }, '嗨！收到键盘招呼啦~', '👋');
   },
   onDuet: () => {
+    if (bridge?.perform) {
+      if (activeDuetMode === 'duet') {
+        bridge.perform('idle');
+      } else {
+        const pairs3d = ['chase', 'hug', 'share', 'collab', 'visit', 'five'];
+        bridge.perform(pairs3d[duetRotateIndex % pairs3d.length]);
+        duetRotateIndex += 1;
+      }
+      return;
+    }
     if (activeDuetMode === 'duet') {
       duetStage.exitDuet();
       return;
@@ -909,6 +999,10 @@ const keyboard = new PetKeyboardController({
   onEscape: () => {
     if (!contextMenu.hidden) {
       closeContextMenu();
+      return;
+    }
+    if (bridge?.perform) {
+      bridge.perform('idle');
       return;
     }
     if (activeDuetMode === 'duet') {
@@ -984,17 +1078,21 @@ document.addEventListener('visibilitychange', () => {
 for (const trigger of contextMenu.querySelectorAll('[data-pet-submenu]')) {
   const groupKey = trigger.dataset.petSubmenu;
   trigger.addEventListener('mouseenter', () => {
-    openContextSubmenu(groupKey);
+    openContextSubmenu(groupKey, trigger);
   });
   trigger.addEventListener('click', (event) => {
     event.stopPropagation();
     if (activeSubmenuKey === groupKey && !contextSubmenu.hidden) {
       closeContextSubmenu();
     } else {
-      openContextSubmenu(groupKey);
+      openContextSubmenu(groupKey, trigger);
     }
   });
 }
+
+contextSubmenu.addEventListener('mouseenter', clearSubmenuCloseTimer);
+contextSubmenu.addEventListener('mouseleave', scheduleSubmenuClose);
+contextMenu.addEventListener('mouseleave', scheduleSubmenuClose);
 
 for (const item of contextMenu.querySelectorAll('[data-pet-menu]')) {
   item.addEventListener('mouseenter', () => {

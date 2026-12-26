@@ -179,6 +179,7 @@ pub struct PetRuntime {
     pub account_menu_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub pending_action: Mutex<Option<PetAction>>,
     pub last_saved_pos: Mutex<Option<(i32, i32)>>,
+    pub last_window_save_ms: AtomicI64,
     pub cursor: AtomicI64,
 }
 
@@ -198,6 +199,7 @@ impl PetRuntime {
             account_menu_item: Mutex::new(None),
             pending_action: Mutex::new(None),
             last_saved_pos: Mutex::new(None),
+            last_window_save_ms: AtomicI64::new(0),
             cursor: AtomicI64::new(0),
         }
     }
@@ -341,6 +343,29 @@ fn save_window_state(state: &PetWindowState) {
     }
 }
 
+fn persist_window_position(x: i32, y: i32) {
+    let mut state = load_window_state();
+    state.x = Some(x);
+    state.y = Some(y);
+    save_window_state(&state);
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub(crate) fn emit_preferences_to_windows(app: &AppHandle, prefs: &PetPreferences) {
+    if let Some(window) = app.get_webview_window("pet") {
+        let _ = window.emit("pet-preferences", prefs);
+    }
+    if let Some(mini) = app.get_webview_window("pet-mini") {
+        let _ = mini.emit("pet-preferences", prefs);
+    }
+}
+
 fn desktop_app_bridge_alive() -> bool {
     let Ok(home) = user_home_dir() else {
         return false;
@@ -448,9 +473,7 @@ pub fn set_pet_appearance_internal(
     let mut prefs = load_pet_preferences(app).unwrap_or_default();
     prefs.pet_id = clean;
     save_pet_preferences(&prefs)?;
-    if let Some(window) = app.get_webview_window("pet") {
-        let _ = window.emit("pet-preferences", &prefs);
-    }
+    emit_preferences_to_windows(app, &prefs);
     Ok(prefs)
 }
 
@@ -684,9 +707,7 @@ fn sync_cloud_pet_preferences(app: AppHandle, cfg: PetDeviceConfig) {
         if prefs.agent_do_not_disturb != dnd {
             prefs.agent_do_not_disturb = dnd;
             let _ = save_pet_preferences(&prefs);
-            if let Some(window) = app.get_webview_window("pet") {
-                let _ = window.emit("pet-preferences", &prefs);
-            }
+            emit_preferences_to_windows(&app, &prefs);
         }
     });
 }
@@ -734,7 +755,6 @@ pub fn reload_device_connection(app: &AppHandle) -> bool {
                     "agentName": new_agent_name,
                 }),
             );
-            let _ = window.emit("pet-preferences", &prefs);
         }
         if let Some(mini) = app.get_webview_window("pet-mini") {
             let _ = mini.emit(
@@ -745,6 +765,7 @@ pub fn reload_device_connection(app: &AppHandle) -> bool {
                 }),
             );
         }
+        emit_preferences_to_windows(app, &prefs);
     }
 
     if let Some(cfg) = cfg {
@@ -995,9 +1016,7 @@ fn set_desktop_pet_appearance(
     }
     prefs.pet3d = Some(enabled);
     save_pet_preferences(&prefs)?;
-    if let Some(window) = app.get_webview_window("pet") {
-        let _ = window.emit("pet-preferences", &prefs);
-    }
+    emit_preferences_to_windows(&app, &prefs);
     Ok(prefs)
 }
 
@@ -1177,7 +1196,7 @@ fn move_desktop_pet_by(
     runtime: State<'_, PetRuntime>,
     dx: i32,
     dy: i32,
-) -> Result<(), String> {
+) -> Result<(i32, i32), String> {
     let window = app
         .get_webview_window("pet")
         .ok_or_else(|| "桌宠窗口不可用".to_string())?;
@@ -1204,12 +1223,8 @@ fn move_desktop_pet_by(
         if let Ok(mut saved) = runtime.last_saved_pos.lock() {
             *saved = Some((next_x, next_y));
         }
-        let mut state = load_window_state();
-        state.x = Some(next_x);
-        state.y = Some(next_y);
-        save_window_state(&state);
     }
-    Ok(())
+    Ok((next_x, next_y))
 }
 
 fn pet_shortcut_specs() -> [(Shortcut, &'static str); 5] {
@@ -1263,7 +1278,14 @@ fn dispatch_global_shortcut(app: &AppHandle, action: &str) {
                 .try_state::<PetRuntime>()
                 .map(|r| r.passthrough.load(Ordering::SeqCst))
                 .unwrap_or(false);
-            let _ = set_pet_passthrough_internal(app, !cur);
+            let next = !cur;
+            let _ = set_pet_passthrough_internal(app, next);
+            if let Some(window) = app.get_webview_window("pet") {
+                let _ = window.emit(
+                    "pet-global-shortcut",
+                    json!({ "action": "passthrough", "enabled": next }),
+                );
+            }
         }
         _ => {
             let _ = set_pet_visibility_internal(app, true);
@@ -1339,7 +1361,8 @@ pub fn run() {
             mini_chat::pet_mini_save_pet_settings,
             mini_chat::pet_mini_save_routes,
             mini_chat::pet_mini_save_platform_settings,
-            mini_chat::pet_mini_trigger_action
+            mini_chat::pet_mini_trigger_action,
+            mini_chat::pet_mini_update_3d_wardrobe
         ])
         .setup(|app| {
             let bridge = pet_bridge::start(app.handle().clone())?;
@@ -1503,15 +1526,18 @@ pub fn run() {
             if window.label() == "pet" {
                 if let WindowEvent::Moved(pos) = event {
                     let app = window.app_handle();
-                    let in_duet = app
-                        .try_state::<PetRuntime>()
-                        .map(|r| r.duet_mode.load(Ordering::SeqCst))
-                        .unwrap_or(false);
-                    if !in_duet {
-                        let mut state = load_window_state();
-                        state.x = Some(pos.x);
-                        state.y = Some(pos.y);
-                        save_window_state(&state);
+                    if let Some(rt) = app.try_state::<PetRuntime>() {
+                        if !rt.duet_mode.load(Ordering::SeqCst) {
+                            if let Ok(mut saved) = rt.last_saved_pos.lock() {
+                                *saved = Some((pos.x, pos.y));
+                            }
+                            let now = now_millis();
+                            let prev = rt.last_window_save_ms.load(Ordering::Relaxed);
+                            if now - prev >= 1500 {
+                                rt.last_window_save_ms.store(now, Ordering::Relaxed);
+                                persist_window_position(pos.x, pos.y);
+                            }
+                        }
                     }
                 }
             }
@@ -1523,6 +1549,13 @@ pub fn run() {
                 event,
                 tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
             ) {
+                if let Some(rt) = app.try_state::<PetRuntime>() {
+                    if let Ok(saved) = rt.last_saved_pos.lock() {
+                        if let Some((x, y)) = *saved {
+                            persist_window_position(x, y);
+                        }
+                    }
+                }
                 if let Some(rt) = app.try_state::<PetBridgeRuntime>() {
                     pet_bridge::cleanup_bridge_file(&rt);
                 }

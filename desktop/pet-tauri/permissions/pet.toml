@@ -152,3 +152,8 @@ commands.allow = ["pet_mini_save_platform_settings"]
 identifier = "allow-pet-mini-trigger-action"
 description = "Allows triggering built-in 2D/3D pet actions and roaming toggle from the pet mini Settings panel."
 commands.allow = ["pet_mini_trigger_action"]
+
+[[permission]]
+identifier = "allow-pet-mini-update-3d-wardrobe"
+description = "Allows updating 3D companion appearance, room palette, personality, and room visibility from pet mini Settings."
+commands.allow = ["pet_mini_update_3d_wardrobe"]

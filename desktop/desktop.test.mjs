@@ -1143,13 +1143,30 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   assert.match(vitePet, /stage\.html/);
   assert.doesNotMatch(vitePet, /main\.html|settings\.html/);
   assert.match(petHTML, /data-pet-menu="agent">💬 打开对话与消息</);
+  assert.match(petHTML, /data-pet-menu="pet">⚙️ 桌宠与平台设置</);
+  assert.doesNotMatch(petHTML, /id="move3d"/);
   assert.doesNotMatch(petHTML, /data-pet-menu="messages"/);
   assert.match(petHTML, /id="pet-context-submenu"/);
   for (const group of ['daily', 'work', 'duet']) {
     assert.match(petHTML, new RegExp(`data-pet-submenu="${group}"`));
   }
+  const petCSS = await readFile(new URL('./ui/pet.css', import.meta.url), 'utf8');
+  assert.match(petCSS, /\.pet-context-menu\s*\{[^}]*left:\s*8px/);
+  assert.match(petCSS, /\.pet-context-submenu\s*\{[^}]*left:\s*150px/);
+  const protoHTML = await readFile(new URL('./prototype3d/index.html', import.meta.url), 'utf8');
+  assert.match(protoHTML, /\.compact header,\.compact footer,\.compact #tools\{display:none\}/);
+  const protoMain = await readFile(new URL('./prototype3d/main.js', import.meta.url), 'utf8');
+  assert.match(protoMain, /openPetChat/);
+  assert.match(protoMain, /sizeScale/);
+  assert.match(protoMain, /onPairModeChange/);
+  assert.match(protoMain, /wardrobe\(patch\)/);
   assert.match(petJS, /PET_ACTION_SUBMENUS/);
   assert.match(petJS, /function runPresetAction\(/);
+  assert.match(petJS, /action === 'play_scene'/);
+  assert.match(petJS, /action === 'toggle_duet'/);
+  assert.match(petJS, /listen\('pet-3d-wardrobe'/);
+  assert.match(petJS, /win\.openPetChat/);
+  assert.match(petJS, /win\.onPairModeChange/);
   assert.doesNotMatch(petJS, /innerHTML/);
   for (const act of ['spin', 'ball', 'fish', 'demo', 'duet_lift', 'room']) {
     assert.match(petJS, new RegExp(`action: '${act}'`));
@@ -1157,6 +1174,7 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   assert.match(petJS, /listen\('pet-preset-action'/);
   const miniHTML = await readFile(new URL('./ui/pet-mini.html', import.meta.url), 'utf8');
   assert.doesNotMatch(miniHTML, /data-preset-action=/);
+  assert.match(miniHTML, /id="card-3d-wardrobe"/);
   assert.match(miniHTML, /id="tab-settings"/);
   assert.match(miniHTML, /value="ginger-cat"/);
   assert.match(miniHTML, /value="mint-bunny"/);
@@ -1168,6 +1186,8 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   const miniJS = await readFile(new URL('./ui/pet-mini.js', import.meta.url), 'utf8');
   assert.doesNotMatch(miniJS, /innerHTML/);
   assert.match(miniJS, /listen\('pet-account-reset'/);
+  assert.match(miniJS, /listen\('pet-preferences'/);
+  assert.match(miniJS, /pet_mini_update_3d_wardrobe/);
   assert.match(miniJS, /extractAgentPetScript/);
   assert.match(miniJS, /extractAgentPetDuet/);
   assert.match(miniJS, /pet_mini_play_script/);

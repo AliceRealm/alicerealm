@@ -427,14 +427,16 @@ body {
 }
 
 .pet-context-menu {
-  right: 8px;
-  width: 140px;
+  left: 8px;
+  right: auto;
+  width: 138px;
   z-index: 8;
 }
 
 .pet-context-submenu {
-  right: 152px;
-  width: 124px;
+  left: 150px;
+  right: auto;
+  width: 126px;
   z-index: 9;
 }
 
@@ -666,11 +668,10 @@ body {
 }
 
 #world3d { position:absolute; inset:0; width:100%; height:100%; border:0; background:transparent; }
-#move3d { position:absolute; top:4px; left:5px; z-index:4; border:0; border-radius:10px; color:#2b6763; background:#fff9; cursor:grab; opacity:0; font-size:11px; padding:4px; }
-.pet-stage:hover #move3d {opacity:1}
 :root[data-depth] .pet-visual, :root[data-depth] .pet-duet-canvas { display:none; }
 :root[data-depth] #pet-duet-stage { pointer-events:none; position:absolute; top:5px; height:238px; }
 :root[data-depth] #pet-duet-quick-reply {position:absolute; bottom:36px;}
 :root[data-depth] .pet-status {position:absolute; top:4px; right:6px; max-width:195px; z-index:3;}
 :root[data-depth] .pet-status:not(.visible){pointer-events:none; opacity:0;}
-.pet-context-menu {max-height:calc(100% - 24px); overflow:auto;}
+:root[data-depth] .pet-context-menu { z-index:8; }
+:root[data-depth] .pet-context-submenu { z-index:9; }

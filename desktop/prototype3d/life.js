@@ -111,6 +111,31 @@ export function life(world,perform) {
     const choices={active:['jump','run','ball','stretch'],quiet:['read','stretch','walk'],curious:['walk','stretch','jump','read']}[memory.personality];
     return choices[Math.floor(Math.random()*choices.length)];
   }
+  function setRoom(visible){
+    memory.room=Boolean(visible);
+    room();
+    perform('idle');
+  }
+  function setDesign(patch){
+    if(!patch||typeof patch!=='object')return memory.design;
+    const next={...memory.design};
+    for(const k of ['fur','hat','outfit','room','ears']){
+      if(patch[k]!==undefined)next[k]=k==='ears'?Number(patch[k]):patch[k];
+    }
+    try{apply(next);}catch{}
+    if(['curious','active','quiet'].includes(patch.personality)){
+      memory.personality=patch.personality;
+      $('personality').value=patch.personality;
+      save();
+    }
+    if(typeof patch.roomVisible==='boolean'&&patch.roomVisible!==memory.room){
+      setRoom(patch.roomVisible);
+    }
+    return memory.design;
+  }
+  function openWardrobe(){
+    $('closet').click();
+  }
   window.addEventListener('pagehide',save);
-  return {tick,reward,choose,memory};
+  return {tick,reward,choose,memory,setRoom,setDesign,openWardrobe};
 }

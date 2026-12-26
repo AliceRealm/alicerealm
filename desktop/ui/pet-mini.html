@@ -144,6 +144,58 @@
             <div id="set-pet-status" class="mini-set-status"></div>
           </div>
 
+          <div id="card-3d-wardrobe" class="mini-set-card" hidden>
+            <div class="mini-set-head">
+              <strong>3D 橘子猫装扮与小屋</strong>
+              <button id="open-3d-gallery-btn" type="button" class="mini-pill-btn">集市 / OBJ</button>
+            </div>
+            <div class="mini-preset-row">
+              <button type="button" class="mini-pill-btn" data-3d-preset="0">橘子</button>
+              <button type="button" class="mini-pill-btn" data-3d-preset="1">莓果</button>
+              <button type="button" class="mini-pill-btn" data-3d-preset="2">海盐</button>
+            </div>
+            <div class="mini-set-grid">
+              <label>毛色
+                <input id="set-3d-fur" type="color" value="#ffa04c" />
+              </label>
+              <label>耳朵大小
+                <input id="set-3d-ears" type="range" min="70" max="135" value="100" />
+              </label>
+              <label>头饰
+                <select id="set-3d-hat">
+                  <option value="none">不佩戴</option>
+                  <option value="berry">草莓帽</option>
+                  <option value="crown">金皇冠</option>
+                </select>
+              </label>
+              <label>衣服
+                <select id="set-3d-outfit">
+                  <option value="none">原装</option>
+                  <option value="ocean">海洋蓝</option>
+                  <option value="peach">蜜桃粉</option>
+                </select>
+              </label>
+              <label>小屋配色
+                <select id="set-3d-room-palette">
+                  <option value="mint">薄荷</option>
+                  <option value="blue">晴空</option>
+                  <option value="rose">蔷薇</option>
+                </select>
+              </label>
+              <label>性格
+                <select id="set-3d-personality">
+                  <option value="curious">好奇</option>
+                  <option value="active">活泼</option>
+                  <option value="quiet">安静</option>
+                </select>
+              </label>
+            </div>
+            <div class="mini-check-grid">
+              <label class="mini-check"><input id="set-3d-room" type="checkbox" /> 显示 3D 小屋</label>
+            </div>
+            <div id="set-3d-status" class="mini-set-status"></div>
+          </div>
+
           <div class="mini-set-card">
             <div class="mini-set-head">
               <strong>默认 Agent 与事件路由</strong>

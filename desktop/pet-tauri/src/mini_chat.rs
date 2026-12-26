@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
-    find_alicerealm_cli, hidden_command, launch_account_switch_flow, load_device_config,
-    load_pet_preferences,
+    emit_preferences_to_windows, find_alicerealm_cli, hidden_command, launch_account_switch_flow,
+    load_device_config, load_pet_preferences,
     pet_protocol::{
         mirror_duet_beats_for_receiver, sanitize_duet_script_value, sanitize_event_type,
         sanitize_motion_script_value, sanitize_pet_id,
@@ -17,6 +17,7 @@ use crate::{
 };
 
 const MINI_WIDTH: i32 = 368;
+const MINI_HEIGHT: i32 = 540;
 const MINI_GAP: i32 = 12;
 
 #[derive(Clone, Debug, Serialize)]
@@ -58,14 +59,32 @@ fn extract_default_host(val: &Value) -> String {
         .unwrap_or_else(|| "workbuddy".into())
 }
 
-fn compute_mini_position(pet_x: i32, pet_y: i32, pet_w: i32) -> (i32, i32) {
-    let x = if pet_x >= MINI_WIDTH + MINI_GAP + 10 {
-        pet_x - MINI_WIDTH - MINI_GAP
-    } else {
-        pet_x + pet_w + MINI_GAP
+fn compute_mini_position(
+    pet_x: i32,
+    pet_y: i32,
+    pet_w: i32,
+    mini_w: i32,
+    mini_h: i32,
+    gap: i32,
+    bounds: Option<(i32, i32, i32, i32)>,
+) -> (i32, i32) {
+    let (min_x, min_y, max_x, max_y) = match bounds {
+        Some((bx, by, bw, bh)) => (
+            bx + 8,
+            by + 8,
+            (bx + bw - mini_w - 8).max(bx + 8),
+            (by + bh - mini_h - 8).max(by + 8),
+        ),
+        None => (12, 24, i32::MAX / 2, i32::MAX / 2),
     };
-    let y = (pet_y - 120).max(24);
-    (x.max(12), y)
+    let prefer_left = pet_x - mini_w - gap;
+    let x = if prefer_left >= min_x {
+        prefer_left
+    } else {
+        pet_x + pet_w + gap
+    };
+    let y = pet_y - 120;
+    (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
 }
 
 fn run_cli_json(args: &[String]) -> Result<Value, String> {
@@ -97,7 +116,24 @@ pub fn open_mini_window(app: &AppHandle, tab: Option<&str>) -> Result<(), String
         .ok_or_else(|| "迷你对话窗口不可用".to_string())?;
     if let Some(pet) = app.get_webview_window("pet") {
         if let (Ok(pos), Ok(size)) = (pet.outer_position(), pet.outer_size()) {
-            let (x, y) = compute_mini_position(pos.x, pos.y, size.width as i32);
+            let scale = pet.scale_factor().unwrap_or(1.0);
+            let mini_w = (MINI_WIDTH as f64 * scale).round() as i32;
+            let mini_h = (MINI_HEIGHT as f64 * scale).round() as i32;
+            let gap = (MINI_GAP as f64 * scale).round() as i32;
+            let bounds = pet.current_monitor().ok().flatten().map(|m| {
+                let p = m.position();
+                let s = m.size();
+                (p.x, p.y, s.width as i32, s.height as i32)
+            });
+            let (x, y) = compute_mini_position(
+                pos.x,
+                pos.y,
+                size.width as i32,
+                mini_w,
+                mini_h,
+                gap,
+                bounds,
+            );
             let _ = mini.set_position(tauri::PhysicalPosition::new(x, y));
         }
     }
@@ -589,9 +625,7 @@ pub fn pet_mini_save_pet_settings(
     preferences.agent_idle_timeout_seconds = preferences.agent_idle_timeout_seconds.clamp(15, 600);
     save_pet_preferences(&preferences)?;
     sync_global_shortcuts(&app, preferences.global_shortcuts_enabled);
-    if let Some(pet) = app.get_webview_window("pet") {
-        let _ = pet.emit("pet-preferences", &preferences);
-    }
+    emit_preferences_to_windows(&app, &preferences);
     if let Some(v) = visible {
         let _ = set_pet_visibility_internal(&app, v);
     }
@@ -686,7 +720,7 @@ pub async fn pet_mini_save_platform_settings(
     .map_err(|err| format!("保存平台设置失败: {err}"))?
 }
 
-const ALLOWED_PRESET_ACTIONS: [&str; 24] = [
+const ALLOWED_PRESET_ACTIONS: [&str; 25] = [
     "pet",
     "spin",
     "jump",
@@ -696,6 +730,7 @@ const ALLOWED_PRESET_ACTIONS: [&str; 24] = [
     "stretch",
     "reset",
     "room",
+    "wardrobe",
     "read",
     "work",
     "chat",
@@ -712,6 +747,62 @@ const ALLOWED_PRESET_ACTIONS: [&str; 24] = [
     "duet_stop",
     "roam",
 ];
+
+fn sanitize_wardrobe_patch(patch: &Value) -> Result<Value, String> {
+    let obj = patch
+        .as_object()
+        .ok_or_else(|| "装扮参数必须是对象".to_string())?;
+    let mut clean = serde_json::Map::new();
+    if let Some(fur) = obj.get("fur").and_then(Value::as_str) {
+        let valid_hex = fur.len() == 7
+            && fur.starts_with('#')
+            && fur.bytes().skip(1).all(|b| b.is_ascii_hexdigit());
+        if !valid_hex {
+            return Err("毛色格式无效".into());
+        }
+        clean.insert("fur".into(), json!(fur));
+    }
+    if let Some(hat) = obj.get("hat").and_then(Value::as_str) {
+        if !matches!(hat, "none" | "berry" | "crown") {
+            return Err("不支持的头饰选项".into());
+        }
+        clean.insert("hat".into(), json!(hat));
+    }
+    if let Some(outfit) = obj.get("outfit").and_then(Value::as_str) {
+        if !matches!(outfit, "none" | "ocean" | "peach") {
+            return Err("不支持的服装选项".into());
+        }
+        clean.insert("outfit".into(), json!(outfit));
+    }
+    if let Some(room) = obj.get("room").and_then(Value::as_str) {
+        if !matches!(room, "mint" | "blue" | "rose") {
+            return Err("不支持的小屋配色".into());
+        }
+        clean.insert("room".into(), json!(room));
+    }
+    if let Some(ears) = obj.get("ears").and_then(Value::as_i64) {
+        clean.insert("ears".into(), json!(ears.clamp(70, 135)));
+    }
+    if let Some(personality) = obj.get("personality").and_then(Value::as_str) {
+        if !matches!(personality, "curious" | "active" | "quiet") {
+            return Err("不支持的性格选项".into());
+        }
+        clean.insert("personality".into(), json!(personality));
+    }
+    if let Some(room_visible) = obj.get("roomVisible").and_then(Value::as_bool) {
+        clean.insert("roomVisible".into(), json!(room_visible));
+    }
+    Ok(Value::Object(clean))
+}
+
+#[tauri::command]
+pub fn pet_mini_update_3d_wardrobe(app: AppHandle, patch: Value) -> Result<(), String> {
+    let clean = sanitize_wardrobe_patch(&patch)?;
+    if let Some(pet) = app.get_webview_window("pet") {
+        let _ = pet.emit("pet-3d-wardrobe", &clean);
+    }
+    Ok(())
+}
 
 fn is_valid_preset_action(action: &str) -> bool {
     ALLOWED_PRESET_ACTIONS.contains(&action.trim())
@@ -772,8 +863,36 @@ mod tests {
 
     #[test]
     fn computes_mini_position_beside_pet() {
-        assert_eq!(compute_mini_position(900, 500, 284), (520, 380));
-        assert_eq!(compute_mini_position(100, 80, 284), (396, 24));
+        assert_eq!(
+            compute_mini_position(900, 500, 284, 368, 540, 12, Some((0, 0, 1920, 1080))),
+            (520, 380)
+        );
+        assert_eq!(
+            compute_mini_position(100, 80, 284, 368, 540, 12, Some((0, 0, 1920, 1080))),
+            (396, 8)
+        );
+        assert_eq!(
+            compute_mini_position(100, 900, 284, 368, 540, 12, Some((0, 0, 1920, 1080))),
+            (396, 532)
+        );
+    }
+
+    #[test]
+    fn sanitizes_wardrobe_patch_strictly() {
+        let ok = sanitize_wardrobe_patch(&json!({
+            "fur": "#ffa04c",
+            "hat": "berry",
+            "outfit": "ocean",
+            "room": "blue",
+            "ears": 200,
+            "personality": "active",
+            "roomVisible": true
+        }))
+        .unwrap();
+        assert_eq!(ok["ears"], 135);
+        assert_eq!(ok["roomVisible"], true);
+        assert!(sanitize_wardrobe_patch(&json!({ "fur": "not-a-color" })).is_err());
+        assert!(sanitize_wardrobe_patch(&json!({ "hat": "laser" })).is_err());
     }
 
     #[test]

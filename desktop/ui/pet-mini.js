@@ -348,6 +348,7 @@ async function loadMiniSettings() {
     document.querySelector('#set-shortcuts').checked = Boolean(currentPetPrefs.globalShortcutsEnabled);
     document.querySelector('#set-passthrough').checked = Boolean(snap?.passthrough);
     document.querySelector('#set-visible').checked = snap?.visible !== false;
+    load3dWardrobeControls();
 
     const r = snap?.routes || {};
     currentRoutes = {
@@ -380,6 +381,99 @@ async function loadMiniSettings() {
 
 document.querySelector('#set-pet-speed').addEventListener('input', (event) => {
   document.querySelector('#set-pet-speed-label').textContent = `${Number(event.target.value).toFixed(1)}x`;
+});
+
+const WARDROBE_STORAGE_KEY = 'alice.pet3d.v1';
+const WARDROBE_PRESETS = [
+  { fur: '#ffa04c', hat: 'none', outfit: 'none', room: 'mint', ears: 100 },
+  { fur: '#ffb999', hat: 'berry', outfit: 'peach', room: 'rose', ears: 82 },
+  { fur: '#a4c8ef', hat: 'crown', outfit: 'ocean', room: 'blue', ears: 117 },
+];
+
+function readWardrobeState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(WARDROBE_STORAGE_KEY) || 'null');
+    if (saved && saved.design) return saved;
+  } catch {
+    /* Ignore invalid local storage state. */
+  }
+  return { design: { ...WARDROBE_PRESETS[0] }, personality: 'curious', room: false };
+}
+
+function syncWardrobeCardVisibility() {
+  const card = document.querySelector('#card-3d-wardrobe');
+  if (card) card.hidden = !document.querySelector('#set-pet3d').checked;
+}
+
+function load3dWardrobeControls() {
+  const state = readWardrobeState();
+  const d = state.design || WARDROBE_PRESETS[0];
+  document.querySelector('#set-3d-fur').value = /^#[0-9a-f]{6}$/i.test(d.fur || '') ? d.fur : '#ffa04c';
+  document.querySelector('#set-3d-ears').value = String(Math.max(70, Math.min(135, Number(d.ears) || 100)));
+  document.querySelector('#set-3d-hat').value = ['none', 'berry', 'crown'].includes(d.hat) ? d.hat : 'none';
+  document.querySelector('#set-3d-outfit').value = ['none', 'ocean', 'peach'].includes(d.outfit) ? d.outfit : 'none';
+  document.querySelector('#set-3d-room-palette').value = ['mint', 'blue', 'rose'].includes(d.room) ? d.room : 'mint';
+  document.querySelector('#set-3d-personality').value = ['curious', 'active', 'quiet'].includes(state.personality) ? state.personality : 'curious';
+  document.querySelector('#set-3d-room').checked = Boolean(state.room);
+  syncWardrobeCardVisibility();
+}
+
+async function apply3dWardrobePatch(patch, statusText = '已实时同步到 3D 橘子猫') {
+  const state = readWardrobeState();
+  const nextDesign = { ...WARDROBE_PRESETS[0], ...(state.design || {}) };
+  for (const key of ['fur', 'hat', 'outfit', 'room', 'ears']) {
+    if (patch[key] !== undefined) nextDesign[key] = patch[key];
+  }
+  const nextState = {
+    ...state,
+    design: nextDesign,
+    personality: patch.personality ?? state.personality ?? 'curious',
+    room: patch.roomVisible ?? state.room ?? false,
+  };
+  try {
+    localStorage.setItem(WARDROBE_STORAGE_KEY, JSON.stringify(nextState));
+  } catch {
+    /* Fallback to live IPC only. */
+  }
+  try {
+    await invoke('pet_mini_update_3d_wardrobe', { patch });
+    setSettingStatus('#set-3d-status', statusText);
+  } catch (error) {
+    setSettingStatus('#set-3d-status', String(error || '同步 3D 装扮失败'), true);
+  }
+}
+
+document.querySelector('#set-pet3d').addEventListener('change', syncWardrobeCardVisibility);
+
+for (const btn of document.querySelectorAll('[data-3d-preset]')) {
+  btn.addEventListener('click', () => {
+    const preset = WARDROBE_PRESETS[Number(btn.dataset['3dPreset'])];
+    if (!preset) return;
+    document.querySelector('#set-3d-fur').value = preset.fur;
+    document.querySelector('#set-3d-ears').value = String(preset.ears);
+    document.querySelector('#set-3d-hat').value = preset.hat;
+    document.querySelector('#set-3d-outfit').value = preset.outfit;
+    document.querySelector('#set-3d-room-palette').value = preset.room;
+    apply3dWardrobePatch(preset, `已套用预设：${btn.textContent.trim()}`);
+  });
+}
+
+document.querySelector('#set-3d-fur').addEventListener('input', (e) => apply3dWardrobePatch({ fur: e.target.value }));
+document.querySelector('#set-3d-ears').addEventListener('input', (e) => apply3dWardrobePatch({ ears: Number(e.target.value) }));
+document.querySelector('#set-3d-hat').addEventListener('change', (e) => apply3dWardrobePatch({ hat: e.target.value }));
+document.querySelector('#set-3d-outfit').addEventListener('change', (e) => apply3dWardrobePatch({ outfit: e.target.value }));
+document.querySelector('#set-3d-room-palette').addEventListener('change', (e) => apply3dWardrobePatch({ room: e.target.value }));
+document.querySelector('#set-3d-personality').addEventListener('change', (e) => apply3dWardrobePatch({ personality: e.target.value }));
+document.querySelector('#set-3d-room').addEventListener('change', (e) => {
+  apply3dWardrobePatch({ roomVisible: Boolean(e.target.checked) }, e.target.checked ? '已显示 3D 小屋' : '已收起 3D 小屋');
+});
+document.querySelector('#open-3d-gallery-btn').addEventListener('click', async () => {
+  try {
+    await invoke('pet_mini_trigger_action', { action: 'wardrobe' });
+    setSettingStatus('#set-3d-status', '已在 3D 窗口打开集市与 OBJ 导入面板');
+  } catch (error) {
+    setSettingStatus('#set-3d-status', String(error || '打开失败'), true);
+  }
 });
 
 document.querySelector('#set-roam').addEventListener('change', async (event) => {
@@ -572,6 +666,22 @@ await Promise.all([
   }),
   listen('pet-connection', (event) => {
     updateConnState(event.payload?.state, event.payload?.message);
+  }),
+  listen('pet-preferences', (event) => {
+    if (!event.payload) return;
+    currentPetPrefs = event.payload;
+    document.querySelector('#set-pet-id').value = currentPetPrefs.petId || 'alice-orbit';
+    document.querySelector('#set-pet3d').checked = Boolean(currentPetPrefs.pet3d);
+    document.querySelector('#set-pet-size').value = currentPetPrefs.size || 'medium';
+    document.querySelector('#set-pet-motion').value = currentPetPrefs.motion || 'full';
+    const speed = Number(currentPetPrefs.animationSpeed || 1.0);
+    document.querySelector('#set-pet-speed').value = String(speed.toFixed(1));
+    document.querySelector('#set-pet-speed-label').textContent = `${speed.toFixed(1)}x`;
+    document.querySelector('#set-agent-link').checked = currentPetPrefs.agentLinkEnabled !== false;
+    document.querySelector('#set-completion-alerts').checked = currentPetPrefs.agentCompletionAlerts !== false;
+    document.querySelector('#set-dnd').checked = Boolean(currentPetPrefs.agentDoNotDisturb);
+    document.querySelector('#set-shortcuts').checked = Boolean(currentPetPrefs.globalShortcutsEnabled);
+    syncWardrobeCardVisibility();
   }),
   listen('pet-account-reset', async () => {
     resetAgentChat();
