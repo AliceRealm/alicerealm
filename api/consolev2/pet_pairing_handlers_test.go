@@ -129,3 +129,62 @@ func TestAgentTokenCreatePetDevice(t *testing.T) {
 		t.Fatalf("expected onboarding gate rejection, got %d", status)
 	}
 }
+
+func TestPetDeviceGetPreferences(t *testing.T) {
+	db := discoveryHandlerTestDB(t)
+	if err := db.Exec(`CREATE TABLE pet_preferences (
+		agent_id INTEGER PRIMARY KEY,
+		allow_friend_interactions INTEGER NOT NULL DEFAULT 1,
+		allow_agent_messages INTEGER NOT NULL DEFAULT 1,
+		do_not_disturb INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(db, &fixedIDGenerator{}, &config.Config{
+		ConsoleV2BootstrapSecret: "test-secret",
+		ConsoleV2OTPPepper:       "test-otp-pepper",
+		ConsoleV2PublicURL:       "https://console.example.test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.New()
+	svc.Register(h)
+
+	// Invalid device token rejected with 401.
+	status, _, _ := performJSON(t, h, http.MethodGet, "/api/v2/pet/preferences", nil, ut.Header{Key: "Authorization", Value: "Bearer arpd_invalid"})
+	if status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for invalid pet device token, got %d", status)
+	}
+
+	// Create a valid device token via the agent pairing endpoint.
+	status, payload, _ := performJSON(t, h, http.MethodPost, "/api/v2/agent/pet/devices", map[string]string{
+		"device_name": "Standalone pet prefs",
+		"platform":    "windows",
+	}, ut.Header{Key: "Authorization", Value: "Bearer efv2a_discovery"})
+	if status != http.StatusCreated {
+		t.Fatalf("create device status=%d payload=%#v", status, payload)
+	}
+	token, _ := responseData(t, payload)["device_token"].(string)
+
+	// Update preferences row directly to verify non-default values are returned.
+	if err := db.Exec(`INSERT INTO pet_preferences (agent_id, allow_friend_interactions, allow_agent_messages, do_not_disturb, updated_at) VALUES (42, 1, 0, 1, 123456)`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	status, payload, _ = performJSON(t, h, http.MethodGet, "/api/v2/pet/preferences", nil, ut.Header{Key: "Authorization", Value: "Bearer " + token})
+	if status != http.StatusOK {
+		t.Fatalf("get pet preferences status=%d payload=%#v", status, payload)
+	}
+	prefs := responseData(t, payload)
+	if prefs["do_not_disturb"] != true {
+		t.Fatalf("expected do_not_disturb=true, got %#v", prefs)
+	}
+	if prefs["allow_agent_messages"] != false {
+		t.Fatalf("expected allow_agent_messages=false, got %#v", prefs)
+	}
+	if prefs["allow_friend_interactions"] != true {
+		t.Fatalf("expected allow_friend_interactions=true, got %#v", prefs)
+	}
+}

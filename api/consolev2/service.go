@@ -405,6 +405,7 @@ func (s *Service) Register(h *server.Hertz) {
 	h.POST("/api/v2/pet/interactions", s.petDeviceAuth(), s.createPetInteraction)
 	h.GET("/api/v2/pet/interactions", s.petDeviceAuth(), s.listPetInteractions)
 	h.POST("/api/v2/pet/interactions/:interaction_id/ack", s.petDeviceAuth(), s.acknowledgePetInteraction)
+	h.GET("/api/v2/pet/preferences", s.petDeviceAuth(), s.getPetPreferences)
 	// Desktop uses the same owner-approved device credential as the existing
 	// pet and message streams, but exposes a separate, versioned API contract.
 	h.GET("/api/v2/desktop/capabilities", s.desktopDeviceAuth(), s.getDesktopCapabilities)

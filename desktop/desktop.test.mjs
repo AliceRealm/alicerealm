@@ -1067,3 +1067,11 @@ test('standalone pet-tauri crate stays isolated to the pet window and pet bundle
   assert.match(vitePet, /ui\/pet\.html/);
   assert.doesNotMatch(vitePet, /main\.html|settings\.html/);
 });
+
+test('pet UI resets transient state cleanly on account switch', () => {
+  assert.match(petJS, /listen\('pet-account-reset'/);
+  assert.match(petJS, /duetStage\.exitDuet\(\)/);
+  assert.match(petJS, /pendingOutgoingAction = null/);
+  assert.match(petJS, /pendingDuetInteraction = null/);
+  assert.match(petJS, /refreshPreferences\(\)/);
+});

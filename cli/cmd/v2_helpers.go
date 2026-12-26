@@ -207,6 +207,7 @@ func ensureV2CredentialsUnlockedWithGuardForToken(serverName, endpoint string, f
 		if err := profilestate.Delete(config.HomeDir(), serverName, oldAgentID); err != nil {
 			return nil, fmt.Errorf("clear previous Agent profile state: %w", err)
 		}
+		syncStandalonePetAfterIdentityChange(serverName, endpoint, oldAgentID, credentials)
 	}
 	return credentials, nil
 }

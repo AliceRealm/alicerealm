@@ -295,6 +295,19 @@ const unlisten = await Promise.all([
     }
   }),
   listen('pet-preferences', (event) => refreshPreferences(event.payload)),
+  listen('pet-account-reset', (event) => {
+    closeContextMenu();
+    if (duetStage.active) duetStage.exitDuet();
+    confirmation.hidden = true;
+    if (duetQuickReply) duetQuickReply.hidden = true;
+    pendingOutgoingAction = null;
+    pendingDuetInteraction = null;
+    currentHostLabel = event.payload?.agentName?.trim() || 'Alice';
+    machine.setAgentSnapshot({ enabled: false });
+    status.textContent = '';
+    status.classList.remove('visible');
+    refreshPreferences().catch(() => {});
+  }),
   listen('pet-agent-status', (event) => {
     try {
       const snap = event.payload;

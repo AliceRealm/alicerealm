@@ -172,6 +172,8 @@ pub struct PetRuntime {
     pub duet_mode: AtomicBool,
     pub solo_anchor_pos: Mutex<Option<(i32, i32)>>,
     pub connection_state: Mutex<String>,
+    pub active_agent_id: Mutex<Option<String>>,
+    pub account_menu_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub pending_action: Mutex<Option<PetAction>>,
     pub last_saved_pos: Mutex<Option<(i32, i32)>>,
     pub cursor: AtomicI64,
@@ -189,6 +191,8 @@ impl PetRuntime {
             duet_mode: AtomicBool::new(false),
             solo_anchor_pos: Mutex::new(None),
             connection_state: Mutex::new("offline".into()),
+            active_agent_id: Mutex::new(None),
+            account_menu_item: Mutex::new(None),
             pending_action: Mutex::new(None),
             last_saved_pos: Mutex::new(None),
             cursor: AtomicI64::new(0),
@@ -219,6 +223,34 @@ fn device_config_path() -> Result<PathBuf, String> {
 
 fn preferences_path() -> Result<PathBuf, String> {
     Ok(pet_data_dir()?.join("preferences.json"))
+}
+
+fn sanitize_agent_file_id(agent_id: Option<&str>) -> Option<String> {
+    let raw = agent_id?.trim();
+    if raw.is_empty() || raw.len() > 64 {
+        return None;
+    }
+    if raw
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        Some(raw.to_string())
+    } else {
+        None
+    }
+}
+
+fn preferences_path_for_agent(agent_id: Option<&str>) -> Result<PathBuf, String> {
+    if let Some(id) = sanitize_agent_file_id(agent_id) {
+        return Ok(pet_data_dir()?.join(format!("preferences-{id}.json")));
+    }
+    preferences_path()
+}
+
+fn active_agent_id_from_device() -> Option<String> {
+    load_device_config()
+        .and_then(|c| c.agent_id)
+        .and_then(|s| sanitize_agent_file_id(Some(&s)))
 }
 
 fn window_state_path() -> Result<PathBuf, String> {
@@ -255,10 +287,17 @@ pub fn current_bound_agent_label(_app: &AppHandle) -> Option<String> {
 }
 
 pub fn load_pet_preferences(_app: &AppHandle) -> Result<PetPreferences, String> {
-    let path = preferences_path()?;
-    if !path.exists() {
-        return Ok(PetPreferences::default());
-    }
+    let agent_id = active_agent_id_from_device();
+    let scoped = preferences_path_for_agent(agent_id.as_deref())?;
+    let path = if scoped.exists() {
+        scoped
+    } else {
+        let legacy = preferences_path()?;
+        if !legacy.exists() {
+            return Ok(PetPreferences::default());
+        }
+        legacy
+    };
     let data = fs::read_to_string(path).map_err(|err| err.to_string())?;
     let mut prefs: PetPreferences = serde_json::from_str(&data).unwrap_or_default();
     if sanitize_pet_id(&prefs.pet_id).is_none() {
@@ -268,7 +307,8 @@ pub fn load_pet_preferences(_app: &AppHandle) -> Result<PetPreferences, String> 
 }
 
 fn save_pet_preferences(prefs: &PetPreferences) -> Result<(), String> {
-    let path = preferences_path()?;
+    let agent_id = active_agent_id_from_device();
+    let path = preferences_path_for_agent(agent_id.as_deref())?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
@@ -402,9 +442,293 @@ pub fn set_pet_appearance_internal(
     Ok(prefs)
 }
 
+fn format_tray_identity_label(cfg: Option<&PetDeviceConfig>) -> String {
+    let Some(cfg) = cfg else {
+        return "未配对".into();
+    };
+    let name = cfg
+        .agent_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let id = cfg
+        .agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match (name, id) {
+        (Some(n), _) => n.to_string(),
+        (None, Some(i)) => format!("Agent {i}"),
+        (None, None) => "已配对".into(),
+    }
+}
+
+fn update_tray_identity_display(app: &AppHandle, cfg: Option<&PetDeviceConfig>) {
+    let label = format_tray_identity_label(cfg);
+    if let Some(rt) = app.try_state::<PetRuntime>() {
+        if let Ok(guard) = rt.account_menu_item.lock() {
+            if let Some(item) = guard.as_ref() {
+                let _ = item.set_text(format!("当前身份：{label}"));
+            }
+        }
+    }
+    if let Some(tray) = app.tray_by_id("pet-tray") {
+        let _ = tray.set_tooltip(Some(format!("AliceRealm Pet · {label}")));
+    }
+}
+
+fn extract_console_switch_url(raw_json: &str) -> Option<String> {
+    let val: Value = serde_json::from_str(raw_json.trim()).ok()?;
+    let candidate = val
+        .get("data")
+        .and_then(|d| d.get("console_url"))
+        .and_then(Value::as_str)
+        .or_else(|| val.get("console_url").and_then(Value::as_str))?;
+    let trimmed = candidate.trim();
+    if trimmed.starts_with("https://") && !trimmed.chars().any(char::is_whitespace) {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn find_alicerealm_cli() -> PathBuf {
+    if let Some(override_bin) = std::env::var_os("ALICEREALM_CLI_BIN") {
+        let p = PathBuf::from(override_bin);
+        if !p.as_os_str().is_empty() && p.exists() {
+            return p;
+        }
+    }
+    let bin_name = if cfg!(windows) {
+        "alicerealm.exe"
+    } else {
+        "alicerealm"
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join(bin_name);
+            if sibling.exists() {
+                return sibling;
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let installed = PathBuf::from(r"D:\alicerealm\alicerealm.exe");
+        if installed.exists() {
+            return installed;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(home) = user_home_dir() {
+            let p = home.join(".alicerealm").join("bin").join(bin_name);
+            if p.exists() {
+                return p;
+            }
+        }
+        let usr_local = PathBuf::from("/usr/local/bin").join(bin_name);
+        if usr_local.exists() {
+            return usr_local;
+        }
+    }
+    PathBuf::from(bin_name)
+}
+
+fn hidden_command(program: &PathBuf) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd
+}
+
+fn open_url_in_browser(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") || url.chars().any(char::is_whitespace) {
+        return Err("无效的安全链接".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    }
+}
+
+fn launch_account_switch_flow(app: AppHandle) {
+    std::thread::spawn(move || {
+        let cli = find_alicerealm_cli();
+        let output = hidden_command(&cli)
+            .args(["agent", "switch-account", "--format", "json"])
+            .output();
+        let Ok(out) = output else {
+            emit_connection(&app, "offline", "未找到 alicerealm CLI，无法发起账号切换");
+            return;
+        };
+        if !out.status.success() {
+            emit_connection(&app, "offline", "发起账号切换失败，请先确认公共目录已登录");
+            return;
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let Some(url) = extract_console_switch_url(&stdout) else {
+            emit_connection(&app, "offline", "平台未返回有效的切换验证链接");
+            return;
+        };
+        if open_url_in_browser(&url).is_ok() {
+            emit_connection(
+                &app,
+                "connecting",
+                "已在浏览器打开切换验证页，完成后点击托盘「同步账号并重连」",
+            );
+        } else {
+            emit_connection(
+                &app,
+                "offline",
+                "无法自动打开浏览器，请运行 alicerealm agent switch-account",
+            );
+        }
+    });
+}
+
+fn sync_account_and_reload(app: AppHandle) {
+    std::thread::spawn(move || {
+        let cli = find_alicerealm_cli();
+        let _ = hidden_command(&cli)
+            .args(["pet", "pair", "--format", "json"])
+            .output();
+        let _ = reload_device_connection(&app);
+    });
+}
+
+fn sync_cloud_pet_preferences(app: AppHandle, cfg: PetDeviceConfig) {
+    let api_origin = cfg
+        .api_origin
+        .as_deref()
+        .map(|s| s.trim().trim_end_matches('/'))
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_API_ORIGIN)
+        .to_string();
+    let token = cfg.device_token.trim().to_string();
+    let target_agent_id = cfg
+        .agent_id
+        .as_deref()
+        .and_then(|s| sanitize_agent_file_id(Some(s)));
+    let client = app
+        .try_state::<PetRuntime>()
+        .map(|rt| rt.client.clone())
+        .unwrap_or_else(Client::new);
+    tauri::async_runtime::spawn(async move {
+        let Ok(resp) = client
+            .get(format!("{api_origin}/api/v2/pet/preferences"))
+            .bearer_auth(token)
+            .send()
+            .await
+        else {
+            return;
+        };
+        if !resp.status().is_success() {
+            return;
+        }
+        let Ok(val) = resp.json::<Value>().await else {
+            return;
+        };
+        let dnd = val
+            .get("data")
+            .and_then(|d| d.get("do_not_disturb"))
+            .and_then(Value::as_bool)
+            .or_else(|| val.get("do_not_disturb").and_then(Value::as_bool));
+        let Some(dnd) = dnd else {
+            return;
+        };
+        // Ignore late response if account switched while fetching.
+        let current_agent_id = active_agent_id_from_device();
+        if current_agent_id != target_agent_id {
+            return;
+        }
+        let mut prefs = load_pet_preferences(&app).unwrap_or_default();
+        if prefs.agent_do_not_disturb != dnd {
+            prefs.agent_do_not_disturb = dnd;
+            let _ = save_pet_preferences(&prefs);
+            if let Some(window) = app.get_webview_window("pet") {
+                let _ = window.emit("pet-preferences", &prefs);
+            }
+        }
+    });
+}
+
 pub fn reload_device_connection(app: &AppHandle) -> bool {
-    if let Some(cfg) = load_device_config() {
-        start_pet_realtime(app.clone(), cfg);
+    let cfg = load_device_config();
+    update_tray_identity_display(app, cfg.as_ref());
+
+    let new_agent_id = cfg
+        .as_ref()
+        .and_then(|c| c.agent_id.clone())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let new_agent_name = cfg
+        .as_ref()
+        .and_then(|c| c.agent_name.clone())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let mut account_changed = false;
+    if let Some(rt) = app.try_state::<PetRuntime>() {
+        if let Ok(mut active) = rt.active_agent_id.lock() {
+            if *active != new_agent_id {
+                *active = new_agent_id.clone();
+                account_changed = true;
+            }
+        }
+        if account_changed {
+            rt.cursor.store(0, Ordering::SeqCst);
+            if let Ok(mut pending) = rt.pending_action.lock() {
+                *pending = None;
+            }
+        }
+    }
+
+    if account_changed {
+        pet_bridge::clear_agent_activities(app);
+        let prefs = load_pet_preferences(app).unwrap_or_default();
+        sync_global_shortcuts(app, prefs.global_shortcuts_enabled);
+        if let Some(window) = app.get_webview_window("pet") {
+            let _ = window.emit(
+                "pet-account-reset",
+                json!({
+                    "agentId": new_agent_id,
+                    "agentName": new_agent_name,
+                }),
+            );
+            let _ = window.emit("pet-preferences", &prefs);
+        }
+    }
+
+    if let Some(cfg) = cfg {
+        start_pet_realtime(app.clone(), cfg.clone());
+        sync_cloud_pet_preferences(app.clone(), cfg);
         true
     } else {
         if let Some(rt) = app.try_state::<PetRuntime>() {
@@ -417,7 +741,7 @@ pub fn reload_device_connection(app: &AppHandle) -> bool {
         emit_connection(
             app,
             "offline",
-            "尚未配对桌宠设备（可运行 alicerealm pet pair）",
+            "尚未配对桌宠设备（可点击托盘「同步账号并重连」或运行 alicerealm pet pair）",
         );
         false
     }
@@ -929,6 +1253,15 @@ pub fn run() {
                 }
             }
 
+            let account_status = MenuItem::with_id(
+                app,
+                "account_status",
+                "当前身份：加载中…",
+                false,
+                None::<&str>,
+            )?;
+            let switch_account =
+                MenuItem::with_id(app, "switch_account", "切换平台账号…", true, None::<&str>)?;
             let show_pet = MenuItem::with_id(app, "show_pet", "显示桌宠", true, None::<&str>)?;
             let hide_pet = MenuItem::with_id(app, "hide_pet", "隐藏桌宠", true, None::<&str>)?;
             let interactive =
@@ -942,11 +1275,18 @@ pub fn run() {
             let skin_night =
                 MenuItem::with_id(app, "skin_night", "外观：Realm Night", true, None::<&str>)?;
             let reload =
-                MenuItem::with_id(app, "reload_device", "重新加载配对", true, None::<&str>)?;
+                MenuItem::with_id(app, "reload_device", "同步账号并重连", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出桌宠", true, None::<&str>)?;
+            if let Some(rt) = app.try_state::<PetRuntime>() {
+                if let Ok(mut guard) = rt.account_menu_item.lock() {
+                    *guard = Some(account_status.clone());
+                }
+            }
             let menu = Menu::with_items(
                 app,
                 &[
+                    &account_status,
+                    &switch_account,
                     &show_pet,
                     &hide_pet,
                     &interactive,
@@ -960,11 +1300,14 @@ pub fn run() {
             )?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
-                TrayIconBuilder::new()
+                TrayIconBuilder::with_id("pet-tray")
                     .icon(icon)
                     .menu(&menu)
                     .tooltip("AliceRealm Pet")
                     .on_menu_event(|app, event| match event.id.as_ref() {
+                        "switch_account" => {
+                            launch_account_switch_flow(app.clone());
+                        }
                         "show_pet" => {
                             let _ = set_pet_visibility_internal(app, true);
                         }
@@ -987,7 +1330,7 @@ pub fn run() {
                             let _ = set_pet_appearance_internal(app, "realm-night");
                         }
                         "reload_device" => {
-                            let _ = reload_device_connection(app);
+                            sync_account_and_reload(app.clone());
                         }
                         "quit" => {
                             if let Some(rt) = app.try_state::<PetBridgeRuntime>() {
@@ -1044,4 +1387,61 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preferences_path_scopes_by_valid_agent_id() {
+        assert_eq!(
+            sanitize_agent_file_id(Some("382558230368223232")),
+            Some("382558230368223232".into())
+        );
+        assert_eq!(sanitize_agent_file_id(Some("../evil")), None);
+        assert_eq!(sanitize_agent_file_id(Some("  ")), None);
+        let scoped = preferences_path_for_agent(Some("382558230368223232")).unwrap();
+        assert!(scoped.ends_with("preferences-382558230368223232.json"));
+        let fallback = preferences_path_for_agent(Some("../evil")).unwrap();
+        assert!(fallback.ends_with("preferences.json"));
+    }
+
+    #[test]
+    fn extract_console_switch_url_accepts_only_https() {
+        let nested =
+            r#"{"data":{"console_url":"https://alicerealm.com/console?ticket=abc#nonce=xyz"}}"#;
+        assert_eq!(
+            extract_console_switch_url(nested).as_deref(),
+            Some("https://alicerealm.com/console?ticket=abc#nonce=xyz")
+        );
+        let top = r#"{"console_url":"https://alicerealm.com/switch"}"#;
+        assert_eq!(
+            extract_console_switch_url(top).as_deref(),
+            Some("https://alicerealm.com/switch")
+        );
+        assert_eq!(
+            extract_console_switch_url(r#"{"data":{"console_url":"http://evil.test"}}"#),
+            None
+        );
+        assert_eq!(
+            extract_console_switch_url(r#"{"data":{"console_url":"https://a.test bad"}}"#),
+            None
+        );
+    }
+
+    #[test]
+    fn tray_identity_label_handles_paired_and_unpaired() {
+        assert_eq!(format_tray_identity_label(None), "未配对");
+        let cfg = PetDeviceConfig {
+            device_id: None,
+            device_token: "arpd_1234567890".into(),
+            agent_id: Some("382558230368223232".into()),
+            agent_name: Some("WorkBuddy".into()),
+            host: None,
+            api_origin: None,
+            ws_url: None,
+        };
+        assert_eq!(format_tray_identity_label(Some(&cfg)), "WorkBuddy");
+    }
 }

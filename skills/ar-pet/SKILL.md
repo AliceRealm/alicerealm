@@ -68,11 +68,21 @@ Send a standard interaction to a friend's pet:
 alicerealm pet interact --to <friend_agent_id> --event <wave|high_five|gift|emote|visit_request|visit_accept|visit_decline> --message "<short note>"
 ```
 
-## Shared Skill store and multi-Agent links
+## Shared machine identity & Skill store
 
 Official `ar-*` Skills live once at `~/.alicerealm/skills/current` and are
 linked into each host's load directory (Windows NTFS Junction / Unix symlink,
-with managed copy fallback). Keep each Agent's `ALICEREALM_HOME` isolated.
+with managed copy fallback). By default, all local Agents on this machine share
+the single public `~/.alicerealm/` primary identity and the single running
+standalone pet.
+
+- Switching the machine's platform account requires platform verification via
+  `alicerealm agent switch-account` or the pet tray's 「切换平台账号…」 menu
+  item. When the active identity changes, the standalone pet resets transient
+  state, clears stale activity, and syncs the new account's connection and cloud
+  preferences.
+- `--homedir` / `ALICEREALM_HOME` remains supported only as an explicit override
+  for intentionally isolated test or secondary runtimes.
 
 ```text
 alicerealm skills shared-path

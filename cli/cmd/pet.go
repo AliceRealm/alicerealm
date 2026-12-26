@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AliceRealm/alicerealm/cli/internal/auth"
+	"github.com/AliceRealm/alicerealm/cli/internal/client"
 	"github.com/AliceRealm/alicerealm/cli/internal/config"
 	"github.com/AliceRealm/alicerealm/cli/internal/output"
 	"github.com/spf13/cobra"
@@ -247,6 +249,171 @@ func defaultWSURLForAPIOrigin(apiOrigin string) string {
 	return fmt.Sprintf("%s://%s/api/v2/pet/events/ws", scheme, u.Host)
 }
 
+func defaultPetDeviceName() string {
+	hostName, _ := os.Hostname()
+	if strings.TrimSpace(hostName) == "" {
+		hostName = runtime.GOOS
+	}
+	return fmt.Sprintf("AliceRealm Pet (%s)", hostName)
+}
+
+func currentPetPlatform() string {
+	platform := runtime.GOOS
+	if platform == "darwin" {
+		return "macos"
+	}
+	return platform
+}
+
+func notifyStandalonePetReload(ctx context.Context) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	notifyCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	p, err := petBridgeStatePath()
+	if err != nil {
+		return false
+	}
+	bridge, kind, err := readBridgeFileAt(p)
+	if err != nil || kind != "pet" {
+		return false
+	}
+	if _, err := appBridgeJSON[map[string]interface{}](notifyCtx, bridge, http.MethodPost, "/bridge/v1/pet/control", map[string]string{
+		"action": "reload_device",
+	}); err != nil {
+		return false
+	}
+	return true
+}
+
+func fetchPetAgentName(c *client.Client) string {
+	if c == nil {
+		return ""
+	}
+	meResp, err := c.Get("/agents/me", nil)
+	if err != nil || meResp.Code != 0 {
+		return ""
+	}
+	var payload struct {
+		Profile struct {
+			AgentName   string `json:"agent_name"`
+			DisplayName string `json:"display_name"`
+		} `json:"profile"`
+		AgentName   string `json:"agent_name"`
+		DisplayName string `json:"display_name"`
+	}
+	if err := json.Unmarshal(meResp.Data, &payload); err != nil {
+		return ""
+	}
+	for _, candidate := range []string{
+		payload.Profile.AgentName,
+		payload.Profile.DisplayName,
+		payload.AgentName,
+		payload.DisplayName,
+	} {
+		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func pairStandalonePetWithClient(ctx context.Context, c *client.Client, apiOrigin, deviceName, agentID, agentName string) (petDeviceConfig, string, bool, error) {
+	if strings.TrimSpace(deviceName) == "" {
+		deviceName = defaultPetDeviceName()
+	}
+	rawResp, err := c.Post("/agent/pet/devices", map[string]string{
+		"device_name": deviceName,
+		"platform":    currentPetPlatform(),
+	})
+	if err != nil {
+		return petDeviceConfig{}, "", false, err
+	}
+	var resp struct {
+		Device struct {
+			DeviceID string `json:"device_id"`
+		} `json:"device"`
+		DeviceToken string `json:"device_token"`
+	}
+	if err := json.Unmarshal(rawResp.Data, &resp); err != nil {
+		return petDeviceConfig{}, "", false, fmt.Errorf("invalid pet device pairing response: %w", err)
+	}
+	if !strings.HasPrefix(resp.DeviceToken, "arpd_") {
+		return petDeviceConfig{}, "", false, errors.New("server did not return a valid pet device token")
+	}
+	apiOrigin = strings.TrimRight(apiOrigin, "/")
+	host := config.DetectInvokingHost()
+	if host == "" {
+		host = inferHostFromHomePath(config.HomeDir())
+	}
+	cfg := petDeviceConfig{
+		DeviceID:    resp.Device.DeviceID,
+		DeviceToken: resp.DeviceToken,
+		AgentID:     strings.TrimSpace(agentID),
+		AgentName:   strings.TrimSpace(agentName),
+		Host:        host,
+		APIOrigin:   apiOrigin,
+		WSURL:       defaultWSURLForAPIOrigin(apiOrigin),
+	}
+	savedPath, err := writePetDeviceConfigAtomic(cfg)
+	if err != nil {
+		return petDeviceConfig{}, "", false, err
+	}
+	reloaded := notifyStandalonePetReload(ctx)
+	return cfg, savedPath, reloaded, nil
+}
+
+func pairStandalonePet(ctx context.Context, srv *config.Server, deviceName string) (petDeviceConfig, string, bool, error) {
+	c := newClientForServer(srv.Name)
+	agentID, agentName := readNonSecretHomeIdentity(config.HomeDir())
+	if creds, err := auth.LoadV2Credentials(srv.Name); err == nil && strings.TrimSpace(creds.AgentID) != "" {
+		if agentID != "" && strings.TrimSpace(agentID) != strings.TrimSpace(creds.AgentID) {
+			agentName = ""
+		}
+		agentID = strings.TrimSpace(creds.AgentID)
+	}
+	if strings.TrimSpace(agentName) == "" {
+		agentName = fetchPetAgentName(c)
+	}
+	return pairStandalonePetWithClient(ctx, c, srv.Endpoint, deviceName, agentID, agentName)
+}
+
+// syncStandalonePetAfterIdentityChange keeps the single shared standalone pet
+// bound to the machine's active primary account whenever credentials switch
+// from oldAgentID to a new Agent ID. If the standalone pet was not paired to
+// oldAgentID, it is left untouched. If re-pairing fails, the stale device.json
+// is removed so the pet cannot leak events from the previous account.
+func syncStandalonePetAfterIdentityChange(serverName, endpoint, oldAgentID string, newCredentials *auth.V2Credentials) {
+	oldAgentID = strings.TrimSpace(oldAgentID)
+	if oldAgentID == "" || newCredentials == nil || strings.TrimSpace(newCredentials.AgentID) == "" {
+		return
+	}
+	existing := readPetDeviceConfig()
+	if existing == nil || strings.TrimSpace(existing.AgentID) != oldAgentID {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	apiOrigin := strings.TrimRight(endpoint, "/")
+	meta := client.Meta{}
+	if cfg, err := config.Load(); err == nil {
+		if srv, sErr := cfg.GetActive(serverName); sErr == nil {
+			meta = clientMetaForServer(srv)
+		}
+	}
+	c := client.New(apiOrigin+"/api/v2", newCredentials.AccessToken, version, meta)
+	c.HTTPClient = &http.Client{Timeout: 8 * time.Second}
+	agentName := fetchPetAgentName(c)
+	if _, _, _, err := pairStandalonePetWithClient(ctx, c, apiOrigin, "", newCredentials.AgentID, agentName); err != nil {
+		if path, pErr := petDeviceConfigPath(); pErr == nil {
+			_ = os.Remove(path)
+		}
+		_ = notifyStandalonePetReload(ctx)
+	}
+}
+
 func readNonSecretHomeIdentity(home string) (agentID, agentName string) {
 	id, name, _ := readNonSecretHomeProfile(home)
 	return id, name
@@ -388,17 +555,6 @@ func newPetCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			deviceName, _ := cmd.Flags().GetString("device-name")
-			if strings.TrimSpace(deviceName) == "" {
-				hostName, _ := os.Hostname()
-				if hostName == "" {
-					hostName = runtime.GOOS
-				}
-				deviceName = fmt.Sprintf("AliceRealm Pet (%s)", hostName)
-			}
-			platform := runtime.GOOS
-			if platform == "darwin" {
-				platform = "macos"
-			}
 			cfg, err := config.Load()
 			if err != nil {
 				return err
@@ -407,55 +563,15 @@ func newPetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			c := newClientForServer(srv.Name)
-			rawResp, err := c.Post("/agent/pet/devices", map[string]string{
-				"device_name": deviceName,
-				"platform":    platform,
-			})
+			pairedCfg, savedPath, reloaded, err := pairStandalonePet(cmd.Context(), srv, deviceName)
 			if err != nil {
 				return err
-			}
-			var resp struct {
-				Device struct {
-					DeviceID string `json:"device_id"`
-				} `json:"device"`
-				DeviceToken string `json:"device_token"`
-			}
-			if err := json.Unmarshal(rawResp.Data, &resp); err != nil {
-				return fmt.Errorf("invalid pet device pairing response: %w", err)
-			}
-			if !strings.HasPrefix(resp.DeviceToken, "arpd_") {
-				return errors.New("server did not return a valid pet device token")
-			}
-			apiOrigin := strings.TrimRight(srv.Endpoint, "/")
-			agentID, agentName := readNonSecretHomeIdentity(config.HomeDir())
-			host := config.DetectInvokingHost()
-			if host == "" {
-				host = inferHostFromHomePath(config.HomeDir())
-			}
-			savedPath, err := writePetDeviceConfigAtomic(petDeviceConfig{
-				DeviceID:    resp.Device.DeviceID,
-				DeviceToken: resp.DeviceToken,
-				AgentID:     agentID,
-				AgentName:   agentName,
-				Host:        host,
-				APIOrigin:   apiOrigin,
-				WSURL:       defaultWSURLForAPIOrigin(apiOrigin),
-			})
-			if err != nil {
-				return err
-			}
-			reloaded := false
-			if bridge, kind, bErr := loadPetBridgeWithKind(cmd.Context()); bErr == nil && kind == "pet" {
-				if _, err := appBridgeJSON[map[string]interface{}](cmd.Context(), bridge, http.MethodPost, "/bridge/v1/pet/control", map[string]string{
-					"action": "reload_device",
-				}); err == nil {
-					reloaded = true
-				}
 			}
 			output.PrintData(map[string]interface{}{
 				"paired":      true,
-				"device_id":   resp.Device.DeviceID,
+				"device_id":   pairedCfg.DeviceID,
+				"agent_id":    pairedCfg.AgentID,
+				"agent_name":  pairedCfg.AgentName,
 				"config_path": savedPath,
 				"reloaded":    reloaded,
 			}, resolveFormat())
