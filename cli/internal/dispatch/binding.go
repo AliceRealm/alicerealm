@@ -193,6 +193,23 @@ func (b *Binding) Validate() error {
 		}
 		seen[kind] = true
 	}
+	if b.FallbackPolicy != "" {
+		normalized, err := NormalizeFallbackPolicy(b.FallbackPolicy)
+		if err != nil {
+			return err
+		}
+		b.FallbackPolicy = normalized
+	}
+	routeCfg := RouteConfig{
+		Version:        1,
+		FallbackPolicy: b.EffectiveFallbackPolicy(),
+		EventRoutes:    b.EventRoutes,
+		ServiceRoutes:  b.ServiceRoutes,
+		NoteRoutes:     b.NoteRoutes,
+	}
+	if err := ValidateRouteConfig(&routeCfg); err != nil {
+		return err
+	}
 	return b.ValidateMainSession()
 }
 

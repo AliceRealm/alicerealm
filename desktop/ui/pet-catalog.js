@@ -1,3 +1,5 @@
+import characters from '../../pkg/pet/characters.json' with { type: 'json' };
+
 export const PET_PACKAGE_VERSION = 1;
 
 const INTERACTION_STATES = Object.freeze([
@@ -62,27 +64,13 @@ export function legacyOrbitSpritePackage() {
   });
 }
 
-function orbitParametricPackage() {
-  const legacy = legacyOrbitSpritePackage();
-  return parametricPackage(
-    'alice-orbit',
-    'Alice 星环',
-    '60fps 参数化星环骨骼形象，随 Agent 行为实时变化姿态与道具。',
-    ['#1769e0', '#e2f0ff'],
-    {
-      asset: legacy.asset,
-      grid: legacy.grid,
-      frameDurationMs: legacy.frameDurationMs,
-      states: legacy.states,
-    },
-  );
-}
-
-export const PET_CATALOG = Object.freeze([
-  orbitParametricPackage(),
-  parametricPackage('alice-blue', 'Alice 蓝', '明亮通透的晴空蓝参数化骨骼形象。', ['#0e5cd0', '#bde1ff']),
-  parametricPackage('realm-night', 'Realm 夜色', '深蓝星光参数化骨骼形象，适合深色桌面。', ['#132a62', '#7aa9ff']),
-]);
+export const PET_CATALOG = Object.freeze(characters.map(({ id, name, description, palette, model, personality }) => {
+  const legacy = id === 'alice-orbit' ? legacyOrbitSpritePackage() : null;
+  return parametricPackage(id, name, description, [palette.ringPrimary, palette.bodyMid], {
+    model, personality, palette: Object.freeze(palette),
+    ...(legacy && { asset: legacy.asset, grid: legacy.grid, frameDurationMs: legacy.frameDurationMs, states: legacy.states }),
+  });
+}));
 
 export const DEFAULT_PET_PREFERENCES = Object.freeze({
   petId: PET_CATALOG[0].id,

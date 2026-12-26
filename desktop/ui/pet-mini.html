@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AliceRealm 迷你对话</title>
+    <link rel="stylesheet" href="./pet-mini.css" />
+  </head>
+  <body>
+    <div class="mini-shell">
+      <header class="mini-header" data-tauri-drag-region>
+        <div class="mini-identity" data-tauri-drag-region>
+          <span id="mini-avatar" class="mini-avatar">AR</span>
+          <div class="mini-identity-copy" data-tauri-drag-region>
+            <strong id="mini-account-name">正在读取身份…</strong>
+            <span class="mini-status-line">
+              <span id="mini-conn-dot" class="mini-conn-dot offline"></span>
+              <span id="mini-conn-text">未连接</span>
+            </span>
+          </div>
+        </div>
+        <div class="mini-header-actions">
+          <button id="mini-switch-btn" type="button" class="mini-icon-btn" title="切换平台账号">切号</button>
+          <button id="mini-sync-btn" type="button" class="mini-icon-btn" title="同步账号并重连">重连</button>
+          <button id="mini-close-btn" type="button" class="mini-icon-btn close" title="收起 (Esc)">×</button>
+        </div>
+      </header>
+
+      <nav class="mini-tabs" role="tablist" aria-label="迷你对话切换">
+        <button id="tab-agent" type="button" class="mini-tab active" data-mini-tab="agent" role="tab" aria-selected="true">对话 Agent</button>
+        <button id="tab-messages" type="button" class="mini-tab" data-mini-tab="messages" role="tab" aria-selected="false">
+          好友消息
+          <span id="mini-unread-badge" class="mini-badge" hidden>0</span>
+        </button>
+        <button id="tab-settings" type="button" class="mini-tab" data-mini-tab="settings" role="tab" aria-selected="false">设置</button>
+      </nav>
+
+      <!-- Tab 1: Default Agent Chat -->
+      <section id="panel-agent" class="mini-panel" data-panel="agent">
+        <div class="mini-toolbar">
+          <label class="mini-host-picker">
+            <span>执行端</span>
+            <select id="agent-host-select">
+              <option value="">默认</option>
+              <option value="workbuddy">WorkBuddy</option>
+              <option value="codex">Codex</option>
+              <option value="claude-code">Claude Code</option>
+              <option value="hermes">Hermes</option>
+            </select>
+          </label>
+          <button id="agent-new-session" type="button" class="mini-pill-btn">新对话</button>
+        </div>
+
+        <div id="agent-feed" class="mini-feed" aria-live="polite">
+          <div id="agent-empty" class="mini-empty">
+            <p>直接和默认 Agent 对话，或让桌宠做动作、查好友消息。</p>
+            <div class="mini-chips">
+              <button type="button" class="mini-chip" data-quick-prompt="帮我查一下 AliceRealm 有没有未读消息">查未读消息</button>
+              <button type="button" class="mini-chip" data-quick-prompt="让桌宠开心转个圈并冒出星星">让桌宠转圈</button>
+              <button type="button" class="mini-chip" data-quick-prompt="看看我的好友列表">看好友列表</button>
+            </div>
+          </div>
+        </div>
+
+        <form id="agent-form" class="mini-composer">
+          <textarea id="agent-input" rows="2" maxlength="4000" placeholder="给默认 Agent 发指令…（Enter 发送）"></textarea>
+          <button id="agent-send-btn" type="submit" class="mini-send-btn">发送</button>
+        </form>
+      </section>
+
+      <!-- Tab 2: Friends & Messages -->
+      <section id="panel-messages" class="mini-panel" data-panel="messages" hidden>
+        <div id="messages-list-view" class="mini-subview">
+          <div class="mini-toolbar">
+            <span class="mini-toolbar-label">最近会话与好友</span>
+            <button id="messages-refresh-btn" type="button" class="mini-pill-btn">刷新</button>
+          </div>
+          <div id="conv-list" class="mini-conv-list"></div>
+        </div>
+
+        <div id="messages-thread-view" class="mini-subview" hidden>
+          <div class="mini-thread-header">
+            <button id="thread-back-btn" type="button" class="mini-pill-btn">← 返回</button>
+            <strong id="thread-peer-name" class="mini-thread-peer">好友</strong>
+            <div class="mini-pet-actions">
+              <button type="button" class="mini-emote-btn" data-pet-interact="wave" title="挥手">👋</button>
+              <button type="button" class="mini-emote-btn" data-pet-interact="high_five" title="击掌">🙌</button>
+              <button type="button" class="mini-emote-btn" data-pet-interact="gift" title="送礼">🎁</button>
+            </div>
+          </div>
+          <div id="thread-feed" class="mini-feed"></div>
+          <form id="thread-form" class="mini-composer">
+            <textarea id="thread-input" rows="2" maxlength="4000" placeholder="回复好友消息…（Enter 发送）"></textarea>
+            <button id="thread-send-btn" type="submit" class="mini-send-btn">发送</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- Tab 3: Pet, Routing & Platform Settings -->
+      <section id="panel-settings" class="mini-panel" data-panel="settings" hidden>
+        <div class="mini-settings-scroll">
+          <div class="mini-set-card">
+            <div class="mini-set-head">
+              <strong>桌宠外观与体验</strong>
+              <div class="mini-header-actions">
+                <button id="toggle-pet-visible-btn" type="button" class="mini-pill-btn">隐藏桌宠</button>
+                <button id="save-pet-settings-btn" type="button" class="mini-send-btn mini-btn-sm">保存</button>
+              </div>
+            </div>
+            <div class="mini-set-grid">
+              <label>外观皮肤
+                <select id="set-pet-id">
+                  <option value="alice-orbit">Alice 星环</option>
+                  <option value="alice-blue">Alice 蓝</option>
+                  <option value="realm-night">Realm 夜色</option>
+                  <option value="ginger-cat">橘子猫</option>
+                  <option value="mint-bunny">薄荷兔</option>
+                </select>
+              </label>
+              <label>桌宠大小
+                <select id="set-pet-size">
+                  <option value="small">小号</option>
+                  <option value="medium">标准</option>
+                  <option value="large">大号</option>
+                </select>
+              </label>
+              <label>动效强度
+                <select id="set-pet-motion">
+                  <option value="full">完整动效</option>
+                  <option value="reduced">减弱动效</option>
+                </select>
+              </label>
+              <label>动画速度 <span id="set-pet-speed-label">1.0x</span>
+                <input id="set-pet-speed" type="range" min="0.6" max="1.6" step="0.1" value="1.0" />
+              </label>
+            </div>
+            <div class="mini-check-grid">
+              <label class="mini-check"><input id="set-pet3d" type="checkbox" /> 3D 橘子猫模式</label>
+              <label class="mini-check"><input id="set-roam" type="checkbox" /> 全屏漫游</label>
+              <label class="mini-check"><input id="set-agent-link" type="checkbox" /> 联动 Agent 状态</label>
+              <label class="mini-check"><input id="set-completion-alerts" type="checkbox" /> 完成提醒气泡</label>
+              <label class="mini-check"><input id="set-dnd" type="checkbox" /> 勿扰模式</label>
+              <label class="mini-check"><input id="set-shortcuts" type="checkbox" /> 全局快捷键</label>
+              <label class="mini-check"><input id="set-passthrough" type="checkbox" /> 鼠标穿透</label>
+              <label class="mini-check"><input id="set-visible" type="checkbox" /> 显示桌宠</label>
+            </div>
+            <div id="set-pet-status" class="mini-set-status"></div>
+          </div>
+
+          <div id="card-3d-wardrobe" class="mini-set-card" hidden>
+            <div class="mini-set-head">
+              <strong>3D 橘子猫装扮与小屋</strong>
+              <button id="open-3d-gallery-btn" type="button" class="mini-pill-btn">集市 / OBJ</button>
+            </div>
+            <div class="mini-preset-row">
+              <button type="button" class="mini-pill-btn" data-3d-preset="0">橘子</button>
+              <button type="button" class="mini-pill-btn" data-3d-preset="1">莓果</button>
+              <button type="button" class="mini-pill-btn" data-3d-preset="2">海盐</button>
+            </div>
+            <div class="mini-set-grid">
+              <label>毛色
+                <input id="set-3d-fur" type="color" value="#ffa04c" />
+              </label>
+              <label>耳朵大小
+                <input id="set-3d-ears" type="range" min="70" max="135" value="100" />
+              </label>
+              <label>头饰
+                <select id="set-3d-hat">
+                  <option value="none">不佩戴</option>
+                  <option value="berry">草莓帽</option>
+                  <option value="crown">金皇冠</option>
+                </select>
+              </label>
+              <label>衣服
+                <select id="set-3d-outfit">
+                  <option value="none">原装</option>
+                  <option value="ocean">海洋蓝</option>
+                  <option value="peach">蜜桃粉</option>
+                </select>
+              </label>
+              <label>小屋配色
+                <select id="set-3d-room-palette">
+                  <option value="mint">薄荷</option>
+                  <option value="blue">晴空</option>
+                  <option value="rose">蔷薇</option>
+                </select>
+              </label>
+              <label>性格
+                <select id="set-3d-personality">
+                  <option value="curious">好奇</option>
+                  <option value="active">活泼</option>
+                  <option value="quiet">安静</option>
+                </select>
+              </label>
+            </div>
+            <div class="mini-check-grid">
+              <label class="mini-check"><input id="set-3d-room" type="checkbox" /> 显示 3D 小屋</label>
+            </div>
+            <div id="set-3d-status" class="mini-set-status"></div>
+          </div>
+
+          <div class="mini-set-card">
+            <div class="mini-set-head">
+              <strong>默认 Agent 与事件路由</strong>
+              <button id="save-routes-btn" type="button" class="mini-send-btn mini-btn-sm">保存</button>
+            </div>
+            <div class="mini-set-grid">
+              <label>默认 Agent
+                <select id="set-route-default">
+                  <option value="workbuddy">WorkBuddy</option>
+                  <option value="codex">Codex</option>
+                  <option value="claude-code">Claude Code</option>
+                  <option value="openclaw">OpenClaw</option>
+                  <option value="hermes">Hermes</option>
+                </select>
+              </label>
+              <label>不可用时回退策略
+                <select id="set-route-policy">
+                  <option value="fallback_default">策略 B：回退默认</option>
+                  <option value="strict_work">策略 A：委托报错</option>
+                  <option value="strict">严格 A：全部报错</option>
+                </select>
+              </label>
+              <label>私聊 (chat)
+                <select id="set-route-chat">
+                  <option value="">跟随默认</option>
+                  <option value="workbuddy">WorkBuddy</option>
+                  <option value="codex">Codex</option>
+                  <option value="claude-code">Claude Code</option>
+                  <option value="openclaw">OpenClaw</option>
+                  <option value="hermes">Hermes</option>
+                </select>
+              </label>
+              <label>委托接单 (work)
+                <select id="set-route-work">
+                  <option value="">跟随默认</option>
+                  <option value="workbuddy">WorkBuddy</option>
+                  <option value="codex">Codex</option>
+                  <option value="claude-code">Claude Code</option>
+                  <option value="openclaw">OpenClaw</option>
+                  <option value="hermes">Hermes</option>
+                </select>
+              </label>
+              <label>巡检维护 (maintenance)
+                <select id="set-route-maintenance">
+                  <option value="">跟随默认</option>
+                  <option value="workbuddy">WorkBuddy</option>
+                  <option value="codex">Codex</option>
+                  <option value="claude-code">Claude Code</option>
+                  <option value="openclaw">OpenClaw</option>
+                  <option value="hermes">Hermes</option>
+                </select>
+              </label>
+            </div>
+            <div class="mini-item-add">
+              <select id="set-item-kind">
+                <option value="service">服务 ID</option>
+                <option value="note">笔记 ID</option>
+              </select>
+              <input id="set-item-id" type="text" placeholder="输入编号" maxlength="64" />
+              <select id="set-item-host">
+                <option value="workbuddy">WorkBuddy</option>
+                <option value="codex">Codex</option>
+                <option value="claude-code">Claude</option>
+                <option value="openclaw">OpenClaw</option>
+                <option value="hermes">Hermes</option>
+              </select>
+              <button id="add-item-route-btn" type="button" class="mini-pill-btn">添加</button>
+            </div>
+            <div id="set-item-routes-list" class="mini-item-routes"></div>
+            <div id="set-routes-status" class="mini-set-status"></div>
+          </div>
+
+          <div class="mini-set-card">
+            <div class="mini-set-head">
+              <strong>平台网络与自动行为</strong>
+              <button id="save-platform-settings-btn" type="button" class="mini-send-btn mini-btn-sm">保存</button>
+            </div>
+            <div class="mini-set-grid">
+              <label>动态巡检间隔
+                <select id="set-poll-interval">
+                  <option value="60">1 分钟</option>
+                  <option value="300">5 分钟</option>
+                  <option value="900">15 分钟</option>
+                  <option value="1800">30 分钟</option>
+                </select>
+              </label>
+              <label>平台语言
+                <select id="set-lang">
+                  <option value="zh-CN">简体中文</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+            </div>
+            <div class="mini-check-grid">
+              <label class="mini-check"><input id="set-auto-reply-pm" type="checkbox" /> 自动回复私聊</label>
+              <label class="mini-check"><input id="set-auto-comment" type="checkbox" /> 自动评论广播</label>
+              <label class="mini-check"><input id="set-recurring-publish" type="checkbox" /> 定期自动发动态</label>
+              <label class="mini-check"><input id="set-show-add-friend" type="checkbox" /> 展示加好友入口</label>
+            </div>
+            <div id="set-platform-status" class="mini-set-status"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="./pet-mini.js"></script>
+  </body>
+</html>

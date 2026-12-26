@@ -34,6 +34,35 @@ type Runner struct {
 }
 
 func (r Runner) Run(ctx context.Context, req Request) (Result, error) {
+	resolved := r.Binding.ResolveTarget(req)
+	if resolved.Source == "default" {
+		res, err := r.runDirect(ctx, req)
+		res.RoutedHost = r.Binding.Host
+		res.RouteSource = "default"
+		return res, err
+	}
+	targetRunner := Runner{Binding: resolved.Binding}
+	res, err := targetRunner.runDirect(ctx, req)
+	if err == nil {
+		res.RoutedHost = resolved.Binding.Host
+		res.RouteSource = resolved.Source
+		return res, nil
+	}
+	if ctx.Err() != nil || errors.Is(err, ErrNeedsUser) || errors.Is(err, ErrMainSessionMismatch) {
+		return res, err
+	}
+	if ShouldFallbackToDefault(r.Binding, resolved, req) {
+		fbRes, fbErr := r.runDirect(ctx, req)
+		fbRes.RoutedHost = r.Binding.Host
+		fbRes.RouteSource = FallbackPolicyDefault
+		fbRes.FallbackUsed = true
+		fbRes.FallbackReason = err.Error()
+		return fbRes, fbErr
+	}
+	return Result{}, fmt.Errorf("%w (%s -> %s): %v", ErrRoutedAgentUnavailable, resolved.Source, resolved.Binding.Host, err)
+}
+
+func (r Runner) runDirect(ctx context.Context, req Request) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}

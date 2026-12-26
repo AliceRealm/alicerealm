@@ -255,6 +255,20 @@ pub fn current_agent_snapshot(app: &AppHandle) -> Value {
     }
 }
 
+pub fn clear_agent_activities(app: &AppHandle) {
+    if let Some(rt) = app.try_state::<PetBridgeRuntime>() {
+        if let Ok(mut map) = rt.0.agent_statuses.lock() {
+            map.clear();
+        }
+    }
+    if let Some(window) = app.get_webview_window("pet") {
+        let _ = window.emit(
+            "pet-agent-status",
+            json!({ "enabled": false, "state": "idle", "activities": [] }),
+        );
+    }
+}
+
 fn handle_client(app: &AppHandle, shared: &BridgeShared, mut stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut data = Vec::new();

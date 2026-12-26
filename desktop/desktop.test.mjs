@@ -477,7 +477,7 @@ test('Pet module owns the discoverable local pet control center', () => {
 
 test('pet catalog is a versioned presentation-only package contract', () => {
   assert.equal(PET_PACKAGE_VERSION, 1);
-  assert.deepEqual(PET_CATALOG.map((entry) => entry.id), ['alice-orbit', 'alice-blue', 'realm-night']);
+  assert.deepEqual(PET_CATALOG.map((entry) => entry.id), ['alice-orbit', 'alice-blue', 'realm-night', 'ginger-cat', 'mint-bunny']);
   for (const entry of PET_CATALOG) {
     assert.ok(['parametric-rig-v1', 'sprite-grid-v1', 'css-v1'].includes(entry.renderer));
     assert.deepEqual(Object.keys(entry.states), [
@@ -875,6 +875,47 @@ test('normalizeInteraction preserves senderPetId and sanitized duetBeats', () =>
   assert.equal(parsed.duetBeats[0].propTravel, 'guest_to_host');
 });
 
+test('character models share gestures and adapt without accumulating offsets', () => {
+  const rig = new PetRig(null);
+  rig.setPose({ gesture: 'cheer', bounceAmp: 1, earLeft: 0 });
+  for (const entry of PET_CATALOG) {
+    assert.match(entry.model, /^(orbit|cat|rabbit)$/);
+    assert.match(entry.personality, /^(curious|playful|quiet)$/);
+    assert.equal(pickGuestPalette('alice-orbit', entry.id), entry.id);
+    rig.setTheme(entry.id);
+    assert.equal(rig.pose.gesture, 'cheer');
+    assert.equal(rig.pose.bounceAmp, entry.model === 'rabbit' ? 5 : 1);
+    assert.equal(rig.pose.earLeft, entry.model === 'orbit' ? 0 : 8);
+  }
+  rig.setTheme('constructor');
+  assert.equal(rig.themeId, 'alice-orbit');
+  assert.equal(rig.pose.earLeft, 0);
+  rig.dispose();
+});
+
+test('quiet idle activities vary and yield to work and reduced motion', () => {
+  let timer, pose;
+  const seq = new PetActionSequencer(p => { pose = p; }, {
+    random: () => 0,
+    schedule(fn) { timer = fn; return 1; },
+    cancelSchedule() { timer = null; },
+  });
+  seq.setMotionPreferences({ petId: 'mint-bunny' });
+  seq.setBaseState('idle');
+  timer();
+  assert.equal(pose.prop, 'book');
+  timer();
+  timer();
+  assert.equal(pose.prop, 'coffee');
+  seq.setBaseState('working');
+  assert.equal(seq.activeScript, null);
+  assert.equal(timer, null);
+  seq.setBaseState('idle');
+  seq.setMotionPreferences({ motion: 'reduced' });
+  assert.equal(timer, null);
+  seq.dispose();
+});
+
 test('pet keyboard controller handles WASD, diagonal normalization, dash, actions, guards, and blur release', () => {
   const moves = [];
   const states = [];
@@ -1066,4 +1107,98 @@ test('standalone pet-tauri crate stays isolated to the pet window and pet bundle
   const vitePet = await readFile(new URL('./vite.pet.config.js', import.meta.url), 'utf8');
   assert.match(vitePet, /ui\/pet\.html/);
   assert.doesNotMatch(vitePet, /main\.html|settings\.html/);
+});
+
+test('pet UI resets transient state cleanly on account switch', () => {
+  assert.match(petJS, /listen\('pet-account-reset'/);
+  assert.match(petJS, /duetStage\.exitDuet\(\)/);
+  assert.match(petJS, /pendingOutgoingAction = null/);
+  assert.match(petJS, /pendingDuetInteraction = null/);
+  assert.match(petJS, /refreshPreferences\(\)/);
+});
+
+test('desktop shell exposes default agent, event routes, fallback policy, and per-item agent selectors', () => {
+  assert.ok(mainCapability.permissions.includes('allow-desktop-get-watch-routes'));
+  assert.ok(mainCapability.permissions.includes('allow-desktop-save-watch-routes'));
+  assert.match(rust, /watch_routes::desktop_get_watch_routes/);
+  assert.match(rust, /watch_routes::desktop_save_watch_routes/);
+  assert.match(mainHTML, /id="watch-route-default-agent"/);
+  assert.match(mainHTML, /id="watch-route-fallback-policy"/);
+  assert.match(mainHTML, /id="watch-route-chat"/);
+  assert.match(mainHTML, /id="watch-route-work"/);
+  assert.match(mainHTML, /id="watch-route-maintenance"/);
+  assert.match(mainJS, /buildItemAgentAssignControl\('note', intentId\)/);
+  assert.match(mainJS, /buildItemAgentAssignControl\('service', service\.id\)/);
+  assert.doesNotMatch(mainJS, /innerHTML/);
+});
+
+test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and live choreography', async () => {
+  const miniCap = JSON.parse(await readFile(new URL('./pet-tauri/capabilities/pet-mini.json', import.meta.url), 'utf8'));
+  assert.deepEqual(miniCap.windows, ['pet-mini']);
+  assert.doesNotMatch(JSON.stringify(miniCap), /"main"/i);
+  const vitePet = await readFile(new URL('./vite.pet.config.js', import.meta.url), 'utf8');
+  assert.match(vitePet, /ui\/pet\.html/);
+  assert.match(vitePet, /ui\/pet-mini\.html/);
+  assert.match(vitePet, /pet-3d-window/);
+  assert.match(vitePet, /stage\.html/);
+  assert.doesNotMatch(vitePet, /main\.html|settings\.html/);
+  assert.match(petHTML, /data-pet-submenu="switch"/);
+  assert.match(petHTML, /data-pet-submenu="interact"/);
+  assert.match(petHTML, /data-pet-menu="agent">💬 对话与消息</);
+  assert.match(petHTML, /data-pet-menu="pet">⚙️ 平台设置</);
+  assert.doesNotMatch(petHTML, /id="move3d"/);
+  assert.doesNotMatch(petHTML, /data-pet-menu="messages"/);
+  assert.doesNotMatch(petHTML, /data-pet-menu="hide"/);
+  assert.doesNotMatch(petHTML, /data-pet-submenu="work"/);
+  assert.doesNotMatch(petHTML, /data-pet-submenu="duet"/);
+  assert.match(petHTML, /id="pet-context-submenu"/);
+  const petCSS = await readFile(new URL('./ui/pet.css', import.meta.url), 'utf8');
+  assert.match(petCSS, /\.pet-context-menu\s*\{[^}]*left:\s*8px/);
+  assert.match(petCSS, /\.pet-context-submenu\s*\{[^}]*left:\s*150px/);
+  const protoHTML = await readFile(new URL('./prototype3d/index.html', import.meta.url), 'utf8');
+  assert.match(protoHTML, /\.compact header,\.compact footer,\.compact #tools\{display:none\}/);
+  const protoMain = await readFile(new URL('./prototype3d/main.js', import.meta.url), 'utf8');
+  assert.match(protoMain, /openPetChat/);
+  assert.match(protoMain, /sizeScale/);
+  assert.match(protoMain, /onPairModeChange/);
+  assert.match(protoMain, /wardrobe\(patch\)/);
+  assert.match(petJS, /PET_SWITCH_OPTIONS/);
+  assert.match(petJS, /PET_INTERACT_ITEMS/);
+  assert.match(petJS, /好友互动/);
+  assert.match(petJS, /function runPresetAction\(/);
+  assert.match(petJS, /action === 'play_scene'/);
+  assert.match(petJS, /action === 'toggle_duet'/);
+  assert.match(petJS, /listen\('pet-3d-wardrobe'/);
+  assert.match(petJS, /win\.openPetChat/);
+  assert.match(petJS, /win\.onPairModeChange/);
+  assert.doesNotMatch(petJS, /innerHTML/);
+  for (const act of ['spin', 'ball', 'fish', 'demo', 'duet_lift', 'room']) {
+    assert.match(petJS, new RegExp(`action: '${act}'`));
+  }
+  assert.match(petJS, /listen\('pet-preset-action'/);
+  const miniHTML = await readFile(new URL('./ui/pet-mini.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(miniHTML, /data-preset-action=/);
+  assert.match(miniHTML, /id="toggle-pet-visible-btn"/);
+  assert.match(miniHTML, /id="card-3d-wardrobe"/);
+  assert.match(miniHTML, /id="tab-settings"/);
+  assert.match(miniHTML, /value="ginger-cat"/);
+  assert.match(miniHTML, /value="mint-bunny"/);
+  assert.match(miniHTML, /id="set-pet3d"/);
+  assert.match(miniHTML, /id="set-roam"/);
+  assert.match(miniHTML, /id="save-pet-settings-btn"/);
+  assert.match(miniHTML, /id="save-routes-btn"/);
+  assert.match(miniHTML, /id="save-platform-settings-btn"/);
+  const miniJS = await readFile(new URL('./ui/pet-mini.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(miniJS, /innerHTML/);
+  assert.match(miniJS, /listen\('pet-account-reset'/);
+  assert.match(miniJS, /listen\('pet-preferences'/);
+  assert.match(miniJS, /pet_mini_update_3d_wardrobe/);
+  assert.match(miniJS, /extractAgentPetScript/);
+  assert.match(miniJS, /extractAgentPetDuet/);
+  assert.match(miniJS, /pet_mini_play_script/);
+  assert.match(miniJS, /pet_mini_play_duet/);
+  assert.match(miniJS, /pet_mini_get_settings/);
+  assert.match(miniJS, /pet_mini_save_pet_settings/);
+  assert.match(miniJS, /pet_mini_save_routes/);
+  assert.match(miniJS, /pet_mini_save_platform_settings/);
 });

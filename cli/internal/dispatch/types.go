@@ -33,7 +33,27 @@ type Binding struct {
 	MainCommand    []string          `json:"main_command,omitempty"`
 	TimeoutSeconds int               `json:"timeout_seconds"`
 	// PM replies are always sent by the CLI in this runner. Existing plugin mode is separate.
-	Events []string `json:"events"`
+	Events         []string               `json:"events"`
+	FallbackPolicy string                 `json:"fallback_policy,omitempty"`
+	EventRoutes    map[string]RouteTarget `json:"event_routes,omitempty"`
+	ServiceRoutes  map[string]RouteTarget `json:"service_routes,omitempty"`
+	NoteRoutes     map[string]RouteTarget `json:"note_routes,omitempty"`
+}
+
+// RouteTarget specifies a target local Agent for a routed event, service item, or note item.
+type RouteTarget struct {
+	Mode           string            `json:"mode,omitempty"`
+	Host           string            `json:"host"`
+	Command        []string          `json:"command,omitempty"`
+	Args           []string          `json:"args,omitempty"`
+	WorkDir        string            `json:"workdir,omitempty"`
+	SkillsDir      string            `json:"skills_dir,omitempty"`
+	Env            map[string]string `json:"env,omitempty"`
+	HostAgent      string            `json:"host_agent,omitempty"`
+	MainSessionID  string            `json:"main_session_id,omitempty"`
+	MainCommand    []string          `json:"main_command,omitempty"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	FallbackPolicy string            `json:"fallback_policy,omitempty"`
 }
 
 type Message struct {
@@ -210,15 +230,21 @@ type Request struct {
 	Kind      string
 	Prompt    string
 	SessionID string
+	ServiceID string
+	NoteID    string
 	// ReadOnlySkillDirs comes from the CLI's resolved frozen contract, never
 	// from prompt text or a model result. Only the built-in WorkBuddy bridge uses it.
 	ReadOnlySkillDirs []string
 }
 
 type Result struct {
-	Text      string
-	SessionID string
-	RunID     string
+	Text           string
+	SessionID      string
+	RunID          string
+	RoutedHost     string
+	RouteSource    string
+	FallbackUsed   bool
+	FallbackReason string
 }
 
 // Decision is a business result inside a model response, not an ACP extension.

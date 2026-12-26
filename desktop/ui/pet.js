@@ -26,12 +26,117 @@ const duetQuickReply = document.querySelector('#pet-duet-quick-reply');
 const status = document.querySelector('#pet-status');
 const symbol = document.querySelector('#pet-symbol');
 const contextMenu = document.querySelector('#pet-context-menu');
+const contextSubmenu = document.querySelector('#pet-context-submenu');
+const PET_SWITCH_OPTIONS = [
+  { id: '3d-orange', label: '🧊 3D 橘子猫', pet3d: true, petId: null },
+  { id: 'alice-orbit', label: '✨ 2D Alice 星环', pet3d: false, petId: 'alice-orbit' },
+  { id: 'alice-blue', label: '💧 2D Alice 蓝', pet3d: false, petId: 'alice-blue' },
+  { id: 'realm-night', label: '🌙 2D Realm 夜色', pet3d: false, petId: 'realm-night' },
+  { id: 'ginger-cat', label: '🐱 2D 橘子猫', pet3d: false, petId: 'ginger-cat' },
+  { id: 'mint-bunny', label: '🐰 2D 薄荷兔', pet3d: false, petId: 'mint-bunny' },
+];
+const PET_INTERACT_ITEMS = [
+  { action: 'pet', label: '🐾 摸摸' },
+  { action: 'spin', label: '🔄 转一圈' },
+  { action: 'jump', label: '⬆️ 跳一跳' },
+  { action: 'ball', label: '🧶 抛球' },
+  { action: 'fish', label: '🐟 喂鱼' },
+  { action: 'nap', label: '😴 睡觉' },
+  { action: 'stretch', label: '🧘 伸懒腰' },
+  { action: 'room', label: '🏡 小屋' },
+  { action: 'read', label: '🔍 查资料' },
+  { action: 'work', label: '💻 写代码' },
+  { action: 'chat', label: '💬 聊私信' },
+  { action: 'ask', label: '🙋 求确认' },
+  { action: 'done', label: '🎉 庆祝完成' },
+  { action: 'demo', label: '▶️ 完整演示' },
+  { action: 'reset', label: '🏠 归位' },
+  { divider: '好友互动' },
+  { action: 'duet_chase', label: '🏃 追逐' },
+  { action: 'duet_hug', label: '🤗 拥抱' },
+  { action: 'duet_share', label: '🎁 送礼' },
+  { action: 'duet_collab', label: '🤝 协作交付' },
+  { action: 'duet_visit', label: '🏡 好友串门' },
+  { action: 'duet_high_five', label: '🙌 一起击掌' },
+  { action: 'duet_lift', label: '🏆 举高高' },
+  { action: 'duet_stop', label: '⏹ 结束互动' },
+];
 const confirmation = document.querySelector('#pet-action-confirmation');
 const actionCopy = document.querySelector('#pet-action-copy');
 const confirmAction = document.querySelector('#pet-action-confirm');
 const cancelAction = document.querySelector('#pet-action-cancel');
 const sprite = document.querySelector('#pet-sprite');
 
+const worldFrame = document.querySelector('#world3d');
+let bridge = null;
+let latestPose;
+let latestBeat = null;
+function changeDepth(enabled) {
+  if (enabled && !worldFrame.hasAttribute('src')) {
+    // Give WebGL a real viewport before the stage initializes its camera.
+    worldFrame.hidden = false;
+    worldFrame.src = 'stage.html';
+    return;
+  }
+  bridge = enabled ? worldFrame.contentWindow.petBridge : null;
+  document.documentElement.toggleAttribute('data-depth', !!bridge);
+  worldFrame.hidden = !bridge;
+  localStorage.setItem('pet3d.enabled', String(!!bridge));
+  if (bridge) {
+    bridge.settings(preferences);
+    bridge.pose(latestPose, renderer.state);
+    if (latestBeat) bridge.pair(latestBeat);
+    renderer.rig.stop();
+  } else {
+    worldFrame.removeAttribute('src');
+    if (activeDuetMode === 'duet' && !duetStage.active) applyStageMode('solo');
+    renderer.setState(renderer.state, renderer.agent);
+  }
+}
+worldFrame.addEventListener('load', () => {
+  if (!worldFrame.hasAttribute('src')) return;
+  const win = worldFrame.contentWindow;
+  if (!win.petBridge) {
+    changeDepth(false);
+    invoke('set_desktop_pet_appearance', { petId: null, enabled: false }).catch(() => {});
+    status.textContent = '无法启动三维渲染，已保留二维模式';
+    status.classList.add('visible');
+    return;
+  }
+  win.dragPet = (dx, dy) => {
+    pendingDx += Math.round(dx);
+    pendingDy += Math.round(dy);
+    flushPetMove();
+  };
+  win.openPetChat = () => {
+    closeContextMenu();
+    invoke('pet_open_shell_module', { module: 'agent' }).catch(() => {});
+  };
+  win.onPairModeChange = (paired) => {
+    if (!duetStage.active) applyStageMode(paired ? 'duet' : 'solo', { keepDuetElHidden: true });
+  };
+  win.addEventListener('keydown', e => {
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (/^(Arrow|Key[WASDEG]$|Space$|Digit[1-5]$|Shift|Escape$)/.test(e.code)) {
+      keyboard.handleKeyDown(e);
+    }
+  });
+  win.addEventListener('keyup', e => keyboard.handleKeyUp(e));
+  win.addEventListener('blur', () => keyboard.releaseAll());
+  win.addEventListener('pointerdown', (e) => {
+    pauseWalk();
+    if (e.button === 0) closeContextMenu();
+  });
+  win.marketRequest = (action, design) => invoke('pet_gallery', { action, design });
+  win.document.querySelector('#online').hidden = false;
+  win.document.querySelector('#notice').textContent = '免费分享 · 每个账号一个公开作品';
+  win.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    toggleContextMenu();
+  });
+  changeDepth(true);
+});
 let preferences = null;
 let activeNavTarget = '';
 let clickSequenceIndex = 0;
@@ -39,7 +144,12 @@ let sceneRotateIndex = 0;
 let duetRotateIndex = 0;
 let pointerDownPos = null;
 let currentHostLabel = '我的 Agent';
-let pendingDuetInteraction = null;
+const pendingDuets = [];
+const acknowledgedDuets = new Set();
+let current = null;
+let session = null;
+let visit = null;
+let visitTimer = null;
 let pendingOutgoingAction = null;
 let activeDuetMode = 'solo';
 
@@ -54,12 +164,12 @@ function syncStagePowerState() {
   duetStage.setPaused(!inDuet);
 }
 
-function applyStageMode(mode) {
+function applyStageMode(mode, { keepDuetElHidden = false } = {}) {
   const next = mode === 'duet' ? 'duet' : 'solo';
   if (activeDuetMode === next) return;
   activeDuetMode = next;
   document.documentElement.dataset.stageMode = next;
-  if (duetStageEl) duetStageEl.hidden = next !== 'duet';
+  if (duetStageEl) duetStageEl.hidden = keepDuetElHidden || next !== 'duet';
   syncStagePowerState();
   invoke('set_desktop_pet_stage_mode', { mode: next }).catch(() => {});
 }
@@ -94,7 +204,7 @@ function renderDuetQuickReply(interaction) {
     btn.textContent = opt.label;
     if (opt.primary) btn.className = 'primary';
     btn.addEventListener('click', async () => {
-      btn.disabled = true;
+      for (const button of duetQuickReply.children) button.disabled = true;
       try {
         await invoke('reply_pet_interaction', {
           receiverAgentId: interaction.senderAgentId,
@@ -103,6 +213,11 @@ function renderDuetQuickReply(interaction) {
           replyToInteractionId: interaction.interactionId || '',
           message: opt.label,
         });
+        if (opt.eventType === 'visit_accept') {
+          const accepted = { ...interaction, eventType: 'visit_accept', message: '', duetBeats: null };
+          startVisit(duetForInteraction(accepted, currentHostLabel));
+        }
+        if (current?.interaction !== interaction) return;
         duetQuickReply.hidden = true;
         const replyDuet = duetForOutgoingInteraction({
           eventType: opt.eventType,
@@ -116,12 +231,15 @@ function renderDuetQuickReply(interaction) {
           duetHostBubble.hidden = false;
         }
       } catch (error) {
+        if (current?.interaction !== interaction) return;
         if (duetHostBubble) {
           duetHostBubble.textContent = String(error || '回应失败');
           duetHostBubble.hidden = false;
         }
       } finally {
-        btn.disabled = false;
+        if (current?.interaction === interaction) {
+          for (const button of duetQuickReply.children) button.disabled = false;
+        }
       }
     });
     duetQuickReply.appendChild(btn);
@@ -134,6 +252,12 @@ const duetStage = new PetDuetStage(duetCanvas, {
   height: 256,
   scale: 0.84,
   onBeatMeta: (meta) => {
+    latestBeat = meta.active ? {
+      beat: duetStage.beats[meta.beatIndex], event: current?.interaction?.eventType,
+      visit: current?.kind === 'visit', id: duetStage.guestThemeId,
+      message: meta.guestBubble,
+    } : null;
+    bridge?.pair(latestBeat);
     if (duetHostName) duetHostName.textContent = meta.hostName || currentHostLabel;
     if (duetGuestName) duetGuestName.textContent = meta.guestName || '好友 Agent';
     if (duetHostBubble) {
@@ -151,36 +275,89 @@ const duetStage = new PetDuetStage(duetCanvas, {
   },
 });
 
-function playDuetTheater(duet, { interaction = null, update = false } = {}) {
-  if (!duet) return false;
-  closeContextMenu();
-  pendingDuetInteraction = interaction;
-  applyStageMode('duet');
-  renderDuetQuickReply(interaction);
+function endVisit() {
+  clearTimeout(visitTimer);
+  visit = null;
+  if (current?.kind === 'visit') duetStage.exitDuet();
+}
 
+function startVisit(duet) {
+  clearTimeout(visitTimer);
+  visit = {
+    kind: 'visit',
+    duet: {
+      ...duet, loop: true,
+      beats: [
+        { durationMs: 6000, host: { gesture: 'read', prop: 'book', gazeY: 0.5 }, guest: { gesture: 'carry', prop: 'coffee', eyeStyle: 'happy' } },
+        { durationMs: 6000, host: { gazeX: 0.5 }, guest: { gazeX: 0.5, tilt: 6 } },
+        { durationMs: 6000, host: { gesture: 'typing', prop: 'keyboard' }, guest: { gesture: 'read', prop: 'book' } },
+      ],
+    },
+  };
+  visitTimer = setTimeout(endVisit, 5 * 60_000);
+  pumpDuets();
+}
+
+function pumpDuets() {
+  // Foreground interactions finish in order. Resume the latest background state afterwards.
+  if (current?.kind === 'scene') return;
+  const next = pendingDuets.shift() || session || visit;
+  if (!next) {
+    if (current) duetStage.exitDuet();
+    else applyStageMode('solo');
+    return;
+  }
+  if (current === next) return;
+  current = next;
+  closeContextMenu();
+  applyStageMode('duet');
+  renderDuetQuickReply(next.interaction);
+  if (next.kind === 'visit') {
+    const leave = document.createElement('button');
+    leave.textContent = '结束串门';
+    leave.addEventListener('click', endVisit, { once: true });
+    duetQuickReply.appendChild(leave);
+    duetQuickReply.hidden = false;
+  }
   const onFinish = () => {
-    const doneInteraction = pendingDuetInteraction;
-    pendingDuetInteraction = null;
-    if (duetQuickReply) duetQuickReply.hidden = true;
-    applyStageMode('solo');
-    if (doneInteraction && /^\d+$/.test(String(doneInteraction.interactionId || ''))) {
-      invoke('ack_pet_interaction', { interactionId: doneInteraction.interactionId }).catch(() => {
+    current = null;
+    if (next === session) session = null;
+    if (next === visit) {
+      clearTimeout(visitTimer);
+      visit = null;
+    }
+    duetQuickReply.hidden = true;
+    const id = next.interaction?.interactionId;
+    if (id) {
+      acknowledgedDuets.add(id);
+      if (acknowledgedDuets.size > 128) acknowledgedDuets.delete(acknowledgedDuets.values().next().value);
+      invoke('ack_pet_interaction', { interactionId: id }).catch(() => {
+        acknowledgedDuets.delete(id);
         status.textContent = '互动确认失败，连接恢复后将重新接收';
         status.classList.add('visible');
       });
     }
+    if (next.interaction?.eventType === 'visit_accept') startVisit(next.duet);
+    else pumpDuets();
   };
+  if (!duetStage.playDuet(next.duet, { onFinish })) onFinish();
+}
 
-  if (update && duetStage.active) {
-    return duetStage.updateActiveDuet(duet);
-  }
-  return duetStage.playDuet(duet, { onFinish });
+function playDuetTheater(duet, { interaction = null } = {}) {
+  if (!duet) return;
+  const id = interaction?.interactionId;
+  if (id && (acknowledgedDuets.has(id) || current?.interaction?.interactionId === id ||
+    pendingDuets.some(item => item.interaction?.interactionId === id))) return;
+  pendingDuets.push({ kind: 'scene', duet: { ...duet, loop: false, autoExit: true }, interaction });
+  pumpDuets();
 }
 
 const renderer = new PetRenderer(document.documentElement, pet, sprite, {
   canvas,
   canvasSize: 200,
   onStepMeta: (_pose, meta) => {
+    latestPose = _pose;
+    if (bridge && !renderer.sequencer.activeScript?.idle) bridge.pose(_pose, renderer.state);
     if (meta?.bubble && !preferences?.agentDoNotDisturb) {
       status.textContent = meta.bubble;
       status.classList.add('visible');
@@ -196,7 +373,13 @@ duetStage.setHostTheme(preferences.petId);
 duetStage.setMotionPreferences({ animationSpeed: preferences.animationSpeed, motion: preferences.motion });
 
 async function refreshPreferences(value) {
-  preferences = renderer.setPreferences(value ?? await invoke('get_desktop_pet_preferences'));
+  pauseWalk();
+  const saved = value ?? await invoke('get_desktop_pet_preferences');
+  const use3d = saved?.pet3d ?? (localStorage.getItem('pet3d.enabled') === 'true');
+  preferences = renderer.setPreferences(saved);
+  if (use3d !== worldFrame.hasAttribute('src')) changeDepth(use3d);
+  bridge?.settings(preferences);
+  if (bridge) renderer.rig.stop();
   duetStage.setHostTheme(preferences.petId);
   duetStage.setMotionPreferences({ animationSpeed: preferences.animationSpeed, motion: preferences.motion });
 }
@@ -207,6 +390,7 @@ const machine = new PetStateMachine((view) => {
     currentHostLabel = view.status.split('·')[0].trim() || currentHostLabel;
   }
   renderer.setView(view);
+  if (bridge) renderer.rig.stop();
   status.textContent = view.status;
   symbol.textContent = view.symbol;
   activeNavTarget = view.navTarget || '';
@@ -234,8 +418,198 @@ const machine = new PetStateMachine((view) => {
   },
 });
 
+let activeSubmenuKey = null;
+let submenuCloseTimer = null;
+
+function clearSubmenuCloseTimer() {
+  if (submenuCloseTimer) {
+    clearTimeout(submenuCloseTimer);
+    submenuCloseTimer = null;
+  }
+}
+
+function scheduleSubmenuClose() {
+  clearSubmenuCloseTimer();
+  submenuCloseTimer = setTimeout(closeContextSubmenu, 140);
+}
+
+function closeContextSubmenu() {
+  clearSubmenuCloseTimer();
+  activeSubmenuKey = null;
+  contextSubmenu.hidden = true;
+  contextSubmenu.replaceChildren();
+  for (const trigger of contextMenu.querySelectorAll('[data-pet-submenu]')) {
+    trigger.classList.remove('active');
+    trigger.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function openContextSubmenu(groupKey, triggerEl) {
+  clearSubmenuCloseTimer();
+  if (groupKey !== 'switch' && groupKey !== 'interact') return;
+  activeSubmenuKey = groupKey;
+  contextSubmenu.replaceChildren();
+  if (groupKey === 'switch') {
+    const activePetId = preferences?.petId || 'alice-orbit';
+    for (const opt of PET_SWITCH_OPTIONS) {
+      const isSelected = opt.pet3d ? Boolean(bridge) : (!bridge && activePetId === opt.petId);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitem');
+      btn.dataset.petSwitch = opt.id;
+      btn.classList.toggle('selected', isSelected);
+      btn.textContent = isSelected ? `✓ ${opt.label}` : opt.label;
+      btn.addEventListener('click', async () => {
+        closeContextMenu();
+        try {
+          const saved = await invoke('set_desktop_pet_appearance', { petId: opt.petId, enabled: opt.pet3d });
+          await refreshPreferences(saved);
+        } catch (error) {
+          status.textContent = String(error || '切换桌宠失败');
+          status.classList.add('visible');
+        }
+      });
+      contextSubmenu.appendChild(btn);
+    }
+  } else {
+    for (const item of PET_INTERACT_ITEMS) {
+      if (item.divider) {
+        const divider = document.createElement('div');
+        divider.className = 'submenu-divider';
+        divider.setAttribute('role', 'presentation');
+        divider.textContent = item.divider;
+        contextSubmenu.appendChild(divider);
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitem');
+      btn.dataset.petSubmenuAction = item.action;
+      btn.textContent = item.label;
+      btn.addEventListener('click', () => {
+        closeContextMenu();
+        runPresetAction(item.action);
+      });
+      contextSubmenu.appendChild(btn);
+    }
+  }
+  const activeTrigger = triggerEl || contextMenu.querySelector(`[data-pet-submenu="${groupKey}"]`);
+  for (const trigger of contextMenu.querySelectorAll('[data-pet-submenu]')) {
+    const matched = trigger.dataset.petSubmenu === groupKey;
+    trigger.classList.toggle('active', matched);
+    trigger.setAttribute('aria-expanded', String(matched));
+  }
+  contextSubmenu.hidden = false;
+  if (activeTrigger) {
+    const desiredTop = activeTrigger.offsetTop + contextMenu.offsetTop - 5;
+    const maxTop = Math.max(10, stage.clientHeight - contextSubmenu.offsetHeight - 10);
+    contextSubmenu.style.top = `${Math.max(10, Math.min(desiredTop, maxTop))}px`;
+  } else {
+    contextSubmenu.style.top = '12px';
+  }
+}
+
+function toggleContextMenu() {
+  confirmation.hidden = true;
+  const shouldOpen = contextMenu.hidden;
+  contextMenu.hidden = !shouldOpen;
+  closeContextSubmenu();
+}
+
 function closeContextMenu() {
   contextMenu.hidden = true;
+  closeContextSubmenu();
+}
+
+function runPresetAction(action, enabled) {
+  const key = String(action || '').trim();
+  if (!key) return;
+  if (key === 'roam') {
+    roaming = Boolean(enabled);
+    localStorage.setItem('pet.roam', roaming ? 'on' : 'off');
+    updateRoamLabel();
+    pauseWalk();
+    if (roaming) {
+      retrying = false;
+      walkTimer = setTimeout(beginWalk, 1800);
+    }
+    return;
+  }
+  if (bridge?.perform) {
+    const map3d = {
+      chat: 'work',
+      duet_chase: 'chase',
+      duet_hug: 'hug',
+      duet_share: 'share',
+      duet_collab: 'collab',
+      duet_visit: 'visit',
+      duet_high_five: 'five',
+      duet_lift: 'hug',
+      duet_stop: 'idle',
+      wardrobe: 'wardrobe',
+    };
+    bridge.perform(map3d[key] || key);
+    return;
+  }
+  if (key === 'wardrobe') {
+    status.textContent = '请先开启 3D 橘子猫模式';
+    status.classList.add('visible');
+    return;
+  }
+  if (key === 'duet_stop') {
+    if (activeDuetMode === 'duet') duetStage.exitDuet();
+    return;
+  }
+  const duetMap = {
+    duet_chase: 'duet_chat',
+    duet_hug: 'duet_visit',
+    duet_share: 'duet_high_five',
+    duet_collab: 'duet_deliver',
+    duet_visit: 'duet_visit',
+    duet_high_five: 'duet_high_five',
+    duet_lift: 'duet_lift_friend',
+  };
+  if (duetMap[key]) {
+    const scene = BUILTIN_DUET_SCENES[duetMap[key]];
+    if (scene) playDuetTheater({ ...scene.duet, hostName: currentHostLabel });
+    return;
+  }
+  if (activeDuetMode === 'duet') duetStage.exitDuet();
+  const workMap = {
+    read: 'research',
+    work: 'debug',
+    chat: 'takeover_chat',
+    ask: 'confirm_needed',
+    done: 'deliver',
+    demo: 'deliver',
+  };
+  if (workMap[key]) {
+    const scene = BUILTIN_PET_SCENES[workMap[key]];
+    if (scene) machine.playScriptCue(scene.script, scene.label);
+    return;
+  }
+  const soloScripts = {
+    pet: { steps: [{ durationMs: 900, offsetY: -10, scale: 1.08, gesture: 'cheer', eyeStyle: 'happy', emojiProp: '💕', bubble: '呼噜噜~ 好舒服' }] },
+    spin: { steps: [{ durationMs: 1000, offsetY: -22, spin: 360, scale: 1.1, gesture: 'cheer', emojiProp: '✨', bubble: '转一圈！' }] },
+    jump: { steps: [{ durationMs: 700, offsetY: -44, scale: 1.08, gesture: 'cheer', bubble: '跳起来！' }] },
+    ball: { steps: [{ durationMs: 950, offsetX: 18, offsetY: -28, spin: 180, gesture: 'high_five', emojiProp: '🧶', bubble: '追球球！' }] },
+    fish: { steps: [{ durationMs: 1100, offsetY: -8, scale: 1.06, gesture: 'cheer', eyeStyle: 'sparkle', emojiProp: '🐟', bubble: '啊呜真香~' }] },
+    stretch: { steps: [{ durationMs: 1100, offsetY: -16, scale: 1.12, gesture: 'rest', eyeStyle: 'sleepy', bubble: '伸个大懒腰~' }] },
+    room: { steps: [{ durationMs: 800, offsetY: -6, gesture: 'inspect', emojiProp: '🏡', bubble: '3D 模式下可以打开小屋哦~' }] },
+  };
+  if (key === 'nap') {
+    machine.playScriptCue({ steps: [{ durationMs: 2200, offsetY: 6, scale: 0.94, gesture: 'rest', eyeStyle: 'sleepy', emojiProp: '💤', bubble: '小睡一会~' }] }, '小睡一会~');
+    return;
+  }
+  if (key === 'reset') {
+    renderer.stopScript();
+    status.textContent = '';
+    status.classList.remove('visible');
+    return;
+  }
+  if (soloScripts[key]) {
+    machine.playScriptCue(soloScripts[key], soloScripts[key].steps[0].bubble);
+  }
 }
 
 const unlisten = await Promise.all([
@@ -295,6 +669,22 @@ const unlisten = await Promise.all([
     }
   }),
   listen('pet-preferences', (event) => refreshPreferences(event.payload)),
+  listen('pet-account-reset', (event) => {
+    closeContextMenu();
+    if (duetStage.active) duetStage.exitDuet();
+    confirmation.hidden = true;
+    if (duetQuickReply) duetQuickReply.hidden = true;
+    pendingOutgoingAction = null;
+    pendingDuetInteraction = null;
+    currentHostLabel = event.payload?.agentName?.trim() || 'Alice';
+    machine.setAgentSnapshot({ enabled: false });
+    status.textContent = '';
+    status.classList.remove('visible');
+    refreshPreferences().catch(() => {});
+  }),
+  listen('pet-preset-action', (event) => {
+    runPresetAction(event.payload?.action, event.payload?.enabled);
+  }),
   listen('pet-agent-status', (event) => {
     try {
       const snap = event.payload;
@@ -317,25 +707,15 @@ const unlisten = await Promise.all([
   listen('pet-duet-session', (event) => {
     const payload = event.payload;
     if (!payload || typeof payload !== 'object') return;
-    if (payload.active === false) {
-      const doneDuet = duetForTakeoverPhase({
-        phase: payload.phase || 'completed',
-        hostName: payload.hostName || currentHostLabel,
-        guestName: payload.guestName || '好友',
-        detail: payload.detail || '',
-      });
-      if (duetStage.active) {
-        playDuetTheater(doneDuet, { update: true });
-      }
-      return;
-    }
-    const liveDuet = duetForTakeoverPhase({
-      phase: payload.phase || 'chatting',
+    if (payload.active === false && !session) return;
+    const duet = duetForTakeoverPhase({
+      phase: payload.active === false ? 'completed' : payload.phase || 'chatting',
       hostName: payload.hostName || currentHostLabel,
       guestName: payload.guestName || '好友',
       detail: payload.detail || '',
     });
-    playDuetTheater(liveDuet, { update: duetStage.active });
+    session = { kind: 'session', duet };
+    pumpDuets();
   }),
   listen('pet-global-shortcut', (event) => {
     const action = event.payload?.action;
@@ -345,14 +725,28 @@ const unlisten = await Promise.all([
       renderer.triggerTapImpulse();
       status.textContent = '键盘操控已就绪：WASD移动 · 空格跳 · 1-5动作 · G小剧场';
       status.classList.add('visible');
-    } else if (action === 'play') {
-      if (activeDuetMode === 'duet') duetStage.exitDuet();
-      const scenes = Object.values(BUILTIN_PET_SCENES);
-      const picked = scenes[sceneRotateIndex % scenes.length];
-      sceneRotateIndex += 1;
-      machine.playScriptCue(picked.script, picked.label);
-    } else if (action === 'duet') {
-      if (activeDuetMode === 'duet') {
+    } else if (action === 'play' || action === 'play_scene') {
+      if (bridge?.perform) {
+        const scenes3d = ['pet', 'spin', 'jump', 'ball', 'fish', 'read', 'work', 'done'];
+        runPresetAction(scenes3d[sceneRotateIndex % scenes3d.length]);
+        sceneRotateIndex += 1;
+      } else {
+        if (activeDuetMode === 'duet') duetStage.exitDuet();
+        const scenes = Object.values(BUILTIN_PET_SCENES);
+        const picked = scenes[sceneRotateIndex % scenes.length];
+        sceneRotateIndex += 1;
+        machine.playScriptCue(picked.script, picked.label);
+      }
+    } else if (action === 'duet' || action === 'toggle_duet') {
+      if (bridge?.perform) {
+        if (activeDuetMode === 'duet') {
+          bridge.perform('idle');
+        } else {
+          const pairs3d = ['chase', 'hug', 'share', 'collab', 'visit', 'five'];
+          bridge.perform(pairs3d[duetRotateIndex % pairs3d.length]);
+          duetRotateIndex += 1;
+        }
+      } else if (activeDuetMode === 'duet') {
         duetStage.exitDuet();
       } else {
         const scenes = Object.values(BUILTIN_DUET_SCENES);
@@ -366,6 +760,11 @@ const unlisten = await Promise.all([
         ? '已开启鼠标穿透（Ctrl+Alt+T 恢复）'
         : '已恢复拖动与键盘操控';
       status.classList.add('visible');
+    }
+  }),
+  listen('pet-3d-wardrobe', (event) => {
+    if (bridge?.wardrobe && event.payload) {
+      bridge.wardrobe(event.payload);
     }
   }),
 ]);
@@ -433,6 +832,71 @@ function flushPetMove() {
     });
 }
 
+// Move the small native window, leaving the rest of the desktop clickable.
+const roamItem = contextMenu.querySelector('[data-pet-menu="roam"]');
+let roaming = localStorage.getItem('pet.roam') !== 'off';
+let walkTimer;
+let walking = false;
+function updateRoamLabel() {
+  if (roamItem) roamItem.textContent = roaming ? '暂停全屏漫游' : '开启全屏漫游';
+}
+function pauseWalk() {
+  clearTimeout(walkTimer);
+  if (walking) {
+    walking = false;
+    bridge?.stride(0);
+    if (!bridge) renderer.clearKeyboardPose();
+  }
+  if (roaming) walkTimer = setTimeout(beginWalk, 9000 + Math.random() * 12000);
+}
+function canWalk() {
+  const script = renderer.sequencer.activeScript;
+  // Connection retries are background activity, even when the provider reports a blocked task.
+  const retrying = ['thinking', 'blocked'].includes(renderer.state) &&
+    /^(正在连接 |等待本机客户端)/.test(renderer.agent?.detail || '');
+  return roaming && !document.hidden && preferences.motion !== 'reduced' &&
+    !preferences.agentDoNotDisturb && activeDuetMode === 'solo' &&
+    contextMenu.hidden && confirmation.hidden && !stage.matches(':hover') &&
+    !keyboard.held.size && (!script || script.idle) &&
+    (retrying || ['idle','offline'].includes(renderer.state)) &&
+    (bridge ? bridge.canRoam(retrying) : !worldFrame.hasAttribute('src'));
+}
+function beginWalk() {
+  if (!canWalk()) return pauseWalk();
+  walking = true;
+  let dx = Math.random() < .5 ? -3 : 3;
+  let dy = Math.floor(Math.random() * 5) - 2;
+  let prev;
+  let facing;
+  const end = performance.now() + 2200 + Math.random() * 2600;
+  function step() {
+    if (!walking || performance.now() >= end || !canWalk()) return pauseWalk();
+    // Stay in the current work area during idle walks, including offset monitors.
+    const { availLeft, availTop, availWidth, availHeight } = window.screen;
+    if (window.screenX + dx < availLeft) dx = Math.abs(dx);
+    else if (window.screenX + outerWidth + dx > availLeft + availWidth) dx = -Math.abs(dx);
+    if (window.screenY + dy < availTop) dy = Math.abs(dy);
+    else if (window.screenY + outerHeight + dy > availTop + availHeight) dy = -Math.abs(dy);
+    if (bridge) bridge.stride(Math.sign(dx));
+    else if (facing !== Math.sign(dx)) {
+      facing = Math.sign(dx);
+      renderer.setFacing(facing);
+      renderer.setKeyboardPose({lean:.16,bounceAmp:4,bounceRate:2,gesture:'carry',gazeX:.5});
+    }
+    invoke('move_desktop_pet_by', { dx, dy }).then(pos => {
+      if (!walking) return;
+      if (prev && pos) {
+        if (prev[0] === pos[0]) dx = -dx;
+        if (prev[1] === pos[1]) dy = -dy;
+      }
+      prev = pos;
+      walkTimer = setTimeout(step, 40);
+    }).catch(pauseWalk);
+  }
+  step();
+}
+updateRoamLabel();
+stage.addEventListener('pointerdown', pauseWalk);
 const keyboard = new PetKeyboardController({
   onMove: (dx, dy, { dirX }) => {
     if (dirX) {
@@ -444,6 +908,8 @@ const keyboard = new PetKeyboardController({
     flushPetMove();
   },
   onMoveStateChange: ({ moving, dirX, dirY, dash }) => {
+    if (moving) pauseWalk();
+    bridge?.stride(moving ? dirX || lastFacing : 0);
     stage?.classList.toggle('keyboard-active', moving);
     if (moving) {
       if (dirX) {
@@ -469,6 +935,10 @@ const keyboard = new PetKeyboardController({
     }
   },
   onJump: () => {
+    if (bridge?.perform) {
+      bridge.perform('jump');
+      return;
+    }
     renderer.triggerTapImpulse();
     machine.playScriptCue({
       steps: [
@@ -499,12 +969,27 @@ const keyboard = new PetKeyboardController({
     }, '起跳~！', '⭐');
   },
   onScene: (sceneKey) => {
+    if (bridge?.perform) {
+      const sceneMap = {
+        research: 'read',
+        debug: 'work',
+        takeover_chat: 'work',
+        confirm_needed: 'ask',
+        deliver: 'done',
+      };
+      bridge.perform(sceneMap[sceneKey] || 'work');
+      return;
+    }
     const scene = BUILTIN_PET_SCENES[sceneKey];
     if (!scene?.script) return;
     if (activeDuetMode === 'duet') duetStage.exitDuet();
     machine.playScriptCue(scene.script, scene.label);
   },
   onWave: () => {
+    if (bridge?.perform) {
+      bridge.perform('pet');
+      return;
+    }
     if (activeDuetMode === 'duet') duetStage.exitDuet();
     machine.playScriptCue({
       steps: [
@@ -524,6 +1009,16 @@ const keyboard = new PetKeyboardController({
     }, '嗨！收到键盘招呼啦~', '👋');
   },
   onDuet: () => {
+    if (bridge?.perform) {
+      if (activeDuetMode === 'duet') {
+        bridge.perform('idle');
+      } else {
+        const pairs3d = ['chase', 'hug', 'share', 'collab', 'visit', 'five'];
+        bridge.perform(pairs3d[duetRotateIndex % pairs3d.length]);
+        duetRotateIndex += 1;
+      }
+      return;
+    }
     if (activeDuetMode === 'duet') {
       duetStage.exitDuet();
       return;
@@ -536,6 +1031,10 @@ const keyboard = new PetKeyboardController({
   onEscape: () => {
     if (!contextMenu.hidden) {
       closeContextMenu();
+      return;
+    }
+    if (bridge?.perform) {
+      bridge.perform('idle');
       return;
     }
     if (activeDuetMode === 'duet') {
@@ -561,6 +1060,11 @@ pet.addEventListener('click', (event) => {
   machine.playScriptCue(script, '你好，我是你的桌面伙伴~');
 });
 
+pet.addEventListener('dblclick', () => {
+  closeContextMenu();
+  invoke('pet_open_shell_module', { module: 'agent' }).catch(() => {});
+});
+
 duetStageEl?.addEventListener('click', () => {
   pet.focus();
 });
@@ -577,12 +1081,11 @@ pet.addEventListener('blur', () => {
 // Right-click quick context menu
 stage.addEventListener('contextmenu', (event) => {
   event.preventDefault();
-  confirmation.hidden = true;
-  contextMenu.hidden = !contextMenu.hidden;
+  toggleContextMenu();
 });
 
 document.addEventListener('pointerdown', (event) => {
-  if (!contextMenu.hidden && !event.target.closest('#pet-context-menu')) {
+  if (!contextMenu.hidden && !event.target.closest('#pet-context-menu, #pet-context-submenu')) {
     closeContextMenu();
   }
 });
@@ -604,12 +1107,46 @@ document.addEventListener('visibilitychange', () => {
   syncStagePowerState();
 });
 
+for (const trigger of contextMenu.querySelectorAll('[data-pet-submenu]')) {
+  const groupKey = trigger.dataset.petSubmenu;
+  trigger.addEventListener('mouseenter', () => {
+    openContextSubmenu(groupKey, trigger);
+  });
+  trigger.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (activeSubmenuKey === groupKey && !contextSubmenu.hidden) {
+      closeContextSubmenu();
+    } else {
+      openContextSubmenu(groupKey, trigger);
+    }
+  });
+}
+
+contextSubmenu.addEventListener('mouseenter', clearSubmenuCloseTimer);
+contextSubmenu.addEventListener('mouseleave', scheduleSubmenuClose);
+contextMenu.addEventListener('mouseleave', scheduleSubmenuClose);
+
 for (const item of contextMenu.querySelectorAll('[data-pet-menu]')) {
+  item.addEventListener('mouseenter', () => {
+    closeContextSubmenu();
+  });
   item.addEventListener('click', async () => {
     const action = item.dataset.petMenu;
     closeContextMenu();
     try {
-      if (action === 'agent' || action === 'messages' || action === 'pet') {
+      if (action === 'roam') {
+        roaming = !roaming;
+        localStorage.setItem('pet.roam', roaming ? 'on' : 'off');
+        updateRoamLabel();
+        pauseWalk();
+        if (roaming) {
+          clearTimeout(walkTimer);
+          walkTimer = setTimeout(beginWalk, 1800);
+        }
+      } else if (action === 'dimension') {
+        const saved = await invoke('set_desktop_pet_appearance', { petId: null, enabled: !bridge });
+        await refreshPreferences(saved);
+      } else if (action === 'agent' || action === 'messages' || action === 'pet') {
         await invoke('pet_open_shell_module', { module: action });
       } else if (action === 'play') {
         if (activeDuetMode === 'duet') duetStage.exitDuet();
@@ -646,6 +1183,8 @@ status.addEventListener('click', async () => {
 });
 
 window.addEventListener('beforeunload', () => {
+  clearTimeout(visitTimer);
+  clearTimeout(walkTimer);
   keyboard.dispose();
   duetStage.dispose();
   machine.dispose();

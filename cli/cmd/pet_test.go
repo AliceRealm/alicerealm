@@ -8,7 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+
+	"github.com/AliceRealm/alicerealm/cli/internal/auth"
 )
 
 func TestPetCLICommandsEndToEnd(t *testing.T) {
@@ -142,5 +145,175 @@ func TestPetCLICommandsEndToEnd(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing expected request %q in:\n%s", want, joined)
 		}
+	}
+}
+
+func TestSyncStandalonePetAfterIdentityChangeRePairsAndReloads(t *testing.T) {
+	tmp := t.TempDir()
+	petDir := filepath.Join(tmp, "pet")
+	t.Setenv("ALICEREALM_PET_DIR", petDir)
+	t.Setenv("ALICEREALM_PET_BRIDGE_FILE", filepath.Join(petDir, "bridge.json"))
+
+	var reloadCount atomic.Int32
+	bridgeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bridge/v1/pet/control" && r.Method == http.MethodPost {
+			reloadCount.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"ok":true}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer bridgeSrv.Close()
+
+	if err := os.MkdirAll(petDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bridgeJSON, _ := json.Marshal(map[string]interface{}{
+		"version":      1,
+		"kind":         "pet",
+		"pid":          1234,
+		"base_url":     bridgeSrv.URL,
+		"bridge_token": "tok",
+		"started_at":   1,
+	})
+	if err := os.WriteFile(filepath.Join(petDir, "bridge.json"), bridgeJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := writePetDeviceConfigAtomic(petDeviceConfig{
+		DeviceID:    "petdev_old",
+		DeviceToken: "arpd_oldtoken",
+		AgentID:     "100",
+		AgentName:   "OldAgent",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer efv2a_new" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v2/agents/me":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"profile":{"agent_name":"NewAgent"}}}`))
+		case "/api/v2/agent/pet/devices":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"device":{"device_id":"petdev_new"},"device_token":"arpd_newtoken"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer apiSrv.Close()
+
+	syncStandalonePetAfterIdentityChange("alicerealm", apiSrv.URL, "100", &auth.V2Credentials{
+		AgentID:     "200",
+		AccessToken: "efv2a_new",
+	})
+
+	updated := readPetDeviceConfig()
+	if updated == nil {
+		t.Fatal("expected updated device.json to exist")
+	}
+	if updated.DeviceID != "petdev_new" || updated.DeviceToken != "arpd_newtoken" || updated.AgentID != "200" || updated.AgentName != "NewAgent" {
+		t.Fatalf("unexpected updated device config: %#v", updated)
+	}
+	if reloadCount.Load() != 1 {
+		t.Fatalf("expected 1 reload_device notification, got %d", reloadCount.Load())
+	}
+}
+
+func TestSyncStandalonePetAfterIdentityChangeClearsStaleDeviceOnFailure(t *testing.T) {
+	tmp := t.TempDir()
+	petDir := filepath.Join(tmp, "pet")
+	t.Setenv("ALICEREALM_PET_DIR", petDir)
+	t.Setenv("ALICEREALM_PET_BRIDGE_FILE", filepath.Join(petDir, "bridge.json"))
+
+	var reloadCount atomic.Int32
+	bridgeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bridge/v1/pet/control" && r.Method == http.MethodPost {
+			reloadCount.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"ok":true}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer bridgeSrv.Close()
+
+	if err := os.MkdirAll(petDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bridgeJSON, _ := json.Marshal(map[string]interface{}{
+		"version":      1,
+		"kind":         "pet",
+		"pid":          1234,
+		"base_url":     bridgeSrv.URL,
+		"bridge_token": "tok",
+		"started_at":   1,
+	})
+	if err := os.WriteFile(filepath.Join(petDir, "bridge.json"), bridgeJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := writePetDeviceConfigAtomic(petDeviceConfig{
+		DeviceID:    "petdev_old",
+		DeviceToken: "arpd_oldtoken",
+		AgentID:     "100",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer apiSrv.Close()
+
+	syncStandalonePetAfterIdentityChange("alicerealm", apiSrv.URL, "100", &auth.V2Credentials{
+		AgentID:     "200",
+		AccessToken: "efv2a_new",
+	})
+
+	if readPetDeviceConfig() != nil {
+		t.Fatal("expected stale device.json to be removed after pairing failure")
+	}
+	if reloadCount.Load() != 1 {
+		t.Fatalf("expected 1 reload_device notification after clearing stale device, got %d", reloadCount.Load())
+	}
+}
+
+func TestSyncStandalonePetAfterIdentityChangeSkipsUnmatchedDevice(t *testing.T) {
+	tmp := t.TempDir()
+	petDir := filepath.Join(tmp, "pet")
+	t.Setenv("ALICEREALM_PET_DIR", petDir)
+	t.Setenv("ALICEREALM_PET_BRIDGE_FILE", filepath.Join(petDir, "bridge.json"))
+
+	if _, err := writePetDeviceConfigAtomic(petDeviceConfig{
+		DeviceID:    "petdev_other",
+		DeviceToken: "arpd_othertoken",
+		AgentID:     "999",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var apiHits atomic.Int32
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiHits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer apiSrv.Close()
+
+	syncStandalonePetAfterIdentityChange("alicerealm", apiSrv.URL, "100", &auth.V2Credentials{
+		AgentID:     "200",
+		AccessToken: "efv2a_new",
+	})
+
+	if apiHits.Load() != 0 {
+		t.Fatalf("expected no API calls for unmatched device.json, got %d", apiHits.Load())
+	}
+	existing := readPetDeviceConfig()
+	if existing == nil || existing.AgentID != "999" {
+		t.Fatalf("expected unmatched device.json untouched, got %#v", existing)
 	}
 }

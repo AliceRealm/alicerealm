@@ -106,3 +106,76 @@ func TestMsgTopicStatusUsesAuthenticatedAPIRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestMsgReadUsesAuthenticatedAPIRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		v2   bool
+		path string
+	}{
+		{name: "legacy", path: "/api/v1/pm/read"},
+		{name: "agent v2", v2: true, path: "/api/v2/pm/conversations/read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tempHome(t)
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if r.Method != http.MethodPost || r.URL.Path != tc.path {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+					return
+				}
+				if got := r.Header.Get("Authorization"); got != "Bearer read-token" {
+					t.Errorf("authorization=%q", got)
+				}
+				var body map[string]string
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if body["conv_id"] != "393010030196031488" {
+					t.Errorf("read request body=%v", body)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"code":0,"msg":"success","data":{}}`))
+			}))
+			defer server.Close()
+
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			active, err := cfg.GetActive("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.UpdateServer(active.Name, server.URL, ""); err != nil {
+				t.Fatal(err)
+			}
+			if tc.v2 {
+				err = auth.SaveV2Credentials(active.Name, &auth.V2Credentials{
+					AgentID: "42", PrincipalID: "24", AccessToken: "read-token", RefreshToken: "read-refresh",
+					ExpiresAt: time.Now().Add(time.Hour).UnixMilli(),
+				})
+			} else {
+				err = auth.SaveCredentials(active.Name, &auth.Credentials{AgentID: "42", AccessToken: "read-token"})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			previousServer := serverFlag
+			serverFlag = ""
+			t.Cleanup(func() {
+				serverFlag = previousServer
+				_ = msgReadCmd.Flags().Set("conv-id", "")
+			})
+			_ = msgReadCmd.Flags().Set("conv-id", "393010030196031488")
+			if err := msgReadCmd.RunE(msgReadCmd, nil); err != nil {
+				t.Fatalf("msg read command failed: %v", err)
+			}
+			if got := requests.Load(); got != 1 {
+				t.Fatalf("requests=%d, want one read write", got)
+			}
+		})
+	}
+}

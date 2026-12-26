@@ -1,6 +1,6 @@
 [package]
 name = "alicerealm-desktop"
-version = "0.2.9"
+version = "0.3.0"
 description = "AliceRealm desktop dashboard and pet host"
 authors = ["AliceRealm"]
 edition = "2021"
@@ -12,6 +12,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
 
 [dependencies]
 futures-util = "0.3"

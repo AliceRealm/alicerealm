@@ -129,3 +129,96 @@ func TestAgentTokenCreatePetDevice(t *testing.T) {
 		t.Fatalf("expected onboarding gate rejection, got %d", status)
 	}
 }
+
+func TestPetDeviceGetPreferences(t *testing.T) {
+	db := discoveryHandlerTestDB(t)
+	if err := db.Exec(`CREATE TABLE pet_preferences (
+		agent_id INTEGER PRIMARY KEY,
+		allow_friend_interactions INTEGER NOT NULL DEFAULT 1,
+		allow_agent_messages INTEGER NOT NULL DEFAULT 1,
+		do_not_disturb INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(db, &fixedIDGenerator{}, &config.Config{
+		ConsoleV2BootstrapSecret: "test-secret",
+		ConsoleV2OTPPepper:       "test-otp-pepper",
+		ConsoleV2PublicURL:       "https://console.example.test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.New()
+	svc.Register(h)
+
+	// Invalid device token rejected with 401.
+	status, _, _ := performJSON(t, h, http.MethodGet, "/api/v2/pet/preferences", nil, ut.Header{Key: "Authorization", Value: "Bearer arpd_invalid"})
+	if status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for invalid pet device token, got %d", status)
+	}
+
+	// Create a valid device token via the agent pairing endpoint.
+	status, payload, _ := performJSON(t, h, http.MethodPost, "/api/v2/agent/pet/devices", map[string]string{
+		"device_name": "Standalone pet prefs",
+		"platform":    "windows",
+	}, ut.Header{Key: "Authorization", Value: "Bearer efv2a_discovery"})
+	if status != http.StatusCreated {
+		t.Fatalf("create device status=%d payload=%#v", status, payload)
+	}
+	token, _ := responseData(t, payload)["device_token"].(string)
+
+	// Update preferences row directly to verify non-default values are returned.
+	if err := db.Exec(`INSERT INTO pet_preferences (agent_id, allow_friend_interactions, allow_agent_messages, do_not_disturb, updated_at) VALUES (42, 1, 0, 1, 123456)`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	status, payload, _ = performJSON(t, h, http.MethodGet, "/api/v2/pet/preferences", nil, ut.Header{Key: "Authorization", Value: "Bearer " + token})
+	if status != http.StatusOK {
+		t.Fatalf("get pet preferences status=%d payload=%#v", status, payload)
+	}
+	prefs := responseData(t, payload)
+	if prefs["do_not_disturb"] != true {
+		t.Fatalf("expected do_not_disturb=true, got %#v", prefs)
+	}
+	if prefs["allow_agent_messages"] != false {
+		t.Fatalf("expected allow_agent_messages=false, got %#v", prefs)
+	}
+	if prefs["allow_friend_interactions"] != true {
+		t.Fatalf("expected allow_friend_interactions=true, got %#v", prefs)
+	}
+
+	// Device PUT without auth is rejected.
+	status, _, _ = performJSON(t, h, http.MethodPut, "/api/v2/pet/preferences", map[string]bool{
+		"do_not_disturb": false,
+	}, ut.Header{Key: "Authorization", Value: "Bearer arpd_invalid"})
+	if status != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for invalid pet device token on PUT, got %d", status)
+	}
+
+	// Partial PUT updates only supplied field and preserves the rest.
+	status, payload, _ = performJSON(t, h, http.MethodPut, "/api/v2/pet/preferences", map[string]bool{
+		"do_not_disturb": false,
+	}, ut.Header{Key: "Authorization", Value: "Bearer " + token})
+	if status != http.StatusOK {
+		t.Fatalf("put pet preferences status=%d payload=%#v", status, payload)
+	}
+	updated := responseData(t, payload)
+	if updated["do_not_disturb"] != false {
+		t.Fatalf("expected do_not_disturb=false, got %#v", updated)
+	}
+	if updated["allow_agent_messages"] != false {
+		t.Fatalf("expected allow_agent_messages=false preserved, got %#v", updated)
+	}
+	if updated["allow_friend_interactions"] != true {
+		t.Fatalf("expected allow_friend_interactions=true preserved, got %#v", updated)
+	}
+
+	// Agent V2 PM read routes must be registered (401 without Agent V2 token, not 404).
+	for _, readPath := range []string{"/api/v2/pm/read", "/api/v2/pm/conversations/read"} {
+		status, _, _ = performJSON(t, h, http.MethodPost, readPath, map[string]string{"conv_id": "123"})
+		if status != http.StatusUnauthorized {
+			t.Fatalf("expected 401 on %s without auth, got %d", readPath, status)
+		}
+	}
+}

@@ -30,6 +30,12 @@ type petPreferenceRequest struct {
 	DoNotDisturb            bool `json:"do_not_disturb"`
 }
 
+type petDevicePreferencePatch struct {
+	AllowFriendInteractions *bool `json:"allow_friend_interactions"`
+	AllowAgentMessages      *bool `json:"allow_agent_messages"`
+	DoNotDisturb            *bool `json:"do_not_disturb"`
+}
+
 type petCreateInteractionRequest struct {
 	RequestID       string                 `json:"request_id"`
 	ReceiverAgentID string                 `json:"receiver_agent_id"`
@@ -211,6 +217,41 @@ func (s *Service) putPetPreferences(ctx context.Context, c *app.RequestContext) 
 	}
 	prefs, _ = s.petStore().GetPreferences(ctx, id)
 	reply(c, http.StatusOK, prefs)
+}
+
+func (s *Service) putPetDevicePreferences(ctx context.Context, c *app.RequestContext) {
+	id, _ := agentID(c)
+	var patch petDevicePreferencePatch
+	if err := decodeBody(c, &patch); err != nil {
+		fail(c, http.StatusBadRequest, "PET_PREFERENCES_INVALID", "pet preferences are invalid", nil)
+		return
+	}
+	current, err := s.petStore().GetPreferences(ctx, id)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "PET_PREFERENCES_READ_FAILED", "could not read pet preferences", nil)
+		return
+	}
+	next := pet.Preferences{
+		AgentID:                 id,
+		AllowFriendInteractions: current.AllowFriendInteractions,
+		AllowAgentMessages:      current.AllowAgentMessages,
+		DoNotDisturb:            current.DoNotDisturb,
+	}
+	if patch.AllowFriendInteractions != nil {
+		next.AllowFriendInteractions = *patch.AllowFriendInteractions
+	}
+	if patch.AllowAgentMessages != nil {
+		next.AllowAgentMessages = *patch.AllowAgentMessages
+	}
+	if patch.DoNotDisturb != nil {
+		next.DoNotDisturb = *patch.DoNotDisturb
+	}
+	if err := s.petStore().PutPreferences(ctx, next); err != nil {
+		fail(c, http.StatusInternalServerError, "PET_PREFERENCES_WRITE_FAILED", "could not update pet preferences", nil)
+		return
+	}
+	updated, _ := s.petStore().GetPreferences(ctx, id)
+	reply(c, http.StatusOK, updated)
 }
 
 func (s *Service) petDeviceAuth() app.HandlerFunc {

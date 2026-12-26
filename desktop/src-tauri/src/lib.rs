@@ -33,6 +33,7 @@ mod desktop_platform;
 mod local_homes;
 mod message_takeover;
 mod universal_chat_runtime;
+mod watch_routes;
 
 pub(crate) const API_ORIGIN: &str = "https://app.alicerealm.com";
 const PET_STREAM_URL: &str = "wss://stream.alicerealm.com/api/v2/pet/events/ws";
@@ -174,6 +175,7 @@ fn clamp_pet_move_delta(value: i32) -> i32 {
 #[serde(default)]
 struct PetPreferences {
     pet_id: String,
+    pet3d: Option<bool>,
     size: String,
     motion: String,
     animation_speed: f64,
@@ -189,6 +191,7 @@ impl Default for PetPreferences {
     fn default() -> Self {
         Self {
             pet_id: "alice-orbit".into(),
+            pet3d: None,
             size: "medium".into(),
             motion: "full".into(),
             animation_speed: 1.0,
@@ -323,18 +326,76 @@ pub(crate) fn set_pet_passthrough<R: Runtime>(
     Ok(())
 }
 
-fn pet_preferences_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+fn shared_pet_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("ALICEREALM_PET_DIR") {
+        let p = PathBuf::from(dir);
+        if !p.as_os_str().is_empty() {
+            return Some(p);
+        }
+    }
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|home| PathBuf::from(home).join(".alicerealm").join("pet"))
+}
+
+fn sanitize_pet_agent_id(agent_id: Option<&str>) -> Option<String> {
+    let raw = agent_id?.trim();
+    if raw.is_empty() || raw.len() > 64 {
+        return None;
+    }
+    if raw
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        Some(raw.to_string())
+    } else {
+        None
+    }
+}
+
+fn active_pet_agent_id() -> Option<String> {
+    let path = shared_pet_dir()?.join("device.json");
+    let raw = fs::read_to_string(path).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    sanitize_pet_agent_id(val.get("agent_id").and_then(Value::as_str))
+}
+
+fn legacy_pet_preferences_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map(|directory| directory.join("pet-preferences.json"))
         .map_err(|error| error.to_string())
 }
 
+fn pet_preferences_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    if let Some(dir) = shared_pet_dir() {
+        if let Some(id) = active_pet_agent_id() {
+            return Ok(dir.join(format!("preferences-{id}.json")));
+        }
+        return Ok(dir.join("preferences.json"));
+    }
+    legacy_pet_preferences_path(app)
+}
+
+fn known_pet(id: &str) -> bool {
+    static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        struct Character {
+            id: String,
+        }
+        serde_json::from_str::<Vec<Character>>(include_str!("../../../pkg/pet/characters.json"))
+            .expect("invalid bundled pet catalog")
+            .into_iter()
+            .map(|pet| pet.id)
+            .collect()
+    })
+    .iter()
+    .any(|known| known == id)
+}
+
 fn validate_pet_preferences(value: PetPreferences) -> Result<PetPreferences, String> {
-    if !matches!(
-        value.pet_id.as_str(),
-        "alice-orbit" | "alice-blue" | "realm-night"
-    ) {
+    if !known_pet(&value.pet_id) {
         return Err("不支持的桌宠素材包".into());
     }
     if !matches!(value.size.as_str(), "small" | "medium" | "large") {
@@ -364,10 +425,29 @@ fn validate_pet_preferences(value: PetPreferences) -> Result<PetPreferences, Str
 
 fn load_pet_preferences<R: Runtime>(app: &AppHandle<R>) -> Result<PetPreferences, String> {
     let path = pet_preferences_path(app)?;
-    let bytes = match fs::read(path) {
+    let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(PetPreferences::default())
+            if let Some(dir) = shared_pet_dir() {
+                let fallback_shared = dir.join("preferences.json");
+                if fallback_shared != path {
+                    if let Ok(b) = fs::read(&fallback_shared) {
+                        let prefs: PetPreferences =
+                            serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+                        return validate_pet_preferences(prefs);
+                    }
+                }
+            }
+            if let Ok(legacy) = legacy_pet_preferences_path(app) {
+                if legacy != path {
+                    if let Ok(b) = fs::read(&legacy) {
+                        let prefs: PetPreferences =
+                            serde_json::from_slice(&b).map_err(|e| e.to_string())?;
+                        return validate_pet_preferences(prefs);
+                    }
+                }
+            }
+            return Ok(PetPreferences::default());
         }
         Err(error) => return Err(error.to_string()),
     };
@@ -387,21 +467,32 @@ pub(crate) fn save_pet_preferences<R: Runtime>(
     fs::write(path, bytes).map_err(|error| error.to_string())
 }
 
-fn pet_window_state_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+fn legacy_pet_window_state_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map(|directory| directory.join("pet-window-state.json"))
         .map_err(|error| error.to_string())
 }
 
+fn pet_window_state_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    if let Some(dir) = shared_pet_dir() {
+        return Ok(dir.join("window-state.json"));
+    }
+    legacy_pet_window_state_path(app)
+}
+
 fn load_pet_window_state<R: Runtime>(app: &AppHandle<R>) -> PetWindowState {
-    let Ok(path) = pet_window_state_path(app) else {
-        return PetWindowState::default();
-    };
-    let Ok(bytes) = fs::read(path) else {
-        return PetWindowState::default();
-    };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    if let Ok(path) = pet_window_state_path(app) {
+        if let Ok(bytes) = fs::read(&path) {
+            return serde_json::from_slice(&bytes).unwrap_or_default();
+        }
+    }
+    if let Ok(legacy) = legacy_pet_window_state_path(app) {
+        if let Ok(bytes) = fs::read(&legacy) {
+            return serde_json::from_slice(&bytes).unwrap_or_default();
+        }
+    }
+    PetWindowState::default()
 }
 
 fn save_pet_window_state<R: Runtime>(app: &AppHandle<R>, state: &PetWindowState) {
@@ -985,7 +1076,7 @@ fn sanitize_duet_script_value(input: &Value) -> Option<Value> {
         .get("guest_pet_id")
         .or_else(|| obj.get("guestPetId"))
         .and_then(Value::as_str)
-        .filter(|id| matches!(*id, "alice-orbit" | "alice-blue" | "realm-night"))
+        .filter(|id| known_pet(id))
         .unwrap_or("");
     let nav_target = obj
         .get("nav_target")
@@ -1032,30 +1123,58 @@ pub(crate) async fn send_pet_action(app: AppHandle, action: PetAction) -> Result
     .map(|value| clean_single_line_text(Some(&value), 40))
     .unwrap_or_default();
     let sender_pet_id = load_pet_preferences(&app)
-        .map(|prefs| prefs.pet_id)
-        .unwrap_or_else(|_| "alice-orbit".into());
-    let runtime = app.state::<PetRuntime>();
-    let response = runtime
-        .client
-        .post(format!("{API_ORIGIN}/api/v2/pet/interactions"))
-        .bearer_auth(&token)
-        .json(&InteractionRequest {
-            request_id: format!("desktop-{}", Uuid::new_v4()),
-            receiver_agent_id: action.receiver_agent_id,
-            event_type: action.event_type,
-            payload: InteractionPayload {
-                message: action.message,
-                gift_id: action.gift_id,
-                emote_id: action.emote_id,
-                reply_to_interaction_id: action.reply_to_interaction_id,
-                sender_name,
-                sender_pet_id,
-                duet_beats: action.duet_beats,
-            },
+        .map(|prefs| {
+            if prefs.pet3d == Some(true) {
+                "ginger-cat".to_string()
+            } else {
+                prefs.pet_id
+            }
         })
-        .send()
+        .unwrap_or_else(|_| "alice-orbit".into());
+    let gift_id = if action.event_type == "gift" && action.gift_id.trim().is_empty() {
+        "star_prism".to_string()
+    } else {
+        action.gift_id
+    };
+    let emote_id = if action.event_type == "emote" && action.emote_id.trim().is_empty() {
+        "sparkle_cheer".to_string()
+    } else {
+        action.emote_id
+    };
+    let runtime = app.state::<PetRuntime>();
+    let post_once = |pet_id_val: String| {
+        let client = runtime.client.clone();
+        let url = format!("{API_ORIGIN}/api/v2/pet/interactions");
+        let token = token.clone();
+        let req = InteractionRequest {
+            request_id: format!("desktop-{}", Uuid::new_v4()),
+            receiver_agent_id: action.receiver_agent_id.clone(),
+            event_type: action.event_type.clone(),
+            payload: InteractionPayload {
+                message: action.message.clone(),
+                gift_id: gift_id.clone(),
+                emote_id: emote_id.clone(),
+                reply_to_interaction_id: action.reply_to_interaction_id.clone(),
+                sender_name: sender_name.clone(),
+                sender_pet_id: pet_id_val,
+                duet_beats: action.duet_beats.clone(),
+            },
+        };
+        async move { client.post(url).bearer_auth(&token).json(&req).send().await }
+    };
+    let mut response = post_once(sender_pet_id.clone())
         .await
         .map_err(|error| error.to_string())?;
+    if response.status() == StatusCode::BAD_REQUEST
+        && !matches!(
+            sender_pet_id.as_str(),
+            "" | "alice-orbit" | "alice-blue" | "realm-night"
+        )
+    {
+        response = post_once(String::new())
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     if response.status() == StatusCode::UNAUTHORIZED {
         delete_device_token();
         emit_connection(&app, "offline", "桌宠设备授权已失效，请重新连接");
@@ -1369,6 +1488,41 @@ fn start_message_realtime(app: AppHandle, token: String) {
             }
         }));
     };
+}
+
+#[tauri::command]
+async fn pet_gallery(
+    runtime: State<'_, PetRuntime>,
+    action: String,
+    design: Option<Value>,
+) -> Result<Value, String> {
+    let token = load_device_token().ok_or("请先连接桌宠设备")?;
+    let url = format!("{API_ORIGIN}/api/v2/pet/gallery");
+    let request = match action.as_str() {
+        "list" => runtime.client.get(url),
+        "publish" => {
+            let value = design.ok_or("请选择作品")?;
+            if !value.is_object() || value.to_string().len() > 1024 {
+                return Err("作品格式无效".into());
+            }
+            runtime.client.post(url).json(&value)
+        }
+        "withdraw" => runtime.client.delete(url),
+        _ => return Err("未知集市操作".into()),
+    };
+    let response = request
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|_| "集市连接失败")?;
+    if !response.status().is_success() {
+        return Err(format!("集市请求失败 ({})", response.status()));
+    }
+    let mut result: Value = response.json().await.map_err(|_| "集市数据无效")?;
+    if !result["data"].is_array() {
+        return Err("集市数据无效".into());
+    }
+    Ok(result["data"].take())
 }
 
 #[tauri::command]
@@ -1917,6 +2071,20 @@ fn move_desktop_pet_by(app: AppHandle, dx: i32, dy: i32) -> Result<(i32, i32), S
 }
 
 #[tauri::command]
+fn set_desktop_pet_appearance(
+    app: AppHandle,
+    pet_id: Option<String>,
+    enabled: bool,
+) -> Result<PetPreferences, String> {
+    let mut prefs = load_pet_preferences(&app)?;
+    if let Some(id) = pet_id {
+        prefs.pet_id = id;
+    }
+    prefs.pet3d = Some(enabled);
+    set_desktop_pet_preferences(app, prefs)
+}
+
+#[tauri::command]
 fn set_desktop_pet_preferences(
     app: AppHandle,
     preferences: PetPreferences,
@@ -1931,6 +2099,21 @@ fn set_desktop_pet_preferences(
     }
     if let Some(runtime) = app.try_state::<approval_bridge::ApprovalRuntime>() {
         approval_bridge::refresh_agent_link(&app, &runtime);
+    }
+    if let Some(token) = load_device_token() {
+        let dnd = preferences.agent_do_not_disturb;
+        let client = app
+            .try_state::<PetRuntime>()
+            .map(|rt| rt.client.clone())
+            .unwrap_or_else(Client::new);
+        tauri::async_runtime::spawn(async move {
+            let _ = client
+                .put(format!("{API_ORIGIN}/api/v2/pet/preferences"))
+                .bearer_auth(token)
+                .json(&json!({ "do_not_disturb": dnd }))
+                .send()
+                .await;
+        });
     }
     Ok(preferences)
 }
@@ -2206,6 +2389,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            pet_gallery,
             ack_pet_interaction,
             confirm_pet_action,
             cancel_pet_action,
@@ -2214,6 +2398,7 @@ pub fn run() {
             set_desktop_pet_visibility,
             set_desktop_pet_passthrough,
             get_desktop_pet_preferences,
+            set_desktop_pet_appearance,
             set_desktop_pet_preferences,
             pet_open_shell_module,
             set_desktop_pet_stage_mode,
@@ -2282,7 +2467,9 @@ pub fn run() {
             universal_chat_runtime::universal_agent_respond_approval,
             message_takeover::desktop_agent_takeover_turn,
             message_takeover::desktop_agent_summarize_conversation,
-            message_takeover::desktop_agent_takeover_stop
+            message_takeover::desktop_agent_takeover_stop,
+            watch_routes::desktop_get_watch_routes,
+            watch_routes::desktop_save_watch_routes
         ])
         .setup(|app| {
             let approval_runtime = approval_bridge::start(app.handle().clone())?;
@@ -2447,6 +2634,15 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pet_catalog_validates_bundled_characters() {
+        for id in ["alice-orbit", "ginger-cat", "mint-bunny"] {
+            assert!(super::known_pet(id));
+        }
+        assert!(!super::known_pet("../unknown"));
+        assert!(!super::known_pet(""));
+    }
+
     use super::*;
     use keyring::Entry;
 

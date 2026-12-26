@@ -19,6 +19,16 @@ description = "Allows the standalone pet renderer to read non-secret pet appeara
 commands.allow = ["get_desktop_pet_preferences"]
 
 [[permission]]
+identifier = "allow-set-desktop-pet-appearance"
+description = "Allows switching between 2D characters and the 3D companion mode."
+commands.allow = ["set_desktop_pet_appearance"]
+
+[[permission]]
+identifier = "allow-pet-gallery"
+description = "Browse and manage the current agent's pet design gallery slot."
+commands.allow = ["pet_gallery"]
+
+[[permission]]
 identifier = "allow-desktop-agent-link-status"
 description = "Allows the standalone pet renderer to inspect local Agent activity without exposing bridge tokens."
 commands.allow = ["desktop_agent_link_status"]
@@ -57,3 +67,93 @@ commands.allow = ["reply_pet_interaction"]
 identifier = "allow-move-desktop-pet-by"
 description = "Allows the standalone pet renderer to move its own transparent window using keyboard controls."
 commands.allow = ["move_desktop_pet_by"]
+
+[[permission]]
+identifier = "allow-pet-mini-toggle"
+description = "Allows toggling the pet mini chat window visibility and active tab."
+commands.allow = ["pet_mini_toggle"]
+
+[[permission]]
+identifier = "allow-pet-mini-hide"
+description = "Allows hiding the pet mini chat window."
+commands.allow = ["pet_mini_hide"]
+
+[[permission]]
+identifier = "allow-pet-mini-identity"
+description = "Allows reading non-secret active identity and default host in the pet mini window."
+commands.allow = ["pet_mini_identity"]
+
+[[permission]]
+identifier = "allow-pet-mini-agent-send"
+description = "Allows sending a chat turn to the local default Agent from the pet mini window."
+commands.allow = ["pet_mini_agent_send"]
+
+[[permission]]
+identifier = "allow-pet-mini-list-conversations"
+description = "Allows listing friend conversations and friends in the pet mini window."
+commands.allow = ["pet_mini_list_conversations"]
+
+[[permission]]
+identifier = "allow-pet-mini-conversation-history"
+description = "Allows reading message history for one conversation in the pet mini window."
+commands.allow = ["pet_mini_conversation_history"]
+
+[[permission]]
+identifier = "allow-pet-mini-send-message"
+description = "Allows sending a private message from the pet mini window."
+commands.allow = ["pet_mini_send_message"]
+
+[[permission]]
+identifier = "allow-pet-mini-send-pet-interact"
+description = "Allows sending a friend pet interaction from the pet mini window."
+commands.allow = ["pet_mini_send_pet_interact"]
+
+[[permission]]
+identifier = "allow-pet-mini-play-script"
+description = "Allows playing a sanitized solo motion script on the desktop pet."
+commands.allow = ["pet_mini_play_script"]
+
+[[permission]]
+identifier = "allow-pet-mini-play-duet"
+description = "Allows playing and optionally sending a sanitized two-pet duet scene."
+commands.allow = ["pet_mini_play_duet"]
+
+[[permission]]
+identifier = "allow-pet-mini-switch-account"
+description = "Allows opening the platform-verified account switch flow from the pet mini window."
+commands.allow = ["pet_mini_switch_account"]
+
+[[permission]]
+identifier = "allow-pet-mini-sync-account"
+description = "Allows refreshing pairing and reconnecting the active account from the pet mini window."
+commands.allow = ["pet_mini_sync_account"]
+
+[[permission]]
+identifier = "allow-pet-mini-get-settings"
+description = "Allows reading pet preferences, watch routes, and platform settings inside the pet mini window."
+commands.allow = ["pet_mini_get_settings"]
+
+[[permission]]
+identifier = "allow-pet-mini-save-pet-settings"
+description = "Allows updating pet appearance, behavior, shortcuts, visibility, and passthrough from the pet mini window."
+commands.allow = ["pet_mini_save_pet_settings"]
+
+[[permission]]
+identifier = "allow-pet-mini-save-routes"
+description = "Allows updating the default Agent, fallback policy, and event/service/note routes from the pet mini window."
+commands.allow = ["pet_mini_save_routes"]
+
+[[permission]]
+identifier = "allow-pet-mini-save-platform-settings"
+description = "Allows updating AliceRealm polling interval, language, and auto-reply boundaries from the pet mini window."
+commands.allow = ["pet_mini_save_platform_settings"]
+
+[[permission]]
+identifier = "allow-pet-mini-trigger-action"
+description = "Allows triggering built-in 2D/3D pet actions and roaming toggle from the pet mini Settings panel."
+commands.allow = ["pet_mini_trigger_action"]
+
+[[permission]]
+identifier = "allow-pet-mini-update-3d-wardrobe"
+description = "Allows updating 3D companion appearance, room palette, personality, and room visibility from pet mini Settings."
+commands.allow = ["pet_mini_update_3d_wardrobe"]

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql/driver"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,26 @@ const (
 	MaxTTL            = time.Hour
 )
 
+//go:embed characters.json
+var characterCatalog []byte
+
+func bundledPetIDs() map[string]struct{} {
+	var characters []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(characterCatalog, &characters); err != nil {
+		panic(err)
+	}
+	ids := map[string]struct{}{"": {}} // Older clients omit the sender's character.
+	for _, character := range characters {
+		if _, exists := ids[character.ID]; exists {
+			panic("duplicate or empty pet ID")
+		}
+		ids[character.ID] = struct{}{}
+	}
+	return ids
+}
+
 var (
 	ErrUnauthorized = errors.New("pet device is unauthorized")
 	ErrNotFriends   = errors.New("pet interactions require friendship")
@@ -41,9 +62,7 @@ var (
 		"wave": {}, "high_five": {}, "visit_request": {}, "visit_accept": {},
 		"visit_decline": {}, "gift": {}, "emote": {},
 	}
-	allowedPetIDs = map[string]struct{}{
-		"": {}, "alice-orbit": {}, "alice-blue": {}, "realm-night": {},
-	}
+	allowedPetIDs    = bundledPetIDs()
 	allowedEyeStyles = map[string]struct{}{
 		"": {}, "normal": {}, "focused": {}, "happy": {}, "sparkle": {},
 		"thinking": {}, "wide": {}, "dizzy": {}, "sleepy": {}, "wink": {},

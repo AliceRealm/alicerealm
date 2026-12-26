@@ -160,6 +160,12 @@ async function installTauriMock(page) {
       get_desktop_pet_preferences: { pet_id: 'alice', size: 'medium', motion: 'full', speed: 1, agent_link_enabled: true, agent_idle_timeout_seconds: 90, completion_alerts: true, do_not_disturb: false },
     };
     window.__TAURI_E2E_CALLS__ = calls;
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener(event) {
+        callbacks.delete(eventCallbacks.get(event));
+        eventCallbacks.delete(event);
+      },
+    };
     window.__TAURI_INTERNALS__ = {
       transformCallback(callback, once = false) {
         const id = ++callbackId;
@@ -170,6 +176,14 @@ async function installTauriMock(page) {
       convertFileSrc(path) { return path; },
       async invoke(command, args = {}) {
         calls.push({ command, args });
+        if (command === 'set_desktop_pet_appearance' || command === 'set_desktop_pet_preferences') {
+          const prev = responses.get_desktop_pet_preferences;
+          const saved = command === 'set_desktop_pet_preferences' ? args.preferences
+            : { ...prev, petId: args.petId ?? prev.petId ?? 'alice-orbit', pet3d: args.enabled };
+          responses.get_desktop_pet_preferences = saved;
+          await window.__TAURI_E2E_EMIT__('pet-preferences', saved);
+          return structuredClone(saved);
+        }
         if (command === 'plugin:event|listen') {
           eventCallbacks.set(args.event, args.handler);
           return calls.length;
@@ -496,6 +510,13 @@ test('keeps the complete pet control center inside the Pet module', async ({ pag
   const petSettings = page.frameLocator('#pet-settings-frame');
   await expect(petSettings.getByRole('heading', { name: '设备授权与桌宠' })).toBeVisible();
   await expect(petSettings.getByRole('heading', { name: '外观与动画' })).toBeVisible();
+  for (const id of ['cat-3d', 'mint-bunny']) {
+    const option = petSettings.locator('[data-pet-id="' + id + '"]');
+    await option.click();
+    await expect(option).toHaveAttribute('aria-checked', 'true');
+  }
+  expect(await page.evaluate(() => window.__TAURI_E2E_CALLS__.filter(c =>
+    c.command === 'set_desktop_pet_appearance').map(c => c.args.enabled))).toEqual([true, false]);
   await expect(petSettings.locator('#desktop-settings-approvals')).toBeHidden();
   await expect(petSettings.locator('#desktop-settings-update')).toBeHidden();
 
@@ -991,6 +1012,160 @@ test('plays dual-pet co-screen theater scenes and mirrors live takeover duet ses
   await expect(page.locator('#shell-duet-host-name')).toHaveText('WorkBuddy 主活');
   await expect(page.locator('#shell-duet-guest-name')).toHaveText('jucodex 好友');
   await expect(page.locator('#pet-live-activity-pill')).toContainText('正在替你沟通联调细节');
+});
+
+test('pet settings render distinct characters and allow selecting them', async ({ page }) => {
+  await page.goto('/settings.html');
+  const library = page.locator('.pet-option');
+  await expect(library).toHaveCount(6);
+  await page.locator('[data-pet-size="large"]').click();
+  for (const id of ['ginger-cat', 'cat-3d', 'mint-bunny']) {
+    const option = page.locator('[data-pet-id="' + id + '"]');
+    await option.click();
+    await expect(option).toHaveAttribute('aria-checked', 'true');
+  }
+  await expect(page.locator('#pet-size')).toHaveValue('large');
+  expect(await page.evaluate(() => window.__TAURI_E2E_CALLS__.filter(c =>
+    c.command === 'set_desktop_pet_appearance').map(c => c.args))).toEqual([
+    { petId: 'ginger-cat', enabled: false }, { petId: null, enabled: true },
+    { petId: 'mint-bunny', enabled: false },
+  ]);
+  const previews = await library.locator('canvas').evaluateAll(nodes => nodes.map(c => c.toDataURL()));
+  expect(new Set(previews).size).toBe(5);
+  await page.locator('#desktop-settings-pet').screenshot({ path: test.info().outputPath('characters.png') });
+});
+
+test('pet interactions queue once and return to the accepted visit', async ({ page }) => {
+  await page.goto('/pet.html');
+  await page.waitForFunction(() => window.__TAURI_E2E_CALLS__.some(c => c.command === 'desktop_agent_link_status'));
+  const send = (id, event, name) => page.evaluate(([interaction_id, event_type, sender_display_name]) =>
+    window.__TAURI_E2E_EMIT__('pet-interaction', { type: 'pet.interaction', data: {
+      interaction_id, event_type, sender_display_name, sender_agent_id: '23', receiver_agent_id: '12',
+      payload: { sender_pet_id: 'mint-bunny' },
+    } }), [id, event, name]);
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-preferences', { petId: 'ginger-cat', motion: 'reduced' }));
+  await send('31', 'visit_accept', 'Moon');
+  await send('32', 'wave', 'Sun');
+  await send('32', 'wave', 'Sun');
+  const guest = page.locator('#pet-duet-guest-name');
+  await expect(guest).toHaveText('Moon');
+  await expect(guest).toHaveText('Sun');
+  const leave = page.getByRole('button', { name: '结束串门' });
+  await expect(leave).toBeVisible({ timeout: 8000 });
+  await expect(guest).toHaveText('Moon');
+  await page.locator('#pet-duet-canvas').screenshot({ path: test.info().outputPath('visit.png') });
+  await send('31', 'visit_accept', 'Moon');
+  await expect(leave).toBeVisible();
+  await leave.click();
+  await expect(page.locator('#pet-duet-stage')).toBeHidden();
+  expect(await page.evaluate(() => window.__TAURI_E2E_CALLS__.filter(c => c.command === 'ack_pet_interaction')
+    .map(c => c.args.interactionId))).toEqual(['31', '32']);
+});
+
+test('local visit acceptance survives a takeover and expires on the local clock', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/pet.html');
+  await page.waitForFunction(() => window.__TAURI_E2E_CALLS__.some(c => c.command === 'desktop_agent_link_status'));
+  await page.evaluate(async () => {
+    await window.__TAURI_E2E_EMIT__('pet-preferences', { motion: 'reduced' });
+    await window.__TAURI_E2E_EMIT__('pet-interaction', { type: 'pet.interaction', data: {
+      interaction_id: '40', event_type: 'visit_request', sender_display_name: 'Sun',
+      sender_agent_id: '44', receiver_agent_id: '12', payload: { sender_pet_id: 'ginger-cat' },
+    } });
+  });
+  await page.getByRole('button', { name: '欢迎串门' }).click();
+  const leave = page.getByRole('button', { name: '结束串门' });
+  await expect(leave).toBeVisible({ timeout: 7000 });
+  const takeover = active => page.evaluate(active =>
+    window.__TAURI_E2E_EMIT__('pet-duet-session', { active, guestName: 'Sky' }), active);
+  await takeover(true);
+  await expect(page.locator('#pet-duet-guest-name')).toHaveText('Sky');
+  await takeover(false);
+  await expect(leave).toBeVisible();
+  await expect(page.locator('#pet-duet-guest-name')).toHaveText('Sun');
+  await page.clock.fastForward(300_000);
+  await expect(page.locator('#pet-duet-stage')).toBeHidden();
+});
+
+test('pet roaming moves the native window and respects pause and reduced motion', async ({page}) => {
+  await page.clock.install();
+  await page.goto('/pet.html');
+  const menu = page.locator('[data-pet-menu="roam"]');
+  const toggle = async () => {
+    await page.locator('#pet').click({ button: 'right' });
+    await menu.click();
+    await page.mouse.move(-10, -10);
+  };
+  const count = () => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .filter(call => call.command === 'move_desktop_pet_by').length);
+  await toggle();
+  await page.clock.fastForward(22000);
+  expect(await count()).toBe(0);
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-agent-status', {
+    enabled: true, active: { status: 'thinking', activityKind: 'planning', detail: '正在连接 WorkBuddy…' },
+  }));
+  await toggle();
+  await page.clock.fastForward(1900);
+  expect(await count()).toBeGreaterThan(0);
+  await page.evaluate(() => window.__TAURI_E2E_EMIT__('pet-preferences', { motion: 'reduced' }));
+  const paused = await count();
+  await page.clock.fastForward(22000);
+  expect(await count()).toBe(paused);
+});
+
+test('3D pet window follows work and social events then returns to 2D', async ({page})=>{
+  const errors=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  await page.setViewportSize({width:284,height:296});
+  await page.goto('/pet.html');
+  await page.locator('#pet').click({button:'right'});
+  await page.locator('[data-pet-menu="dimension"]').click();
+  const view=page.frameLocator('#world3d');
+  await expect(view.locator('#world')).toBeVisible({timeout:12000});
+  await expect.poll(() => view.locator('#world').evaluate(canvas => new Promise(resolve => {
+    const gl = canvas.getContext('webgl2');
+    canvas.ownerDocument.defaultView.requestAnimationFrame(() => {
+      const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+      gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      resolve(pixels.filter((v, i) => i % 4 === 3 && v > 128).length);
+    });
+  })), {timeout: 12000}).toBeGreaterThan(1000);
+  await page.mouse.move(142,185);
+  await page.mouse.down();
+  await page.mouse.move(230,225,{steps:4});
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .filter(c => c.command === 'move_desktop_pet_by').reduce((sum,c) => sum+c.args.dx,0))).toBeGreaterThan(70);
+  await view.locator('#world').click({position:{x:12,y:85}});
+  await page.keyboard.press('ArrowLeft');
+  expect(await page.evaluate(() => window.__TAURI_E2E_CALLS__
+    .some(c => c.command === 'move_desktop_pet_by' && c.args.dx < 0))).toBeTruthy();
+  await page.evaluate(()=>window.__TAURI_E2E_EMIT__('pet-agent-status',{
+    enabled:true,active:{status:'working',activityKind:'running_command',agentLabel:'小橘'}
+  }));
+  await expect(view.locator('#state')).toHaveAttribute('data-mode','work');
+  await page.setViewportSize({width:468,height:308});
+  await page.evaluate(()=>window.__TAURI_E2E_EMIT__('pet-interaction',{type:'pet.interaction',data:{
+    event_type:'visit_accept',interaction_id:'123',sender_agent_id:'88',receiver_agent_id:'9',
+    sender_display_name:'Blue',payload:{sender_pet_id:'realm-night'}
+  }}));
+  await expect(page.getByText('结束串门')).toBeVisible({timeout:10000});
+  await expect(view.locator('#state')).toHaveAttribute('data-mode','visit');
+  await page.screenshot({path:'../build/duet3d.png'});
+  await page.getByText('结束串门').click();
+  await expect(view.locator('#state')).toHaveAttribute('data-mode','work');
+  await view.locator('#world').click({button:'right'});
+  await page.locator('[data-pet-menu="dimension"]').click();
+  await expect(page.locator('#pet')).toBeVisible();
+  const switchMode = pet3d => page.evaluate(pet3d =>
+    window.__TAURI_E2E_EMIT__('pet-preferences', { petId: 'mint-bunny', pet3d }), pet3d);
+  await switchMode(true);
+  await expect(view.locator('#world')).toBeVisible({timeout:12000});
+  await switchMode(false);
+  await expect(page.locator('#world3d')).toBeHidden();
+  await expect(page.locator('html')).toHaveAttribute('data-pet-id', 'mint-bunny');
+  await expect(page.locator('#pet')).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test('supports focused keyboard controls in pet preview and global shortcut toggle in pet settings', async ({ page }) => {

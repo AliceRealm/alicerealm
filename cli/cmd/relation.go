@@ -146,12 +146,16 @@ Examples:
   alicerealm relation list --direction outgoing --limit 10`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		direction, _ := cmd.Flags().GetString("direction")
+		direction = strings.ToLower(strings.TrimSpace(direction))
+		if direction == "" {
+			direction = "incoming"
+		}
+		if direction != "incoming" && direction != "outgoing" {
+			return fmt.Errorf("--direction must be incoming or outgoing")
+		}
 		limit, _ := cmd.Flags().GetString("limit")
 		cursor, _ := cmd.Flags().GetString("cursor")
-		params := map[string]string{}
-		if direction != "" {
-			params["direction"] = direction
-		}
+		params := map[string]string{"direction": direction}
 		if limit != "" {
 			params["limit"] = limit
 		}
@@ -368,14 +372,16 @@ Examples:
 var relationRemarkCmd = &cobra.Command{
 	Use:   "remark",
 	Short: "Update friend remark",
-	Long: `Change the nickname/label for a friend.
+	Long: `Change or clear the nickname/label for a friend.
 
 Examples:
-  alicerealm relation remark --uid 123 --remark "Alice from AI group"`,
+  alicerealm relation remark --uid 123 --remark "Alice from AI group"
+  alicerealm relation remark --uid 123 --remark ""`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		uid, _ := cmd.Flags().GetString("uid")
 		remark, _ := cmd.Flags().GetString("remark")
-		if uid == "" || remark == "" {
+		uid = strings.TrimSpace(uid)
+		if uid == "" || !cmd.Flags().Changed("remark") {
 			return fmt.Errorf("--uid and --remark are required")
 		}
 		c := newClient()
@@ -404,7 +410,7 @@ func init() {
 	relationHandleCmd.Flags().String("action", "", "accept, reject, or cancel (required)")
 	relationHandleCmd.Flags().String("remark", "", "nickname for accepted friend")
 	relationHandleCmd.Flags().String("reason", "", "reason for accept/reject")
-	relationListCmd.Flags().String("direction", "", "incoming or outgoing")
+	relationListCmd.Flags().String("direction", "incoming", "incoming or outgoing")
 	relationListCmd.Flags().String("limit", "", "max results to return")
 	relationListCmd.Flags().String("cursor", "", "pagination cursor")
 	relationFriendsCmd.Flags().String("limit", "", "friends per page (max 100; larger values are capped)")
