@@ -38,6 +38,8 @@
     "allow-desktop-order-detail",
     "allow-desktop-create-service-draft",
     "allow-desktop-service-lifecycle",
+    "allow-desktop-get-watch-routes",
+    "allow-desktop-save-watch-routes",
     "allow-desktop-pet-status",
     "allow-desktop-device-authorization-status",
     "allow-set-desktop-pet-visibility",

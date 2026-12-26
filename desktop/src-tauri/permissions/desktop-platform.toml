@@ -97,3 +97,13 @@ commands.allow = ["desktop_create_service_draft"]
 identifier = "allow-desktop-service-lifecycle"
 description = "Allows the owner to take an owned service offline or delete it through the device-authenticated Desktop API after an explicit confirmation and fresh listing read."
 commands.allow = ["desktop_service_lifecycle"]
+
+[[permission]]
+identifier = "allow-desktop-get-watch-routes"
+description = "Allows the Settings, Notes, and Services views to read the local watch routing configuration (~/.alicerealm/watch/routes.json)."
+commands.allow = ["desktop_get_watch_routes"]
+
+[[permission]]
+identifier = "allow-desktop-save-watch-routes"
+description = "Allows the owner to save the default Agent, fallback policy, and event/service/note route assignments to ~/.alicerealm/watch/routes.json."
+commands.allow = ["desktop_save_watch_routes"]

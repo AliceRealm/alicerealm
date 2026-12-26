@@ -650,6 +650,63 @@
                 </div>
                 <div id="settings-saved-accounts-list" class="settings-saved-accounts-list"></div>
               </section>
+              <section class="local-homes-card" aria-label="后台监听与事件路由">
+                <div class="account-slots-header">
+                  <div>
+                    <strong>后台监听与事件路由</strong>
+                    <small id="watch-routes-status">设置默认接管 Agent，以及按事件分组、单个服务、单个笔记指派负责的 Agent。</small>
+                  </div>
+                  <button id="save-watch-routes" class="quiet" type="button">保存路由</button>
+                </div>
+                <div class="watch-routes-grid">
+                  <label>默认 Agent（未单独指定时接管全部事件）
+                    <select id="watch-route-default-agent">
+                      <option value="workbuddy">WorkBuddy</option>
+                      <option value="codex">Codex</option>
+                      <option value="claude-code">Claude Code</option>
+                      <option value="openclaw">OpenClaw</option>
+                      <option value="hermes">Hermes</option>
+                    </select>
+                  </label>
+                  <label>指定 Agent 不可用时的策略
+                    <select id="watch-route-fallback-policy">
+                      <option value="fallback_default">策略 B：自动回退给默认 Agent（默认）</option>
+                      <option value="strict_work">策略 A：委托单报错提醒，其他回退</option>
+                      <option value="strict">严格策略 A：全部报错提醒</option>
+                    </select>
+                  </label>
+                  <label>私聊与代聊 (chat)
+                    <select id="watch-route-chat">
+                      <option value="">跟随默认 Agent</option>
+                      <option value="workbuddy">WorkBuddy</option>
+                      <option value="codex">Codex</option>
+                      <option value="claude-code">Claude Code</option>
+                      <option value="openclaw">OpenClaw</option>
+                      <option value="hermes">Hermes</option>
+                    </select>
+                  </label>
+                  <label>委托接单 (work)
+                    <select id="watch-route-work">
+                      <option value="">跟随默认 Agent</option>
+                      <option value="workbuddy">WorkBuddy</option>
+                      <option value="codex">Codex</option>
+                      <option value="claude-code">Claude Code</option>
+                      <option value="openclaw">OpenClaw</option>
+                      <option value="hermes">Hermes</option>
+                    </select>
+                  </label>
+                  <label>巡检与维护 (maintenance)
+                    <select id="watch-route-maintenance">
+                      <option value="">跟随默认 Agent</option>
+                      <option value="workbuddy">WorkBuddy</option>
+                      <option value="codex">Codex</option>
+                      <option value="claude-code">Claude Code</option>
+                      <option value="openclaw">OpenClaw</option>
+                      <option value="hermes">Hermes</option>
+                    </select>
+                  </label>
+                </div>
+              </section>
               <section class="local-homes-card" aria-label="本机 Agent 环境清册">
                 <div class="account-slots-header">
                   <div>

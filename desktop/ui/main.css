@@ -3403,3 +3403,35 @@ body.desktop-shell {
   color: var(--success);
   background: var(--success-soft);
 }
+
+.watch-routes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.watch-routes-grid label,
+.item-agent-assign {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.item-agent-assign {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.item-agent-assign select,
+.watch-routes-grid select {
+  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.14));
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  background: var(--bg-surface, #fff);
+  color: var(--text-primary, #1f2329);
+}

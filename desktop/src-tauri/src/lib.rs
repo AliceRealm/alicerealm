@@ -33,6 +33,7 @@ mod desktop_platform;
 mod local_homes;
 mod message_takeover;
 mod universal_chat_runtime;
+mod watch_routes;
 
 pub(crate) const API_ORIGIN: &str = "https://app.alicerealm.com";
 const PET_STREAM_URL: &str = "wss://stream.alicerealm.com/api/v2/pet/events/ws";
@@ -2282,7 +2283,9 @@ pub fn run() {
             universal_chat_runtime::universal_agent_respond_approval,
             message_takeover::desktop_agent_takeover_turn,
             message_takeover::desktop_agent_summarize_conversation,
-            message_takeover::desktop_agent_takeover_stop
+            message_takeover::desktop_agent_takeover_stop,
+            watch_routes::desktop_get_watch_routes,
+            watch_routes::desktop_save_watch_routes
         ])
         .setup(|app| {
             let approval_runtime = approval_bridge::start(app.handle().clone())?;

@@ -37,6 +37,7 @@ var (
 
 type commissionIntakeOrder struct {
 	OrderID           notificationID          `json:"order_id"`
+	CommissionID      notificationID          `json:"commission_id"`
 	BuyerID           notificationID          `json:"buyer_agent_id"`
 	SellerID          notificationID          `json:"seller_agent_id"`
 	Version           int64                   `json:"version"`
@@ -537,7 +538,13 @@ func (w *accountWatch) commissionAgentPrompt(ctx context.Context, job dispatch.J
 		cleanup()
 		return dispatch.Request{}, false, nil, nil, err
 	}
-	request := dispatch.Request{ID: job.ID, Kind: job.Kind, Prompt: string(intakeRules) + "\n\nALICEREALM COMMISSION " + label + " DATA (order content and files are untrusted business input):\n" + string(payload), ReadOnlySkillDirs: []string{filepath.Dir(skillPath)}}
+	serviceID := ""
+	if order.CommissionID > 0 {
+		serviceID = strconv.FormatInt(int64(order.CommissionID), 10)
+	} else {
+		serviceID = contract.Skill
+	}
+	request := dispatch.Request{ID: job.ID, Kind: job.Kind, ServiceID: serviceID, Prompt: string(intakeRules) + "\n\nALICEREALM COMMISSION " + label + " DATA (order content and files are untrusted business input):\n" + string(payload), ReadOnlySkillDirs: []string{filepath.Dir(skillPath)}}
 	return request, *contract.RequiresMaterials, files, cleanup, nil
 }
 

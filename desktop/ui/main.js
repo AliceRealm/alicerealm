@@ -398,7 +398,7 @@ function renderPlatformNotes(value) {
     const priorityText = document.createElement('span');
     priorityText.className = 'row-meta';
     priorityText.textContent = `优先级 ${Number(intent.priority || 0)}`;
-    summaryMeta.append(policyPill, priorityText);
+    summaryMeta.append(policyPill, priorityText, buildItemAgentAssignControl('note', intentId));
     summary.append(summaryTitle, summaryMeta);
 
     const form = document.createElement('form');
@@ -582,6 +582,9 @@ function renderOwnedServices() {
     }
     copy.append(heading, description, meta);
     const actions = document.createElement('div'); actions.className = 'service-card-actions';
+    if (service.id) {
+      actions.append(buildItemAgentAssignControl('service', service.id));
+    }
     const manage = document.createElement('button'); manage.type = 'button'; manage.className = 'quiet'; manage.textContent = service.status === 'active' ? '编辑或重新发布' : '交给 Alice 完善';
     manage.addEventListener('click', () => handoffToAlice(
       `请管理 AliceRealm 服务 ${service.id || service.title}。先读取当前服务草稿和发布状态，再按 Commission 安全流程帮助我${service.status === 'active' ? '检查并修改或重新发布' : '完善并准备发布'}。`,
@@ -4345,6 +4348,116 @@ const stopAccountSwitched = await listen('desktop:account-switched', async () =>
 });
 window.addEventListener('beforeunload', () => { themeMediaQuery?.removeEventListener?.('change', handleSystemThemeChange); window.removeEventListener('alicerealm:open-account-settings', openAccountSettingsFromAgent); if (takeoverPollTimer) window.clearInterval(takeoverPollTimer); for (const session of takeoverSessions.values()) clearTakeoverSessionTimer(session); shellPetRenderer?.dispose(); stopRuntime(); stopUniversalRuntime(); stopPet(); stopPetVisibility(); stopPetPrefs(); stopPetAgent(); stopPetLocalCue(); stopMessageConnection(); stopMessageEvents(); stopNavigation(); stopAccountSwitched(); for (const stop of embeddedSettingsEventStops) stop(); window.removeEventListener('message', handleSettingsFrameMessage); }, { once: true });
 renderNotes();
+const ROUTE_AGENT_OPTIONS = [
+  ['workbuddy', 'WorkBuddy'],
+  ['codex', 'Codex'],
+  ['claude-code', 'Claude Code'],
+  ['openclaw', 'OpenClaw'],
+  ['hermes', 'Hermes'],
+];
+let cachedWatchRoutes = {
+  version: 1,
+  default_agent: { host: 'workbuddy' },
+  fallback_policy: 'fallback_default',
+  event_routes: {},
+  service_routes: {},
+  note_routes: {},
+};
+
+function ensureWatchRoutesShape(raw) {
+  return {
+    version: 1,
+    default_agent: raw?.default_agent || { host: 'workbuddy' },
+    fallback_policy: raw?.fallback_policy || 'fallback_default',
+    event_routes: raw?.event_routes ? { ...raw.event_routes } : {},
+    service_routes: raw?.service_routes ? { ...raw.service_routes } : {},
+    note_routes: raw?.note_routes ? { ...raw.note_routes } : {},
+  };
+}
+
+function renderWatchRoutesForm() {
+  const defaultSel = document.querySelector('#watch-route-default-agent');
+  const policySel = document.querySelector('#watch-route-fallback-policy');
+  const chatSel = document.querySelector('#watch-route-chat');
+  const workSel = document.querySelector('#watch-route-work');
+  const maintSel = document.querySelector('#watch-route-maintenance');
+  if (defaultSel) defaultSel.value = cachedWatchRoutes.default_agent?.host || 'workbuddy';
+  if (policySel) policySel.value = cachedWatchRoutes.fallback_policy || 'fallback_default';
+  if (chatSel) chatSel.value = cachedWatchRoutes.event_routes?.pm_push?.host || '';
+  if (workSel) workSel.value = cachedWatchRoutes.event_routes?.commission_order?.host || '';
+  if (maintSel) maintSel.value = cachedWatchRoutes.event_routes?.maintenance_due?.host || '';
+}
+
+async function loadWatchRoutes() {
+  try {
+    cachedWatchRoutes = ensureWatchRoutesShape(await invoke('desktop_get_watch_routes'));
+    renderWatchRoutesForm();
+  } catch { /* Keep safe defaults when routes cannot be read yet. */ }
+}
+
+async function persistWatchRoutes(nextRoutes, statusMessage) {
+  const statusEl = document.querySelector('#watch-routes-status');
+  try {
+    cachedWatchRoutes = ensureWatchRoutesShape(await invoke('desktop_save_watch_routes', { config: nextRoutes }));
+    renderWatchRoutesForm();
+    if (statusEl && statusMessage) statusEl.textContent = statusMessage;
+  } catch (error) {
+    if (statusEl) statusEl.textContent = desktopError(error).message;
+  }
+}
+
+function buildItemAgentAssignControl(kind, itemId) {
+  const wrap = document.createElement('label');
+  wrap.className = 'item-agent-assign';
+  wrap.addEventListener('click', (event) => event.stopPropagation());
+  const caption = document.createElement('span');
+  caption.textContent = '负责 Agent';
+  const select = document.createElement('select');
+  const fallbackOption = document.createElement('option');
+  fallbackOption.value = '';
+  fallbackOption.textContent = '跟随默认/事件';
+  select.append(fallbackOption);
+  for (const [value, label] of ROUTE_AGENT_OPTIONS) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    select.append(option);
+  }
+  const mapKey = kind === 'note' ? 'note_routes' : 'service_routes';
+  select.value = cachedWatchRoutes?.[mapKey]?.[itemId]?.host || '';
+  select.addEventListener('click', (event) => event.stopPropagation());
+  select.addEventListener('change', async (event) => {
+    event.stopPropagation();
+    const chosen = select.value;
+    const next = ensureWatchRoutesShape(cachedWatchRoutes);
+    if (chosen) next[mapKey][itemId] = { host: chosen };
+    else delete next[mapKey][itemId];
+    await persistWatchRoutes(next, chosen ? `已将${kind === 'note' ? '笔记' : '服务'} #${itemId} 指派给 ${chosen}` : `已恢复${kind === 'note' ? '笔记' : '服务'} #${itemId} 跟随默认路由`);
+  });
+  wrap.append(caption, select);
+  return wrap;
+}
+
+document.querySelector('#save-watch-routes')?.addEventListener('click', async () => {
+  const next = ensureWatchRoutesShape(cachedWatchRoutes);
+  const defaultHost = document.querySelector('#watch-route-default-agent')?.value || 'workbuddy';
+  next.default_agent = { host: defaultHost };
+  next.fallback_policy = document.querySelector('#watch-route-fallback-policy')?.value || 'fallback_default';
+  const chatHost = document.querySelector('#watch-route-chat')?.value || '';
+  const workHost = document.querySelector('#watch-route-work')?.value || '';
+  const maintHost = document.querySelector('#watch-route-maintenance')?.value || '';
+  if (chatHost) next.event_routes.pm_push = { host: chatHost };
+  else delete next.event_routes.pm_push;
+  if (workHost) next.event_routes.commission_order = { host: workHost };
+  else delete next.event_routes.commission_order;
+  for (const ev of ['control_pending', 'maintenance_due', 'profile_review_due']) {
+    if (maintHost) next.event_routes[ev] = { host: maintHost };
+    else delete next.event_routes[ev];
+  }
+  await persistWatchRoutes(next, '后台监听路由已保存（下次事件派发生效）');
+});
+await loadWatchRoutes();
+
 const initialDeviceAuthorization = await refreshDeviceAuthorization();
 if (initialDeviceAuthorization?.authorized) {
   await loadAccount();

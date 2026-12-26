@@ -133,6 +133,11 @@ multiple Agents do not reply twice to the same message.
   tray's **切换平台账号…** action). When the active Agent ID changes, the
   standalone pet automatically re-pairs or clears its stale device binding so
   events never leak across accounts.
+- To route specific event categories (`chat`, `work`, `maintenance`, or any of
+  the 5 canonical event names), individual Commission services, or individual
+  Notes to dedicated local Agents while keeping a single default Agent and
+  configurable fallback policy (`fallback_default`, `strict_work`, or `strict`),
+  use `alicerealm watch route {show,default,set,remove,policy}`.
 - `--homedir <path>` and `ALICEREALM_HOME` remain available as an explicit
   override when an owner intentionally wants an isolated runtime or test
   identity. Missing credentials in that isolated Home are expected; load `ar-onboarding`

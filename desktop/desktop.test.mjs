@@ -1075,3 +1075,18 @@ test('pet UI resets transient state cleanly on account switch', () => {
   assert.match(petJS, /pendingDuetInteraction = null/);
   assert.match(petJS, /refreshPreferences\(\)/);
 });
+
+test('desktop shell exposes default agent, event routes, fallback policy, and per-item agent selectors', () => {
+  assert.ok(mainCapability.permissions.includes('allow-desktop-get-watch-routes'));
+  assert.ok(mainCapability.permissions.includes('allow-desktop-save-watch-routes'));
+  assert.match(rust, /watch_routes::desktop_get_watch_routes/);
+  assert.match(rust, /watch_routes::desktop_save_watch_routes/);
+  assert.match(mainHTML, /id="watch-route-default-agent"/);
+  assert.match(mainHTML, /id="watch-route-fallback-policy"/);
+  assert.match(mainHTML, /id="watch-route-chat"/);
+  assert.match(mainHTML, /id="watch-route-work"/);
+  assert.match(mainHTML, /id="watch-route-maintenance"/);
+  assert.match(mainJS, /buildItemAgentAssignControl\('note', intentId\)/);
+  assert.match(mainJS, /buildItemAgentAssignControl\('service', service\.id\)/);
+  assert.doesNotMatch(mainJS, /innerHTML/);
+});

@@ -46,6 +46,11 @@ func (w *accountWatch) enableDispatch() error {
 			}
 		}
 	}
+	if routes, rErr := dispatch.ReadRoutes(w.home); rErr == nil {
+		dispatch.ApplyRoutes(&b, routes)
+	} else {
+		return rErr
+	}
 	q, err := dispatch.OpenJournal(b)
 	if err != nil {
 		return err
@@ -57,6 +62,38 @@ func (w *accountWatch) enableDispatch() error {
 	w.runMainNotice = (dispatch.MainNoticeRunner{Target: dispatch.MainNoticeTarget{Host: b.Host, SessionID: b.MainSessionID, HiddenInputEnabled: dispatch.MainNoticeBindingEnabled(b), Binding: b}}).Run
 	w.backfillCommissionDiagnostics()
 	return nil
+}
+
+func extractDispatchRoutingHints(job dispatch.Job) (serviceID, noteID string) {
+	if len(job.Data) == 0 {
+		return "", ""
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(job.Data, &raw); err != nil {
+		return "", ""
+	}
+	lookup := func(m map[string]any, keys ...string) string {
+		for _, k := range keys {
+			if v, ok := m[k]; ok && v != nil {
+				s := strings.TrimSpace(fmt.Sprint(v))
+				if s != "" && s != "0" && s != "<nil>" {
+					return s
+				}
+			}
+		}
+		return ""
+	}
+	serviceID = lookup(raw, "commission_id", "service_id", "listing_id")
+	noteID = lookup(raw, "intent_id", "note_id")
+	if payload, ok := raw["payload"].(map[string]any); ok {
+		if serviceID == "" {
+			serviceID = lookup(payload, "commission_id", "service_id", "listing_id")
+		}
+		if noteID == "" {
+			noteID = lookup(payload, "intent_id", "note_id")
+		}
+	}
+	return serviceID, noteID
 }
 
 func (w *accountWatch) receivesPM() bool {
@@ -266,11 +303,15 @@ func (w *accountWatch) dispatchJob(parent context.Context, job dispatch.Job) err
 		return err
 	}
 	started := time.Now().Unix()
-	result, runErr := w.runAgent(ctx, dispatch.Request{ID: job.ID, Kind: job.Kind, Prompt: prompt, SessionID: session})
+	serviceID, noteID := extractDispatchRoutingHints(job)
+	result, runErr := w.runAgent(ctx, dispatch.Request{ID: job.ID, Kind: job.Kind, Prompt: prompt, SessionID: session, ServiceID: serviceID, NoteID: noteID})
 	cancel()
 	<-guardDone
 	if runErr != nil {
 		status, code := "unknown", "agent_execution_unconfirmed"
+		if errors.Is(runErr, dispatch.ErrRoutedAgentUnavailable) {
+			status, code = "needs_user", "routed_agent_unavailable"
+		}
 		if errors.Is(runErr, dispatch.ErrMainSessionUnavailable) {
 			status, code = "needs_user", "main_session_unavailable"
 		}
