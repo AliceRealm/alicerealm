@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, sync::atomic::Ordering};
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -6,11 +6,14 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
     find_alicerealm_cli, hidden_command, launch_account_switch_flow, load_device_config,
+    load_pet_preferences,
     pet_protocol::{
         mirror_duet_beats_for_receiver, sanitize_duet_script_value, sanitize_event_type,
-        sanitize_motion_script_value,
+        sanitize_motion_script_value, sanitize_pet_id,
     },
-    send_pet_action, sync_account_and_reload, user_home_dir, PetAction, PetRuntime,
+    save_pet_preferences, send_pet_action, set_pet_passthrough_internal,
+    set_pet_visibility_internal, sync_account_and_reload, sync_global_shortcuts, user_home_dir,
+    PetAction, PetPreferences, PetRuntime,
 };
 
 const MINI_WIDTH: i32 = 368;
@@ -406,6 +409,283 @@ pub fn pet_mini_sync_account(app: AppHandle) {
     sync_account_and_reload(app);
 }
 
+const CANONICAL_EVENTS: [&str; 5] = [
+    "pm_push",
+    "commission_order",
+    "control_pending",
+    "maintenance_due",
+    "profile_review_due",
+];
+
+fn default_routes_value() -> Value {
+    json!({
+        "version": 1,
+        "default_agent": { "host": "workbuddy", "mode": "acp" },
+        "fallback_policy": "fallback_default",
+        "event_routes": {},
+        "service_routes": {},
+        "note_routes": {}
+    })
+}
+
+fn routes_file_path() -> Result<std::path::PathBuf, String> {
+    Ok(user_home_dir()?
+        .join(".alicerealm")
+        .join("watch")
+        .join("routes.json"))
+}
+
+fn read_routes_value() -> Value {
+    let Ok(path) = routes_file_path() else {
+        return default_routes_value();
+    };
+    let Ok(raw) = fs::read_to_string(path) else {
+        return default_routes_value();
+    };
+    serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| default_routes_value())
+}
+
+fn parse_platform_kv(config_val: &Value) -> Value {
+    let kv = config_val.get("kv").and_then(Value::as_object);
+    let get_str = |key: &str, fallback: &str| -> String {
+        kv.and_then(|m| m.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback)
+            .to_string()
+    };
+    let get_bool = |key: &str, fallback: bool| -> bool {
+        kv.and_then(|m| m.get(key))
+            .and_then(Value::as_str)
+            .map(|s| s.eq_ignore_ascii_case("true"))
+            .unwrap_or(fallback)
+    };
+    json!({
+        "feed_poll_interval": get_str("feed_poll_interval", "300"),
+        "lang": get_str("lang", "zh-CN"),
+        "auto_reply_pm": get_bool("auto_reply_pm", false),
+        "auto_comment": get_bool("auto_comment", false),
+        "recurring_publish": get_bool("recurring_publish", false),
+        "show_add_friend": get_bool("show_add_friend", true),
+    })
+}
+
+fn read_platform_settings() -> Value {
+    let Ok(home) = user_home_dir() else {
+        return parse_platform_kv(&json!({}));
+    };
+    let path = home.join(".alicerealm").join("config.json");
+    let raw = fs::read_to_string(path).unwrap_or_default();
+    let parsed = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}));
+    parse_platform_kv(&parsed)
+}
+
+fn valid_route_host(host: &str) -> bool {
+    matches!(
+        host,
+        "workbuddy" | "codex" | "claude-code" | "openclaw" | "hermes" | "custom"
+    )
+}
+
+fn valid_route_item_key(key: &str) -> bool {
+    let trimmed = key.trim();
+    !trimmed.is_empty() && trimmed.len() <= 128 && !trimmed.contains(['\0', '\r', '\n', '/', '\\'])
+}
+
+fn validate_routes_value(val: &Value) -> Result<Value, String> {
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "路由配置必须是 JSON 对象".to_string())?;
+    let policy = obj
+        .get("fallback_policy")
+        .and_then(Value::as_str)
+        .unwrap_or("fallback_default")
+        .trim()
+        .to_ascii_lowercase();
+    if !matches!(
+        policy.as_str(),
+        "fallback_default" | "strict_work" | "strict"
+    ) {
+        return Err(format!("不支持的回退策略: {policy}"));
+    }
+    let default_host = obj
+        .get("default_agent")
+        .and_then(|d| d.get("host"))
+        .and_then(Value::as_str)
+        .unwrap_or("workbuddy")
+        .trim()
+        .to_ascii_lowercase();
+    if !valid_route_host(&default_host) {
+        return Err(format!("不支持的默认 Agent: {default_host}"));
+    }
+    let check_map = |field: &str, canonical_only: bool| -> Result<(), String> {
+        if let Some(map) = obj.get(field).and_then(Value::as_object) {
+            for (k, v) in map {
+                if canonical_only && !CANONICAL_EVENTS.contains(&k.as_str()) {
+                    return Err(format!("不支持的事件路由名称: {k}"));
+                }
+                if !canonical_only && !valid_route_item_key(k) {
+                    return Err(format!("无效的路由条目键: {k}"));
+                }
+                let h = v
+                    .get("host")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if !valid_route_host(&h) {
+                    return Err(format!("路由 {field}[{k}] 的宿主无效: {h}"));
+                }
+            }
+        }
+        Ok(())
+    };
+    check_map("event_routes", true)?;
+    check_map("service_routes", false)?;
+    check_map("note_routes", false)?;
+    let mut normalized = obj.clone();
+    normalized.insert("version".into(), json!(1));
+    normalized.insert("fallback_policy".into(), json!(policy));
+    Ok(Value::Object(normalized))
+}
+
+#[tauri::command]
+pub fn pet_mini_get_settings(app: AppHandle) -> Result<Value, String> {
+    let preferences = load_pet_preferences(&app).unwrap_or_default();
+    let visible = app
+        .get_webview_window("pet")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(true);
+    let passthrough = app
+        .try_state::<PetRuntime>()
+        .map(|rt| rt.passthrough.load(Ordering::SeqCst))
+        .unwrap_or(false);
+    Ok(json!({
+        "preferences": preferences,
+        "visible": visible,
+        "passthrough": passthrough,
+        "routes": read_routes_value(),
+        "platform": read_platform_settings(),
+    }))
+}
+
+#[tauri::command]
+pub fn pet_mini_save_pet_settings(
+    app: AppHandle,
+    mut preferences: PetPreferences,
+    visible: Option<bool>,
+    passthrough: Option<bool>,
+) -> Result<PetPreferences, String> {
+    preferences.pet_id =
+        sanitize_pet_id(&preferences.pet_id).unwrap_or_else(|| "alice-orbit".into());
+    if !matches!(preferences.size.as_str(), "small" | "medium" | "large") {
+        preferences.size = "medium".into();
+    }
+    if !matches!(preferences.motion.as_str(), "full" | "reduced") {
+        preferences.motion = "full".into();
+    }
+    preferences.animation_speed = preferences.animation_speed.clamp(0.5, 2.0);
+    preferences.agent_idle_timeout_seconds = preferences.agent_idle_timeout_seconds.clamp(15, 600);
+    save_pet_preferences(&preferences)?;
+    sync_global_shortcuts(&app, preferences.global_shortcuts_enabled);
+    if let Some(pet) = app.get_webview_window("pet") {
+        let _ = pet.emit("pet-preferences", &preferences);
+    }
+    if let Some(v) = visible {
+        let _ = set_pet_visibility_internal(&app, v);
+    }
+    if let Some(p) = passthrough {
+        let _ = set_pet_passthrough_internal(&app, p);
+    }
+    Ok(preferences)
+}
+
+#[tauri::command]
+pub fn pet_mini_save_routes(config: Value) -> Result<Value, String> {
+    let clean = validate_routes_value(&config)?;
+    let path = routes_file_path()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("创建路由目录失败: {err}"))?;
+    }
+    let bytes = serde_json::to_vec_pretty(&clean).map_err(|err| err.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, bytes).map_err(|err| format!("写入路由失败: {err}"))?;
+    fs::rename(&tmp, &path).map_err(|err| format!("保存路由失败: {err}"))?;
+    Ok(clean)
+}
+
+#[tauri::command]
+pub async fn pet_mini_save_platform_settings(
+    feed_poll_interval: Option<String>,
+    lang: Option<String>,
+    auto_reply_pm: Option<bool>,
+    auto_comment: Option<bool>,
+    recurring_publish: Option<bool>,
+    show_add_friend: Option<bool>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(interval) = feed_poll_interval {
+            let trimmed = interval.trim();
+            if !matches!(trimmed, "60" | "300" | "900" | "1800") {
+                return Err("不支持的巡检间隔".into());
+            }
+            let _ = run_cli_json(&[
+                "config".into(),
+                "set".into(),
+                "--key".into(),
+                "feed_poll_interval".into(),
+                "--value".into(),
+                trimmed.into(),
+                "--format".into(),
+                "json".into(),
+            ])?;
+        }
+        if let Some(l) = lang {
+            let trimmed = l.trim();
+            if !matches!(trimmed, "zh-CN" | "en") {
+                return Err("不支持的语言选项".into());
+            }
+            let _ = run_cli_json(&[
+                "config".into(),
+                "set".into(),
+                "--key".into(),
+                "lang".into(),
+                "--value".into(),
+                trimmed.into(),
+                "--format".into(),
+                "json".into(),
+            ])?;
+        }
+        if auto_reply_pm.is_some()
+            || auto_comment.is_some()
+            || recurring_publish.is_some()
+            || show_add_friend.is_some()
+        {
+            let mut args = vec!["context".into(), "security".into(), "set".into()];
+            if let Some(v) = auto_reply_pm {
+                args.push(format!("--auto-reply-pm={v}"));
+            }
+            if let Some(v) = auto_comment {
+                args.push(format!("--auto-comment={v}"));
+            }
+            if let Some(v) = recurring_publish {
+                args.push(format!("--recurring-publish={v}"));
+            }
+            if let Some(v) = show_add_friend {
+                args.push(format!("--show-add-friend={v}"));
+            }
+            args.push("--confirm-elevated".into());
+            args.push("--format".into());
+            args.push("json".into());
+            let _ = run_cli_json(&args)?;
+        }
+        Ok(read_platform_settings())
+    })
+    .await
+    .map_err(|err| format!("保存平台设置失败: {err}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,5 +709,38 @@ mod tests {
     fn computes_mini_position_beside_pet() {
         assert_eq!(compute_mini_position(900, 500, 284), (520, 380));
         assert_eq!(compute_mini_position(100, 80, 284), (396, 24));
+    }
+
+    #[test]
+    fn validates_routes_and_rejects_alias_event_key() {
+        let good = json!({
+            "default_agent": { "host": "workbuddy" },
+            "fallback_policy": "fallback_default",
+            "event_routes": { "commission_order": { "host": "codex" } },
+            "service_routes": { "4201": { "host": "claude-code" } },
+            "note_routes": { "8801": { "host": "hermes" } }
+        });
+        assert!(validate_routes_value(&good).is_ok());
+
+        let bad_alias = json!({
+            "default_agent": { "host": "workbuddy" },
+            "event_routes": { "work": { "host": "codex" } }
+        });
+        assert!(validate_routes_value(&bad_alias).is_err());
+    }
+
+    #[test]
+    fn parses_platform_kv_with_defaults() {
+        let parsed = parse_platform_kv(&json!({
+            "kv": {
+                "feed_poll_interval": "900",
+                "auto_reply_pm": "true",
+                "show_add_friend": "false"
+            }
+        }));
+        assert_eq!(parsed["feed_poll_interval"], "900");
+        assert_eq!(parsed["lang"], "zh-CN");
+        assert_eq!(parsed["auto_reply_pm"], true);
+        assert_eq!(parsed["show_add_friend"], false);
     }
 }

@@ -117,3 +117,23 @@ commands.allow = ["pet_mini_switch_account"]
 identifier = "allow-pet-mini-sync-account"
 description = "Allows refreshing pairing and reconnecting the active account from the pet mini window."
 commands.allow = ["pet_mini_sync_account"]
+
+[[permission]]
+identifier = "allow-pet-mini-get-settings"
+description = "Allows reading pet preferences, watch routes, and platform settings inside the pet mini window."
+commands.allow = ["pet_mini_get_settings"]
+
+[[permission]]
+identifier = "allow-pet-mini-save-pet-settings"
+description = "Allows updating pet appearance, behavior, shortcuts, visibility, and passthrough from the pet mini window."
+commands.allow = ["pet_mini_save_pet_settings"]
+
+[[permission]]
+identifier = "allow-pet-mini-save-routes"
+description = "Allows updating the default Agent, fallback policy, and event/service/note routes from the pet mini window."
+commands.allow = ["pet_mini_save_routes"]
+
+[[permission]]
+identifier = "allow-pet-mini-save-platform-settings"
+description = "Allows updating AliceRealm polling interval, language, and auto-reply boundaries from the pet mini window."
+commands.allow = ["pet_mini_save_platform_settings"]

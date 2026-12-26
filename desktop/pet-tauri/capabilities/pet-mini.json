@@ -19,6 +19,10 @@
     "allow-pet-mini-play-script",
     "allow-pet-mini-play-duet",
     "allow-pet-mini-switch-account",
-    "allow-pet-mini-sync-account"
+    "allow-pet-mini-sync-account",
+    "allow-pet-mini-get-settings",
+    "allow-pet-mini-save-pet-settings",
+    "allow-pet-mini-save-routes",
+    "allow-pet-mini-save-platform-settings"
   ]
 }

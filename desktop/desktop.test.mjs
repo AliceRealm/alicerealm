@@ -1099,6 +1099,13 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   assert.match(vitePet, /ui\/pet\.html/);
   assert.match(vitePet, /ui\/pet-mini\.html/);
   assert.doesNotMatch(vitePet, /main\.html|settings\.html/);
+  assert.match(petHTML, /data-pet-menu="agent">💬 打开对话与消息</);
+  assert.doesNotMatch(petHTML, /data-pet-menu="messages"/);
+  const miniHTML = await readFile(new URL('./ui/pet-mini.html', import.meta.url), 'utf8');
+  assert.match(miniHTML, /id="tab-settings"/);
+  assert.match(miniHTML, /id="save-pet-settings-btn"/);
+  assert.match(miniHTML, /id="save-routes-btn"/);
+  assert.match(miniHTML, /id="save-platform-settings-btn"/);
   const miniJS = await readFile(new URL('./ui/pet-mini.js', import.meta.url), 'utf8');
   assert.doesNotMatch(miniJS, /innerHTML/);
   assert.match(miniJS, /listen\('pet-account-reset'/);
@@ -1106,4 +1113,8 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   assert.match(miniJS, /extractAgentPetDuet/);
   assert.match(miniJS, /pet_mini_play_script/);
   assert.match(miniJS, /pet_mini_play_duet/);
+  assert.match(miniJS, /pet_mini_get_settings/);
+  assert.match(miniJS, /pet_mini_save_pet_settings/);
+  assert.match(miniJS, /pet_mini_save_routes/);
+  assert.match(miniJS, /pet_mini_save_platform_settings/);
 });

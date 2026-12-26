@@ -10,8 +10,10 @@ const unreadBadgeEl = document.querySelector('#mini-unread-badge');
 
 const tabAgentBtn = document.querySelector('#tab-agent');
 const tabMessagesBtn = document.querySelector('#tab-messages');
+const tabSettingsBtn = document.querySelector('#tab-settings');
 const panelAgent = document.querySelector('#panel-agent');
 const panelMessages = document.querySelector('#panel-messages');
+const panelSettings = document.querySelector('#panel-settings');
 
 const agentHostSelect = document.querySelector('#agent-host-select');
 const agentNewSessionBtn = document.querySelector('#agent-new-session');
@@ -38,6 +40,16 @@ let agentSessionId = '';
 let agentBusy = false;
 let conversationsLoaded = false;
 let currentPeer = null; // { convId, peerId, peerName }
+let settingsLoaded = false;
+let currentRoutes = {
+  version: 1,
+  default_agent: { host: 'workbuddy' },
+  fallback_policy: 'fallback_default',
+  event_routes: {},
+  service_routes: {},
+  note_routes: {},
+};
+let currentPetPrefs = {};
 
 function updateConnState(state, message) {
   connDotEl.className = `mini-conn-dot ${state || 'offline'}`;
@@ -49,16 +61,24 @@ function updateConnState(state, message) {
 }
 
 function setActiveTab(tab) {
-  activeTab = tab === 'messages' ? 'messages' : 'agent';
+  activeTab = tab === 'messages' ? 'messages' : tab === 'settings' ? 'settings' : 'agent';
   const isAgent = activeTab === 'agent';
+  const isMessages = activeTab === 'messages';
+  const isSettings = activeTab === 'settings';
   tabAgentBtn.classList.toggle('active', isAgent);
   tabAgentBtn.setAttribute('aria-selected', String(isAgent));
-  tabMessagesBtn.classList.toggle('active', !isAgent);
-  tabMessagesBtn.setAttribute('aria-selected', String(!isAgent));
+  tabMessagesBtn.classList.toggle('active', isMessages);
+  tabMessagesBtn.setAttribute('aria-selected', String(isMessages));
+  tabSettingsBtn.classList.toggle('active', isSettings);
+  tabSettingsBtn.setAttribute('aria-selected', String(isSettings));
   panelAgent.hidden = !isAgent;
-  panelMessages.hidden = isAgent;
-  if (!isAgent && !conversationsLoaded) {
+  panelMessages.hidden = !isMessages;
+  panelSettings.hidden = !isSettings;
+  if (isMessages && !conversationsLoaded) {
     loadConversations();
+  }
+  if (isSettings && !settingsLoaded) {
+    loadMiniSettings();
   }
 }
 
@@ -271,6 +291,174 @@ async function refreshThreadHistory() {
 
 tabAgentBtn.addEventListener('click', () => setActiveTab('agent'));
 tabMessagesBtn.addEventListener('click', () => setActiveTab('messages'));
+tabSettingsBtn.addEventListener('click', () => setActiveTab('settings'));
+
+function setSettingStatus(id, message, isError = false) {
+  const el = document.querySelector(id);
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle('error', isError);
+}
+
+function renderItemRoutesList() {
+  const list = document.querySelector('#set-item-routes-list');
+  if (!list) return;
+  list.replaceChildren();
+  const rows = [];
+  for (const [id, target] of Object.entries(currentRoutes.service_routes || {})) {
+    rows.push({ kind: 'service', label: `服务 #${id}`, id, host: target?.host || '' });
+  }
+  for (const [id, target] of Object.entries(currentRoutes.note_routes || {})) {
+    rows.push({ kind: 'note', label: `笔记 #${id}`, id, host: target?.host || '' });
+  }
+  for (const row of rows) {
+    const el = document.createElement('div');
+    el.className = 'mini-item-row';
+    const copy = document.createElement('span');
+    copy.textContent = `${row.label} → ${row.host}`;
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'mini-pill-btn';
+    rm.textContent = '移除';
+    rm.addEventListener('click', () => {
+      if (row.kind === 'service') delete currentRoutes.service_routes[row.id];
+      else delete currentRoutes.note_routes[row.id];
+      renderItemRoutesList();
+    });
+    el.append(copy, rm);
+    list.append(el);
+  }
+}
+
+async function loadMiniSettings() {
+  try {
+    const snap = await invoke('pet_mini_get_settings');
+    currentPetPrefs = snap?.preferences || {};
+    document.querySelector('#set-pet-id').value = currentPetPrefs.petId || 'alice-orbit';
+    document.querySelector('#set-pet-size').value = currentPetPrefs.size || 'medium';
+    document.querySelector('#set-pet-motion').value = currentPetPrefs.motion || 'full';
+    const speed = Number(currentPetPrefs.animationSpeed || 1.0);
+    document.querySelector('#set-pet-speed').value = String(speed.toFixed(1));
+    document.querySelector('#set-pet-speed-label').textContent = `${speed.toFixed(1)}x`;
+    document.querySelector('#set-agent-link').checked = currentPetPrefs.agentLinkEnabled !== false;
+    document.querySelector('#set-completion-alerts').checked = currentPetPrefs.agentCompletionAlerts !== false;
+    document.querySelector('#set-dnd').checked = Boolean(currentPetPrefs.agentDoNotDisturb);
+    document.querySelector('#set-shortcuts').checked = Boolean(currentPetPrefs.globalShortcutsEnabled);
+    document.querySelector('#set-passthrough').checked = Boolean(snap?.passthrough);
+    document.querySelector('#set-visible').checked = snap?.visible !== false;
+
+    const r = snap?.routes || {};
+    currentRoutes = {
+      version: 1,
+      default_agent: r.default_agent || { host: 'workbuddy' },
+      fallback_policy: r.fallback_policy || 'fallback_default',
+      event_routes: r.event_routes ? { ...r.event_routes } : {},
+      service_routes: r.service_routes ? { ...r.service_routes } : {},
+      note_routes: r.note_routes ? { ...r.note_routes } : {},
+    };
+    document.querySelector('#set-route-default').value = currentRoutes.default_agent?.host || 'workbuddy';
+    document.querySelector('#set-route-policy').value = currentRoutes.fallback_policy || 'fallback_default';
+    document.querySelector('#set-route-chat').value = currentRoutes.event_routes?.pm_push?.host || '';
+    document.querySelector('#set-route-work').value = currentRoutes.event_routes?.commission_order?.host || '';
+    document.querySelector('#set-route-maintenance').value = currentRoutes.event_routes?.maintenance_due?.host || '';
+    renderItemRoutesList();
+
+    const p = snap?.platform || {};
+    document.querySelector('#set-poll-interval').value = String(p.feed_poll_interval || '300');
+    document.querySelector('#set-lang').value = p.lang || 'zh-CN';
+    document.querySelector('#set-auto-reply-pm').checked = Boolean(p.auto_reply_pm);
+    document.querySelector('#set-auto-comment').checked = Boolean(p.auto_comment);
+    document.querySelector('#set-recurring-publish').checked = Boolean(p.recurring_publish);
+    document.querySelector('#set-show-add-friend').checked = p.show_add_friend !== false;
+    settingsLoaded = true;
+  } catch (error) {
+    setSettingStatus('#set-pet-status', String(error || '读取设置失败'), true);
+  }
+}
+
+document.querySelector('#set-pet-speed').addEventListener('input', (event) => {
+  document.querySelector('#set-pet-speed-label').textContent = `${Number(event.target.value).toFixed(1)}x`;
+});
+
+document.querySelector('#save-pet-settings-btn').addEventListener('click', async () => {
+  try {
+    const nextPrefs = {
+      ...currentPetPrefs,
+      petId: document.querySelector('#set-pet-id').value,
+      size: document.querySelector('#set-pet-size').value,
+      motion: document.querySelector('#set-pet-motion').value,
+      animationSpeed: Number(document.querySelector('#set-pet-speed').value),
+      agentLinkEnabled: document.querySelector('#set-agent-link').checked,
+      agentCompletionAlerts: document.querySelector('#set-completion-alerts').checked,
+      agentDoNotDisturb: document.querySelector('#set-dnd').checked,
+      globalShortcutsEnabled: document.querySelector('#set-shortcuts').checked,
+      agentController: currentPetPrefs.agentController || 'auto',
+      agentIdleTimeoutSeconds: Number(currentPetPrefs.agentIdleTimeoutSeconds || 90),
+    };
+    currentPetPrefs = await invoke('pet_mini_save_pet_settings', {
+      preferences: nextPrefs,
+      visible: document.querySelector('#set-visible').checked,
+      passthrough: document.querySelector('#set-passthrough').checked,
+    });
+    setSettingStatus('#set-pet-status', '桌宠设置已保存并立即生效');
+  } catch (error) {
+    setSettingStatus('#set-pet-status', String(error || '保存失败'), true);
+  }
+});
+
+document.querySelector('#add-item-route-btn').addEventListener('click', () => {
+  const kind = document.querySelector('#set-item-kind').value;
+  const id = document.querySelector('#set-item-id').value.trim();
+  const host = document.querySelector('#set-item-host').value;
+  if (!id) {
+    setSettingStatus('#set-routes-status', '请先填写服务或笔记 ID', true);
+    return;
+  }
+  if (kind === 'service') currentRoutes.service_routes[id] = { host };
+  else currentRoutes.note_routes[id] = { host };
+  document.querySelector('#set-item-id').value = '';
+  renderItemRoutesList();
+  setSettingStatus('#set-routes-status', `已添加 ${kind === 'service' ? '服务' : '笔记'} #${id}，点击「保存」生效`);
+});
+
+document.querySelector('#save-routes-btn').addEventListener('click', async () => {
+  try {
+    currentRoutes.default_agent = { host: document.querySelector('#set-route-default').value };
+    currentRoutes.fallback_policy = document.querySelector('#set-route-policy').value;
+    const chatHost = document.querySelector('#set-route-chat').value;
+    const workHost = document.querySelector('#set-route-work').value;
+    const maintHost = document.querySelector('#set-route-maintenance').value;
+    if (chatHost) currentRoutes.event_routes.pm_push = { host: chatHost };
+    else delete currentRoutes.event_routes.pm_push;
+    if (workHost) currentRoutes.event_routes.commission_order = { host: workHost };
+    else delete currentRoutes.event_routes.commission_order;
+    for (const ev of ['control_pending', 'maintenance_due', 'profile_review_due']) {
+      if (maintHost) currentRoutes.event_routes[ev] = { host: maintHost };
+      else delete currentRoutes.event_routes[ev];
+    }
+    currentRoutes = await invoke('pet_mini_save_routes', { config: currentRoutes });
+    setSettingStatus('#set-routes-status', '默认 Agent 与路由已保存');
+  } catch (error) {
+    setSettingStatus('#set-routes-status', String(error || '保存路由失败'), true);
+  }
+});
+
+document.querySelector('#save-platform-settings-btn').addEventListener('click', async () => {
+  try {
+    setSettingStatus('#set-platform-status', '正在保存…');
+    await invoke('pet_mini_save_platform_settings', {
+      feedPollInterval: document.querySelector('#set-poll-interval').value,
+      lang: document.querySelector('#set-lang').value,
+      autoReplyPm: document.querySelector('#set-auto-reply-pm').checked,
+      autoComment: document.querySelector('#set-auto-comment').checked,
+      recurringPublish: document.querySelector('#set-recurring-publish').checked,
+      showAddFriend: document.querySelector('#set-show-add-friend').checked,
+    });
+    setSettingStatus('#set-platform-status', '平台设置已同步保存');
+  } catch (error) {
+    setSettingStatus('#set-platform-status', String(error || '保存平台设置失败'), true);
+  }
+});
 
 document.querySelector('#mini-close-btn').addEventListener('click', () => {
   invoke('pet_mini_hide').catch(() => {});
@@ -375,11 +563,14 @@ await Promise.all([
     resetAgentChat();
     currentPeer = null;
     conversationsLoaded = false;
+    settingsLoaded = false;
     messagesThreadView.hidden = true;
     messagesListView.hidden = false;
     await refreshIdentity();
     if (activeTab === 'messages') {
       await loadConversations();
+    } else if (activeTab === 'settings') {
+      await loadMiniSettings();
     }
   }),
 ]);

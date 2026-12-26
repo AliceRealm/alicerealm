@@ -307,7 +307,7 @@ pub fn load_pet_preferences(_app: &AppHandle) -> Result<PetPreferences, String> 
     Ok(prefs)
 }
 
-fn save_pet_preferences(prefs: &PetPreferences) -> Result<(), String> {
+pub(crate) fn save_pet_preferences(prefs: &PetPreferences) -> Result<(), String> {
     let agent_id = active_agent_id_from_device();
     let path = preferences_path_for_agent(agent_id.as_deref())?;
     if let Some(parent) = path.parent() {
@@ -1017,8 +1017,9 @@ fn set_desktop_pet_passthrough(app: AppHandle, enabled: bool) -> Result<(), Stri
 fn pet_open_shell_module(app: AppHandle, module: String) -> Result<(), String> {
     match module.trim() {
         "messages" => mini_chat::open_mini_window(&app, Some("messages")),
-        "agent" | "pet" => mini_chat::open_mini_window(&app, Some("agent")),
-        _ => set_pet_visibility_internal(&app, true),
+        "pet" | "settings" => mini_chat::open_mini_window(&app, Some("settings")),
+        "agent" => mini_chat::open_mini_window(&app, Some("agent")),
+        _ => mini_chat::open_mini_window(&app, Some("agent")),
     }
 }
 
@@ -1169,7 +1170,7 @@ fn pet_shortcut_specs() -> [(Shortcut, &'static str); 5] {
     ]
 }
 
-fn sync_global_shortcuts(app: &AppHandle, enabled: bool) {
+pub(crate) fn sync_global_shortcuts(app: &AppHandle, enabled: bool) {
     let manager = app.global_shortcut();
     for (spec, _) in pet_shortcut_specs() {
         let _ = manager.unregister(spec);
@@ -1264,7 +1265,11 @@ pub fn run() {
             mini_chat::pet_mini_play_script,
             mini_chat::pet_mini_play_duet,
             mini_chat::pet_mini_switch_account,
-            mini_chat::pet_mini_sync_account
+            mini_chat::pet_mini_sync_account,
+            mini_chat::pet_mini_get_settings,
+            mini_chat::pet_mini_save_pet_settings,
+            mini_chat::pet_mini_save_routes,
+            mini_chat::pet_mini_save_platform_settings
         ])
         .setup(|app| {
             let bridge = pet_bridge::start(app.handle().clone())?;
@@ -1288,7 +1293,9 @@ pub fn run() {
                 None::<&str>,
             )?;
             let open_mini =
-                MenuItem::with_id(app, "open_mini", "打开迷你对话", true, None::<&str>)?;
+                MenuItem::with_id(app, "open_mini", "打开对话与消息", true, None::<&str>)?;
+            let open_settings =
+                MenuItem::with_id(app, "open_settings", "打开设置…", true, None::<&str>)?;
             let switch_account =
                 MenuItem::with_id(app, "switch_account", "切换平台账号…", true, None::<&str>)?;
             let show_pet = MenuItem::with_id(app, "show_pet", "显示桌宠", true, None::<&str>)?;
@@ -1316,6 +1323,7 @@ pub fn run() {
                 &[
                     &account_status,
                     &open_mini,
+                    &open_settings,
                     &switch_account,
                     &show_pet,
                     &hide_pet,
@@ -1337,6 +1345,9 @@ pub fn run() {
                     .on_menu_event(|app, event| match event.id.as_ref() {
                         "open_mini" => {
                             let _ = mini_chat::open_mini_window(app, Some("agent"));
+                        }
+                        "open_settings" => {
+                            let _ = mini_chat::open_mini_window(app, Some("settings"));
                         }
                         "switch_account" => {
                             launch_account_switch_flow(app.clone());
