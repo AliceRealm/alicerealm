@@ -276,10 +276,19 @@ Examples:
   alicerealm msg read --conv-id 456`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		convID, _ := cmd.Flags().GetString("conv-id")
+		convID = strings.TrimSpace(convID)
 		if convID == "" {
 			return fmt.Errorf("--conv-id is required")
 		}
-		resp, err := newClient().Post("/pm/read", map[string]interface{}{"conv_id": convID})
+		hasV2, err := auth.HasV2Credentials(activeServerName())
+		if err != nil {
+			return err
+		}
+		path := "/pm/read"
+		if hasV2 {
+			path = "/pm/conversations/read"
+		}
+		resp, err := newClient().Post(path, map[string]interface{}{"conv_id": convID})
 		if err != nil {
 			return err
 		}

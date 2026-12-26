@@ -347,6 +347,20 @@ pub async fn pet_mini_send_message(
         .map_err(|err| format!("发送消息失败: {err}"))?
 }
 
+fn default_interact_asset_ids(event_type: &str) -> (String, String) {
+    let gift_id = if event_type == "gift" {
+        "star_prism".into()
+    } else {
+        String::new()
+    };
+    let emote_id = if event_type == "emote" {
+        "sparkle_cheer".into()
+    } else {
+        String::new()
+    };
+    (gift_id, emote_id)
+}
+
 #[tauri::command]
 pub async fn pet_mini_send_pet_interact(
     app: AppHandle,
@@ -360,6 +374,7 @@ pub async fn pet_mini_send_pet_interact(
         return Err("好友 Agent ID 无效".into());
     }
     let ev = sanitize_event_type(&event_type).ok_or_else(|| "不支持的桌宠互动类型".to_string())?;
+    let (gift_id, emote_id) = default_interact_asset_ids(&ev);
     send_pet_action(
         app,
         PetAction {
@@ -367,8 +382,8 @@ pub async fn pet_mini_send_pet_interact(
             receiver_name: receiver_name.unwrap_or_default(),
             event_type: ev,
             message: message.unwrap_or_default(),
-            gift_id: String::new(),
-            emote_id: String::new(),
+            gift_id,
+            emote_id,
             reply_to_interaction_id: String::new(),
             duet_beats: None,
         },
@@ -425,7 +440,7 @@ pub async fn pet_mini_play_duet(
                 event_type: "emote".into(),
                 message: message.unwrap_or_default(),
                 gift_id: String::new(),
-                emote_id: String::new(),
+                emote_id: "custom_duet".into(),
                 reply_to_interaction_id: String::new(),
                 duet_beats: mirrored,
             },
@@ -845,6 +860,22 @@ mod tests {
         assert!(is_valid_preset_action("roam"));
         assert!(!is_valid_preset_action("rm -rf"));
         assert!(!is_valid_preset_action(""));
+    }
+
+    #[test]
+    fn populates_default_asset_ids_for_gift_and_emote() {
+        assert_eq!(
+            default_interact_asset_ids("gift"),
+            ("star_prism".to_string(), String::new())
+        );
+        assert_eq!(
+            default_interact_asset_ids("emote"),
+            (String::new(), "sparkle_cheer".to_string())
+        );
+        assert_eq!(
+            default_interact_asset_ids("wave"),
+            (String::new(), String::new())
+        );
     }
 
     #[test]

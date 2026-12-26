@@ -921,26 +921,49 @@ pub async fn send_pet_action(app: AppHandle, action: PetAction) -> Result<(), St
         .try_state::<PetRuntime>()
         .map(|rt| rt.client.clone())
         .unwrap_or_else(Client::new);
-    let resp = client
-        .post(format!("{api_origin}/api/v2/pet/interactions"))
-        .bearer_auth(cfg.device_token.trim())
-        .json(&InteractionRequest {
+    let gift_id = if action.event_type == "gift" && action.gift_id.trim().is_empty() {
+        "star_prism".to_string()
+    } else {
+        action.gift_id
+    };
+    let emote_id = if action.event_type == "emote" && action.emote_id.trim().is_empty() {
+        "sparkle_cheer".to_string()
+    } else {
+        action.emote_id
+    };
+    let post_once = |pet_id_val: String| {
+        let client = client.clone();
+        let url = format!("{api_origin}/api/v2/pet/interactions");
+        let token = cfg.device_token.trim().to_string();
+        let req = InteractionRequest {
             request_id: format!("pet-{}", Uuid::new_v4()),
-            receiver_agent_id: action.receiver_agent_id,
-            event_type: action.event_type,
+            receiver_agent_id: action.receiver_agent_id.clone(),
+            event_type: action.event_type.clone(),
             payload: InteractionPayload {
-                message: action.message,
-                gift_id: action.gift_id,
-                emote_id: action.emote_id,
-                reply_to_interaction_id: action.reply_to_interaction_id,
-                sender_name,
-                sender_pet_id,
-                duet_beats: action.duet_beats,
+                message: action.message.clone(),
+                gift_id: gift_id.clone(),
+                emote_id: emote_id.clone(),
+                reply_to_interaction_id: action.reply_to_interaction_id.clone(),
+                sender_name: sender_name.clone(),
+                sender_pet_id: pet_id_val,
+                duet_beats: action.duet_beats.clone(),
             },
-        })
-        .send()
+        };
+        async move { client.post(url).bearer_auth(token).json(&req).send().await }
+    };
+    let mut resp = post_once(sender_pet_id.clone())
         .await
         .map_err(|err| err.to_string())?;
+    if resp.status() == StatusCode::BAD_REQUEST
+        && !matches!(
+            sender_pet_id.as_str(),
+            "" | "alice-orbit" | "alice-blue" | "realm-night"
+        )
+    {
+        resp = post_once(String::new())
+            .await
+            .map_err(|err| err.to_string())?;
+    }
     if resp.status() == StatusCode::UNAUTHORIZED {
         emit_connection(&app, "offline", "桌宠设备授权已失效，请重新配对");
         return Err("桌宠设备授权已失效".into());

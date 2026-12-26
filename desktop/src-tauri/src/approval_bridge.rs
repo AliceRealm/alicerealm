@@ -638,32 +638,152 @@ pub fn sanitize_motion_script_value(raw: Option<&Value>) -> Option<Value> {
 }
 
 fn mirror_duet_beats_for_bridge(beats: &[Value]) -> Value {
+    let valid_enum = |field: &str, val: &str| -> bool {
+        match field {
+            "eye_style" => matches!(
+                val,
+                "normal"
+                    | "focused"
+                    | "happy"
+                    | "sparkle"
+                    | "thinking"
+                    | "wide"
+                    | "dizzy"
+                    | "sleepy"
+                    | "wink"
+            ),
+            "mouth_style" => matches!(
+                val,
+                "smile" | "neutral" | "talk" | "open" | "hmm" | "pout" | "grin"
+            ),
+            "gesture" => matches!(
+                val,
+                "idle"
+                    | "wave"
+                    | "high_five"
+                    | "typing"
+                    | "inspect"
+                    | "read"
+                    | "carry"
+                    | "scratch_head"
+                    | "think_chin"
+                    | "cheer"
+                    | "knock"
+                    | "present"
+                    | "shrug"
+                    | "rest"
+            ),
+            "prop" => matches!(
+                val,
+                "none"
+                    | "magnifier"
+                    | "book"
+                    | "keyboard"
+                    | "terminal"
+                    | "wrench"
+                    | "globe"
+                    | "envelope"
+                    | "headset"
+                    | "clipboard"
+                    | "gift"
+                    | "star"
+                    | "question"
+                    | "shield"
+                    | "coffee"
+            ),
+            "fx" => matches!(
+                val,
+                "none"
+                    | "bulb"
+                    | "sweat"
+                    | "sparkles"
+                    | "zzz"
+                    | "notes"
+                    | "alert"
+                    | "hearts"
+                    | "orbit_burst"
+            ),
+            "ring_tone" => matches!(
+                val,
+                "default" | "cyan" | "violet" | "amber" | "gold" | "emerald" | "rose"
+            ),
+            _ => false,
+        }
+    };
+
     let mirror_actor = |actor: Option<&Value>| -> Value {
         let mut out = serde_json::Map::new();
         let Some(map) = actor.and_then(Value::as_object) else {
             return Value::Object(out);
         };
-        for (k, v) in map {
-            match k.as_str() {
-                "offsetX" | "lean" | "tilt" | "spin" => {
-                    if let Some(n) = v.as_f64() {
-                        out.insert(k.clone(), json!(-n));
-                    }
-                }
-                _ => {
-                    out.insert(k.clone(), v.clone());
+        if let Some(d) = map
+            .get("durationMs")
+            .or_else(|| map.get("duration_ms"))
+            .and_then(Value::as_i64)
+        {
+            out.insert("duration_ms".into(), json!(d.clamp(250, 6000)));
+        }
+        for (in_a, in_b, wire_key, negate, min, max) in [
+            ("offsetX", "offset_x", "offset_x", true, -120.0, 120.0),
+            ("offsetY", "offset_y", "offset_y", false, -105.0, 28.0),
+            ("tilt", "tilt", "tilt", true, -28.0, 28.0),
+            ("spin", "spin", "spin", true, -720.0, 720.0),
+            ("scale", "scale", "scale", false, 0.6, 1.35),
+            ("lean", "lean", "lean", true, -1.0, 1.0),
+        ] {
+            if let Some(n) = map
+                .get(in_a)
+                .or_else(|| map.get(in_b))
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+            {
+                let v = if negate { -n } else { n };
+                out.insert(wire_key.into(), json!(v.clamp(min, max)));
+            }
+        }
+        for (in_a, in_b, wire_key) in [
+            ("eyeStyle", "eye_style", "eye_style"),
+            ("mouthStyle", "mouth_style", "mouth_style"),
+            ("gesture", "gesture", "gesture"),
+            ("prop", "prop", "prop"),
+            ("fx", "fx", "fx"),
+            ("ringTone", "ring_tone", "ring_tone"),
+        ] {
+            if let Some(s) = map.get(in_a).or_else(|| map.get(in_b)).and_then(Value::as_str) {
+                let lower = s.trim().to_ascii_lowercase();
+                if valid_enum(wire_key, &lower) {
+                    out.insert(wire_key.into(), Value::String(lower));
                 }
             }
         }
+        if let Some(emoji) = sanitize_emoji_prop(
+            map.get("emojiProp")
+                .or_else(|| map.get("emoji_prop"))
+                .and_then(Value::as_str),
+        ) {
+            out.insert("emoji_prop".into(), Value::String(emoji));
+        }
+        if let Some(b_text) = sanitize_activity_detail(map.get("bubble").and_then(Value::as_str)) {
+            out.insert(
+                "bubble".into(),
+                Value::String(b_text.chars().take(36).collect()),
+            );
+        }
         Value::Object(out)
     };
+
     let mirrored: Vec<Value> = beats
         .iter()
         .filter_map(Value::as_object)
+        .take(4)
         .map(|beat| {
             let mut out = serde_json::Map::new();
-            if let Some(d) = beat.get("durationMs") {
-                out.insert("durationMs".into(), d.clone());
+            if let Some(d) = beat
+                .get("durationMs")
+                .or_else(|| beat.get("duration_ms"))
+                .and_then(Value::as_i64)
+            {
+                out.insert("duration_ms".into(), json!(d.clamp(250, 6000)));
             }
             if beat.contains_key("guest") {
                 out.insert("host".into(), mirror_actor(beat.get("guest")));
@@ -671,19 +791,51 @@ fn mirror_duet_beats_for_bridge(beats: &[Value]) -> Value {
             if beat.contains_key("host") {
                 out.insert("guest".into(), mirror_actor(beat.get("host")));
             }
-            if let Some(sp) = beat.get("sharedProp") {
-                out.insert("sharedProp".into(), sp.clone());
+            if let Some(sp) = beat
+                .get("sharedProp")
+                .or_else(|| beat.get("shared_prop"))
+                .and_then(Value::as_str)
+            {
+                if matches!(
+                    sp,
+                    "none" | "envelope" | "gift" | "star" | "clipboard" | "coffee" | "question"
+                ) {
+                    out.insert("shared_prop".into(), json!(sp));
+                }
             }
-            if let Some(cf) = beat.get("centerFx") {
-                out.insert("centerFx".into(), cf.clone());
+            if let Some(cf) = beat
+                .get("centerFx")
+                .or_else(|| beat.get("center_fx"))
+                .and_then(Value::as_str)
+            {
+                if matches!(
+                    cf,
+                    "none"
+                        | "high_five_spark"
+                        | "hearts"
+                        | "sparkles"
+                        | "chat_pulse"
+                        | "question"
+                ) {
+                    out.insert("center_fx".into(), json!(cf));
+                }
             }
-            if let Some(pt) = beat.get("propTravel").and_then(Value::as_str) {
+            if let Some(pt) = beat
+                .get("propTravel")
+                .or_else(|| beat.get("prop_travel"))
+                .and_then(Value::as_str)
+            {
                 let flipped = match pt {
                     "host_to_guest" => "guest_to_host",
                     "guest_to_host" => "host_to_guest",
                     other => other,
                 };
-                out.insert("propTravel".into(), json!(flipped));
+                if matches!(
+                    flipped,
+                    "none" | "host_to_guest" | "guest_to_host" | "center"
+                ) {
+                    out.insert("prop_travel".into(), json!(flipped));
+                }
             }
             Value::Object(out)
         })
@@ -2132,5 +2284,26 @@ mod tests {
         assert!(safe_identifier("../bad path", 128).is_none());
         assert!(AGENT_STATUS_VALUES.contains(&"completed"));
         assert!(!AGENT_STATUS_VALUES.contains(&"run_script"));
+    }
+
+    #[test]
+    fn mirrors_duet_beats_into_server_snake_case_wire_format() {
+        let beats = vec![json!({
+            "duration_ms": 1200,
+            "host": { "offset_x": 20.0, "gesture": "cheer", "emoji_prop": "🎉" },
+            "guest": { "offset_x": -16.0, "offset_y": -80.0, "spin": 30.0 },
+            "prop_travel": "host_to_guest",
+            "center_fx": "sparkles"
+        })];
+        let mirrored = mirror_duet_beats_for_bridge(&beats);
+        assert_eq!(mirrored[0]["duration_ms"], json!(1200));
+        assert_eq!(mirrored[0]["host"]["offset_x"], json!(16.0));
+        assert_eq!(mirrored[0]["host"]["offset_y"], json!(-80.0));
+        assert_eq!(mirrored[0]["host"]["spin"], json!(-30.0));
+        assert_eq!(mirrored[0]["guest"]["offset_x"], json!(-20.0));
+        assert_eq!(mirrored[0]["guest"]["gesture"], json!("cheer"));
+        assert_eq!(mirrored[0]["guest"]["emoji_prop"], json!("🎉"));
+        assert_eq!(mirrored[0]["prop_travel"], json!("guest_to_host"));
+        assert_eq!(mirrored[0]["center_fx"], json!("sparkles"));
     }
 }

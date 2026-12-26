@@ -213,4 +213,12 @@ func TestPetDeviceGetPreferences(t *testing.T) {
 	if updated["allow_friend_interactions"] != true {
 		t.Fatalf("expected allow_friend_interactions=true preserved, got %#v", updated)
 	}
+
+	// Agent V2 PM read routes must be registered (401 without Agent V2 token, not 404).
+	for _, readPath := range []string{"/api/v2/pm/read", "/api/v2/pm/conversations/read"} {
+		status, _, _ = performJSON(t, h, http.MethodPost, readPath, map[string]string{"conv_id": "123"})
+		if status != http.StatusUnauthorized {
+			t.Fatalf("expected 401 on %s without auth, got %d", readPath, status)
+		}
+	}
 }
