@@ -446,6 +446,90 @@ const unlisten = await Promise.all([
     status.classList.remove('visible');
     refreshPreferences().catch(() => {});
   }),
+  listen('pet-preset-action', (event) => {
+    const action = String(event.payload?.action || '').trim();
+    if (!action) return;
+    if (action === 'roam') {
+      roaming = Boolean(event.payload?.enabled);
+      localStorage.setItem('pet.roam', roaming ? 'on' : 'off');
+      updateRoamLabel();
+      pauseWalk();
+      if (roaming) {
+        retrying = false;
+        walkTimer = setTimeout(beginWalk, 1800);
+      }
+      return;
+    }
+    if (bridge?.perform) {
+      const map3d = {
+        chat: 'work',
+        duet_chase: 'chase',
+        duet_hug: 'hug',
+        duet_share: 'share',
+        duet_collab: 'collab',
+        duet_visit: 'visit',
+        duet_high_five: 'hug',
+        duet_lift: 'chase',
+        duet_stop: 'idle',
+      };
+      bridge.perform(map3d[action] || action);
+      return;
+    }
+    if (action === 'duet_stop') {
+      if (activeDuetMode === 'duet') duetStage.exitDuet();
+      return;
+    }
+    const duetMap = {
+      duet_chase: 'duet_chat',
+      duet_hug: 'duet_visit',
+      duet_share: 'duet_high_five',
+      duet_collab: 'duet_deliver',
+      duet_visit: 'duet_visit',
+      duet_high_five: 'duet_high_five',
+      duet_lift: 'duet_lift_friend',
+    };
+    if (duetMap[action]) {
+      const scene = BUILTIN_DUET_SCENES[duetMap[action]];
+      if (scene) playDuetTheater({ ...scene.duet, hostName: currentHostLabel });
+      return;
+    }
+    if (activeDuetMode === 'duet') duetStage.exitDuet();
+    const workMap = {
+      read: 'research',
+      work: 'debug',
+      chat: 'takeover_chat',
+      ask: 'confirm_needed',
+      done: 'deliver',
+      demo: 'deliver',
+    };
+    if (workMap[action]) {
+      const scene = BUILTIN_PET_SCENES[workMap[action]];
+      if (scene) machine.playScriptCue(scene.script, scene.label);
+      return;
+    }
+    const soloScripts = {
+      pet: { steps: [{ durationMs: 900, offsetY: -10, scale: 1.08, gesture: 'cheer', eyeStyle: 'happy', emojiProp: '💕', bubble: '呼噜噜~ 好舒服' }] },
+      spin: { steps: [{ durationMs: 1000, offsetY: -22, spin: 360, scale: 1.1, gesture: 'cheer', emojiProp: '✨', bubble: '转一圈！' }] },
+      jump: { steps: [{ durationMs: 700, offsetY: -44, scale: 1.08, gesture: 'cheer', bubble: '跳起来！' }] },
+      ball: { steps: [{ durationMs: 950, offsetX: 18, offsetY: -28, spin: 180, gesture: 'high_five', emojiProp: '🧶', bubble: '追球球！' }] },
+      fish: { steps: [{ durationMs: 1100, offsetY: -8, scale: 1.06, gesture: 'cheer', eyeStyle: 'sparkle', emojiProp: '🐟', bubble: '啊呜真香~' }] },
+      stretch: { steps: [{ durationMs: 1100, offsetY: -16, scale: 1.12, gesture: 'rest', eyeStyle: 'sleepy', bubble: '伸个大懒腰~' }] },
+      room: { steps: [{ durationMs: 800, offsetY: -6, gesture: 'inspect', emojiProp: '🏡', bubble: '3D 模式下可以打开小屋哦~' }] },
+    };
+    if (action === 'nap') {
+      machine.playScriptCue({ steps: [{ durationMs: 2200, offsetY: 6, scale: 0.94, gesture: 'rest', eyeStyle: 'sleepy', emojiProp: '💤', bubble: '小睡一会~' }] }, '小睡一会~');
+      return;
+    }
+    if (action === 'reset') {
+      renderer.stopScript();
+      status.textContent = '';
+      status.classList.remove('visible');
+      return;
+    }
+    if (soloScripts[action]) {
+      machine.playScriptCue(soloScripts[action], soloScripts[action].steps[0].bubble);
+    }
+  }),
   listen('pet-agent-status', (event) => {
     try {
       const snap = event.payload;
@@ -580,7 +664,7 @@ let roaming = localStorage.getItem('pet.roam') !== 'off';
 let walkTimer;
 let walking = false;
 function updateRoamLabel() {
-  roamItem.textContent = roaming ? '暂停全屏漫游' : '开启全屏漫游';
+  if (roamItem) roamItem.textContent = roaming ? '暂停全屏漫游' : '开启全屏漫游';
 }
 function pauseWalk() {
   clearTimeout(walkTimer);

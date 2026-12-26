@@ -147,3 +147,8 @@ commands.allow = ["pet_mini_save_routes"]
 identifier = "allow-pet-mini-save-platform-settings"
 description = "Allows updating AliceRealm polling interval, language, and auto-reply boundaries from the pet mini window."
 commands.allow = ["pet_mini_save_platform_settings"]
+
+[[permission]]
+identifier = "allow-pet-mini-trigger-action"
+description = "Allows triggering built-in 2D/3D pet actions and roaming toggle from the pet mini Settings panel."
+commands.allow = ["pet_mini_trigger_action"]

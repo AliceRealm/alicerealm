@@ -336,6 +336,7 @@ async function loadMiniSettings() {
     currentPetPrefs = snap?.preferences || {};
     document.querySelector('#set-pet-id').value = currentPetPrefs.petId || 'alice-orbit';
     document.querySelector('#set-pet3d').checked = Boolean(currentPetPrefs.pet3d);
+    document.querySelector('#set-roam').checked = localStorage.getItem('pet.roam') !== 'off';
     document.querySelector('#set-pet-size').value = currentPetPrefs.size || 'medium';
     document.querySelector('#set-pet-motion').value = currentPetPrefs.motion || 'full';
     const speed = Number(currentPetPrefs.animationSpeed || 1.0);
@@ -379,6 +380,30 @@ async function loadMiniSettings() {
 
 document.querySelector('#set-pet-speed').addEventListener('input', (event) => {
   document.querySelector('#set-pet-speed-label').textContent = `${Number(event.target.value).toFixed(1)}x`;
+});
+
+for (const btn of document.querySelectorAll('[data-preset-action]')) {
+  btn.addEventListener('click', async () => {
+    const action = btn.dataset.presetAction || '';
+    if (!action) return;
+    try {
+      await invoke('pet_mini_trigger_action', { action });
+      setSettingStatus('#set-action-status', `已触发动作：${btn.textContent.trim()}`);
+    } catch (error) {
+      setSettingStatus('#set-action-status', String(error || '触发动作失败'), true);
+    }
+  });
+}
+
+document.querySelector('#set-roam').addEventListener('change', async (event) => {
+  const enabled = Boolean(event.target.checked);
+  localStorage.setItem('pet.roam', enabled ? 'on' : 'off');
+  try {
+    await invoke('pet_mini_trigger_action', { action: 'roam', enabled });
+    setSettingStatus('#set-pet-status', enabled ? '已开启全屏漫游' : '已暂停全屏漫游');
+  } catch (error) {
+    setSettingStatus('#set-pet-status', String(error || '切换漫游失败'), true);
+  }
 });
 
 document.querySelector('#save-pet-settings-btn').addEventListener('click', async () => {

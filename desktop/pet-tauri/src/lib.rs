@@ -1338,7 +1338,8 @@ pub fn run() {
             mini_chat::pet_mini_get_settings,
             mini_chat::pet_mini_save_pet_settings,
             mini_chat::pet_mini_save_routes,
-            mini_chat::pet_mini_save_platform_settings
+            mini_chat::pet_mini_save_platform_settings,
+            mini_chat::pet_mini_trigger_action
         ])
         .setup(|app| {
             let bridge = pet_bridge::start(app.handle().clone())?;

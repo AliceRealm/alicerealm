@@ -222,6 +222,19 @@ window.petBridge={
   canRoam:retrying=>(mode==='idle'||(retrying&&['think','ask','work','read'].includes(mode)))&&!livePair&&!grab&&!heldToy&&!world.room.visible&&$('panel').hidden,
   stride(direction){stride=direction;},
   settings(p){reduced=p.motion==='reduced';speed=p.animationSpeed||1;muted=!!p.agentDoNotDisturb;},
+  perform(action){
+    switch(action){
+      case 'pet': pet(); break;
+      case 'spin': state('spin',2); turn=0; break;
+      case 'ball': toy('ball'); break;
+      case 'fish': toy('fish'); break;
+      case 'reset':
+      case 'idle': x=0; turn=0; land=0; eyeClose=0; mouse=null; state('idle'); break;
+      case 'room': world.room.visible=!world.room.visible; resize(); break;
+      case 'nap': state(mode==='nap'?'stretch':'nap',1.5); break;
+      default: perform(action); break;
+    }
+  },
   pose(pose,status){
     ambient=interpret(pose,status);
     if(livePair||grab||heldToy)return;

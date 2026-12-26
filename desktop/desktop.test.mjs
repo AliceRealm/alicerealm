@@ -1149,6 +1149,11 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   assert.match(miniHTML, /value="ginger-cat"/);
   assert.match(miniHTML, /value="mint-bunny"/);
   assert.match(miniHTML, /id="set-pet3d"/);
+  assert.match(miniHTML, /id="set-roam"/);
+  for (const act of ['spin', 'ball', 'fish', 'demo', 'duet_lift', 'room']) {
+    assert.match(miniHTML, new RegExp(`data-preset-action="${act}"`));
+  }
+  assert.match(petJS, /listen\('pet-preset-action'/);
   assert.match(miniHTML, /id="save-pet-settings-btn"/);
   assert.match(miniHTML, /id="save-routes-btn"/);
   assert.match(miniHTML, /id="save-platform-settings-btn"/);

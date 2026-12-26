@@ -686,9 +686,74 @@ pub async fn pet_mini_save_platform_settings(
     .map_err(|err| format!("保存平台设置失败: {err}"))?
 }
 
+const ALLOWED_PRESET_ACTIONS: [&str; 24] = [
+    "pet",
+    "spin",
+    "jump",
+    "ball",
+    "fish",
+    "nap",
+    "stretch",
+    "reset",
+    "room",
+    "read",
+    "work",
+    "chat",
+    "ask",
+    "done",
+    "demo",
+    "duet_chase",
+    "duet_hug",
+    "duet_share",
+    "duet_collab",
+    "duet_visit",
+    "duet_high_five",
+    "duet_lift",
+    "duet_stop",
+    "roam",
+];
+
+fn is_valid_preset_action(action: &str) -> bool {
+    ALLOWED_PRESET_ACTIONS.contains(&action.trim())
+}
+
+#[tauri::command]
+pub fn pet_mini_trigger_action(
+    app: AppHandle,
+    action: String,
+    enabled: Option<bool>,
+) -> Result<(), String> {
+    let act = action.trim().to_string();
+    if !is_valid_preset_action(&act) {
+        return Err(format!("不支持的桌宠动作: {act}"));
+    }
+    if act != "roam" {
+        let _ = set_pet_visibility_internal(&app, true);
+    }
+    if let Some(pet) = app.get_webview_window("pet") {
+        let _ = pet.emit(
+            "pet-preset-action",
+            json!({
+                "action": act,
+                "enabled": enabled,
+            }),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_preset_action_allowlist() {
+        assert!(is_valid_preset_action("spin"));
+        assert!(is_valid_preset_action("duet_lift"));
+        assert!(is_valid_preset_action("roam"));
+        assert!(!is_valid_preset_action("rm -rf"));
+        assert!(!is_valid_preset_action(""));
+    }
 
     #[test]
     fn validates_numeric_ids() {
