@@ -335,6 +335,7 @@ async function loadMiniSettings() {
     const snap = await invoke('pet_mini_get_settings');
     currentPetPrefs = snap?.preferences || {};
     document.querySelector('#set-pet-id').value = currentPetPrefs.petId || 'alice-orbit';
+    document.querySelector('#set-pet3d').checked = Boolean(currentPetPrefs.pet3d);
     document.querySelector('#set-pet-size').value = currentPetPrefs.size || 'medium';
     document.querySelector('#set-pet-motion').value = currentPetPrefs.motion || 'full';
     const speed = Number(currentPetPrefs.animationSpeed || 1.0);
@@ -385,6 +386,7 @@ document.querySelector('#save-pet-settings-btn').addEventListener('click', async
     const nextPrefs = {
       ...currentPetPrefs,
       petId: document.querySelector('#set-pet-id').value,
+      pet3d: document.querySelector('#set-pet3d').checked,
       size: document.querySelector('#set-pet-size').value,
       motion: document.querySelector('#set-pet-motion').value,
       animationSpeed: Number(document.querySelector('#set-pet-speed').value),

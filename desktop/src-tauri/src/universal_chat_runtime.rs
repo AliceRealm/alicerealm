@@ -169,7 +169,17 @@ fn friendly_adapter_error(raw: &str, display_name: &str) -> String {
     {
         return "未找到本机 WorkBuddy 配置目录，请确认已安装并登录 WorkBuddy".into();
     }
-    if lower.contains("workbuddy_cli_not_found") || lower.contains("workbuddy_node_not_found") {
+    if [
+        "workbuddy_cli_not_found",
+        "workbuddy_node_not_found",
+        "workbuddy_invalid_cli",
+        "workbuddy_cli_unavailable",
+        "workbuddy_node_unavailable",
+        "workbuddy_invalid_node",
+    ]
+    .iter()
+    .any(|code| lower.contains(code))
+    {
         return "未找到 WorkBuddy 内置 CLI 或 Node 运行时，请确认 WorkBuddy 安装完整".into();
     }
     if lower.contains("workbuddy_untrusted_socket") {
@@ -1042,7 +1052,7 @@ async fn start_acp_session(
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
             state.status = "error".into();
-            state.status_message = friendly;
+            state.status_message = friendly.clone();
         }
         emit_snapshot(&app, &shared);
         emit_universal_pet_activity(
@@ -1050,7 +1060,11 @@ async fn start_acp_session(
             &shared,
             "blocked",
             Some("error"),
-            Some("等待本机客户端启动并登录".into()),
+            Some(if friendly.contains("连接异常：") {
+                format!("{} 初始化失败，请查看 Agent 对话", adapter.display_name)
+            } else {
+                friendly
+            }),
             Some(0.6),
             None,
         );
@@ -1376,7 +1390,7 @@ pub async fn universal_agent_send_message(
         return Err("消息不能为空".into());
     }
     let shared = runtime.0.clone();
-    let adapter = shared
+    let mut adapter = shared
         .adapter
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -1387,6 +1401,12 @@ pub async fn universal_agent_send_message(
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .clone();
+    if adapter.protocol == "cli-turn" && !local_homes::agent_paths::refresh(&mut adapter.command) {
+        return Err(format!(
+            "未找到 {} 的启动程序，请检查安装位置后重连",
+            adapter.display_name
+        ));
+    }
     let turn_id = Uuid::new_v4().to_string();
     let session_id = snapshot(&shared)
         .thread_id

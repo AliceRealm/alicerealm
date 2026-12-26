@@ -23,6 +23,25 @@ writes its short-lived connection state to `~/.alicerealm/app/bridge.json`.
 AliceRealm CLI requests automatically focus the main Settings module; the hosted
 Dashboard never receives the bridge token or native approval capability.
 
+## Local Agent discovery
+
+At connection time, desktop chat and message takeover resolve the selected
+Agent's command from its Home. An explicit chat adapter takes precedence over
+an ACP watch binding, followed by a built-in adapter. Built-ins support Codex,
+Claude Code, WorkBuddy and [OpenClaw ACP](https://docs.openclaw.ai/cli/acp).
+OpenClaw uses its configured Gateway. Other hosts need a compatible adapter
+or binding describing their protocol and arguments.
+
+Valid absolute launch paths take precedence. Missing commands are located in
+sibling numeric versions under `versions/` or `app-*`, then in absolute PATH
+entries and standard user CLI directories. Windows also checks registered
+App Paths. Versioned runtime arguments and interpreter entry scripts are
+resolved within the original install tree. For WorkBuddy the desktop can read
+the Windows installation record and active version. The resulting command
+is used in memory. Login, permissions and on-disk watch bindings stay intact.
+A missing installation, expired login or unavailable Gateway still requires
+attention. Running sessions keep their process until reconnect.
+
 ## Native private messages
 
 The packaged **Messages** module lists conversations, renders message history,
@@ -151,14 +170,19 @@ The same local settings surface owns pet appearance. It can select a packaged
 pet, change size and animation speed, or force reduced motion. Preferences are
 validated and saved under the desktop application's configuration directory;
 the native process sends presentation-only updates to the local pet renderer.
-`ui/pet-catalog.js` defines the versioned package catalog. Every package must
-map the complete protocol state set, while network events remain independent
-from the selected artwork. The default Alice Orbit package contains a local
-transparent 4-by-3 PNG atlas and a package `manifest.json`; the deterministic
-renderer cycles only the frames mapped to the current protocol state. Each
-interaction sequence uses a neutral preparation frame, its semantic pose, and
-a neutral recovery frame where the atlas provides them. The
-CSS-based Alice Blue and Realm Night packages remain available as fallbacks.
+The Go service, Rust desktop and UI share the bundled character list in
+[characters.json](../pkg/pet/characters.json). Deploy server support before
+distributing new IDs. Each entry names a model, palette and idle personality.
+The three Orbit themes, Ginger Cat and Mint Bunny share the same gesture
+vocabulary in solo and duet views. New silhouettes need a local drawing adapter.
+The sprite atlas remains available for legacy rendering. There is no external
+code or character import.
+
+When connected and idle, the sequencer chooses a non-repeating activity from
+the character's profile. Work interrupts idle activities. Reduced motion
+disables them. Friend scenes play in arrival order, then the desktop returns
+to the latest takeover scene or an accepted visit. A visit lasts five minutes
+on the local device. Ending it manually only affects that window.
 
 The same settings card controls local Agent linkage. Codex, Claude, WorkBuddy,
 or another host can report a closed-set work state through
@@ -194,6 +218,21 @@ The desktop settings page reports whether all fixed Codex handlers exist and
 whether a Codex session is currently reporting. A configured but inactive
 adapter remains labelled as requiring review/activity because AliceRealm never
 reads or changes Codex's private trust decision.
+
+## Desktop roaming
+
+Idle companions walk across the current monitor's work area. Right-click the
+pet to pause or resume roaming. Reduced motion and Do Not Disturb suspend
+autonomous desktop movement. Drag the 3D cat's body to move the window,
+or hold Shift while dragging to lift and toss it within the scene.
+With the pet focused, use WASD or arrow keys to move it.
+
+## 3D companion
+
+Select a character in the Pet module to save and apply it immediately. Selecting
+a 2D character exits 3D mode. The floating pet's context menu switches between
+the 3D cat and the last selected 2D character. Other settings still require Save. See [the 3D companion guide](prototype3d/README.md)
+for standalone testing, interactions, model import and design sharing.
 
 ## Security boundary
 

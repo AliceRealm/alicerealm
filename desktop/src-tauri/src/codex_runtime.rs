@@ -255,8 +255,7 @@ impl CodexRuntime {
 
 pub(crate) fn resolve_codex_binary() -> Option<PathBuf> {
     if let Some(path) = env::var_os("CODEX_APP_RUNTIME_CLI_PATH") {
-        let path = PathBuf::from(path);
-        if path.is_file() {
+        if let Some(path) = local_homes::agent_paths::executable(&PathBuf::from(path)) {
             return Some(path);
         }
     }
@@ -284,21 +283,13 @@ pub(crate) fn resolve_codex_binary() -> Option<PathBuf> {
             }
         }
     }
-    if let Some(path) = env::var_os("PATH") {
-        let directories = env::split_paths(&path).collect::<Vec<_>>();
-        let names = if cfg!(windows) {
-            ["codex.exe", "codex.cmd", "codex"]
-        } else {
-            ["codex", "codex", "codex"]
-        };
-        for name in names {
-            for directory in &directories {
-                let candidate = directory.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
+    let names: &[&str] = if cfg!(windows) {
+        &["codex.exe", "codex.cmd", "codex"]
+    } else {
+        &["codex"]
+    };
+    if let Some(path) = local_homes::agent_paths::find(names) {
+        return Some(path);
     }
     if cfg!(windows) {
         if let Some(local) = env::var_os("LOCALAPPDATA") {

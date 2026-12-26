@@ -19,6 +19,16 @@ description = "Allows the standalone pet renderer to read non-secret pet appeara
 commands.allow = ["get_desktop_pet_preferences"]
 
 [[permission]]
+identifier = "allow-set-desktop-pet-appearance"
+description = "Allows switching between 2D characters and the 3D companion mode."
+commands.allow = ["set_desktop_pet_appearance"]
+
+[[permission]]
+identifier = "allow-pet-gallery"
+description = "Browse and manage the current agent's pet design gallery slot."
+commands.allow = ["pet_gallery"]
+
+[[permission]]
 identifier = "allow-desktop-agent-link-status"
 description = "Allows the standalone pet renderer to inspect local Agent activity without exposing bridge tokens."
 commands.allow = ["desktop_agent_link_status"]

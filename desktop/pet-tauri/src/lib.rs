@@ -64,6 +64,7 @@ pub struct PetDeviceConfig {
 #[serde(default)]
 pub struct PetPreferences {
     pub pet_id: String,
+    pub pet3d: Option<bool>,
     pub size: String,
     pub motion: String,
     pub animation_speed: f64,
@@ -79,6 +80,7 @@ impl Default for PetPreferences {
     fn default() -> Self {
         Self {
             pet_id: "alice-orbit".into(),
+            pet3d: None,
             size: "medium".into(),
             motion: "full".into(),
             animation_speed: 1.0,
@@ -860,7 +862,13 @@ pub async fn send_pet_action(app: AppHandle, action: PetAction) -> Result<(), St
         .unwrap_or(DEFAULT_API_ORIGIN);
     let sender_name = current_bound_agent_label(&app).unwrap_or_default();
     let sender_pet_id = load_pet_preferences(&app)
-        .map(|p| p.pet_id)
+        .map(|p| {
+            if p.pet3d == Some(true) {
+                "ginger-cat".to_string()
+            } else {
+                p.pet_id
+            }
+        })
         .unwrap_or_else(|_| "alice-orbit".into());
     let client = app
         .try_state::<PetRuntime>()
@@ -973,6 +981,65 @@ fn cancel_pet_action(app: AppHandle, runtime: State<'_, PetRuntime>) -> Result<(
 #[tauri::command]
 fn get_desktop_pet_preferences(app: AppHandle) -> Result<PetPreferences, String> {
     load_pet_preferences(&app)
+}
+
+#[tauri::command]
+fn set_desktop_pet_appearance(
+    app: AppHandle,
+    pet_id: Option<String>,
+    enabled: bool,
+) -> Result<PetPreferences, String> {
+    let mut prefs = load_pet_preferences(&app).unwrap_or_default();
+    if let Some(id) = pet_id {
+        prefs.pet_id = sanitize_pet_id(&id).ok_or_else(|| "不支持的桌宠外观".to_string())?;
+    }
+    prefs.pet3d = Some(enabled);
+    save_pet_preferences(&prefs)?;
+    if let Some(window) = app.get_webview_window("pet") {
+        let _ = window.emit("pet-preferences", &prefs);
+    }
+    Ok(prefs)
+}
+
+#[tauri::command]
+async fn pet_gallery(
+    runtime: State<'_, PetRuntime>,
+    action: String,
+    design: Option<Value>,
+) -> Result<Value, String> {
+    let cfg = load_device_config().ok_or("请先连接桌宠设备")?;
+    let api_origin = cfg
+        .api_origin
+        .as_deref()
+        .map(|s| s.trim().trim_end_matches('/'))
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_API_ORIGIN);
+    let url = format!("{api_origin}/api/v2/pet/gallery");
+    let request = match action.as_str() {
+        "list" => runtime.client.get(url),
+        "publish" => {
+            let value = design.ok_or("请选择作品")?;
+            if !value.is_object() || value.to_string().len() > 1024 {
+                return Err("作品格式无效".into());
+            }
+            runtime.client.post(url).json(&value)
+        }
+        "withdraw" => runtime.client.delete(url),
+        _ => return Err("未知集市操作".into()),
+    };
+    let response = request
+        .bearer_auth(cfg.device_token.trim())
+        .send()
+        .await
+        .map_err(|_| "集市连接失败")?;
+    if !response.status().is_success() {
+        return Err(format!("集市请求失败 ({})", response.status()));
+    }
+    let mut result: Value = response.json().await.map_err(|_| "集市数据无效")?;
+    if !result["data"].is_array() {
+        return Err("集市数据无效".into());
+    }
+    Ok(result["data"].take())
 }
 
 #[tauri::command]
@@ -1246,6 +1313,8 @@ pub fn run() {
             confirm_pet_action,
             cancel_pet_action,
             get_desktop_pet_preferences,
+            set_desktop_pet_appearance,
+            pet_gallery,
             desktop_agent_link_status,
             desktop_pet_status,
             set_desktop_pet_visibility,
@@ -1310,6 +1379,11 @@ pub fn run() {
                 MenuItem::with_id(app, "skin_blue", "外观：Alice Blue", true, None::<&str>)?;
             let skin_night =
                 MenuItem::with_id(app, "skin_night", "外观：Realm Night", true, None::<&str>)?;
+            let skin_cat = MenuItem::with_id(app, "skin_cat", "外观：橘子猫", true, None::<&str>)?;
+            let skin_bunny =
+                MenuItem::with_id(app, "skin_bunny", "外观：薄荷兔", true, None::<&str>)?;
+            let toggle_3d =
+                MenuItem::with_id(app, "toggle_3d", "切换 2D / 3D 橘子猫", true, None::<&str>)?;
             let reload =
                 MenuItem::with_id(app, "reload_device", "同步账号并重连", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出桌宠", true, None::<&str>)?;
@@ -1332,6 +1406,9 @@ pub fn run() {
                     &skin_orbit,
                     &skin_blue,
                     &skin_night,
+                    &skin_cat,
+                    &skin_bunny,
+                    &toggle_3d,
                     &reload,
                     &quit,
                 ],
@@ -1372,6 +1449,18 @@ pub fn run() {
                         }
                         "skin_night" => {
                             let _ = set_pet_appearance_internal(app, "realm-night");
+                        }
+                        "skin_cat" => {
+                            let _ = set_pet_appearance_internal(app, "ginger-cat");
+                        }
+                        "skin_bunny" => {
+                            let _ = set_pet_appearance_internal(app, "mint-bunny");
+                        }
+                        "toggle_3d" => {
+                            let next = load_pet_preferences(app)
+                                .map(|p| p.pet3d != Some(true))
+                                .unwrap_or(true);
+                            let _ = set_desktop_pet_appearance(app.clone(), None, next);
                         }
                         "reload_device" => {
                             sync_account_and_reload(app.clone());

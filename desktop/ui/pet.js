@@ -32,6 +32,65 @@ const confirmAction = document.querySelector('#pet-action-confirm');
 const cancelAction = document.querySelector('#pet-action-cancel');
 const sprite = document.querySelector('#pet-sprite');
 
+const worldFrame = document.querySelector('#world3d');
+const dimension = document.querySelector('[data-pet-menu="dimension"]');
+const moveHandle = document.querySelector('#move3d');
+let bridge = null;
+let latestPose;
+let latestBeat = null;
+function changeDepth(enabled) {
+  if (enabled && !worldFrame.hasAttribute('src')) {
+    // Give WebGL a real viewport before the stage initializes its camera.
+    worldFrame.hidden = false;
+    worldFrame.src = 'stage.html';
+    return;
+  }
+  bridge = enabled ? worldFrame.contentWindow.petBridge : null;
+  document.documentElement.toggleAttribute('data-depth', !!bridge);
+  worldFrame.hidden = moveHandle.hidden = !bridge;
+  dimension.textContent = bridge ? '切换到二维桌宠' : '切换到 3D 橘子猫';
+  localStorage.setItem('pet3d.enabled', String(!!bridge));
+  if (bridge) {
+    bridge.settings(preferences);
+    bridge.pose(latestPose, renderer.state);
+    if (latestBeat) bridge.pair(latestBeat);
+    renderer.rig.stop();
+  } else {
+    worldFrame.removeAttribute('src');
+    renderer.setState(renderer.state, renderer.agent);
+  }
+}
+worldFrame.addEventListener('load', () => {
+  if (!worldFrame.hasAttribute('src')) return;
+  const win = worldFrame.contentWindow;
+  if (!win.petBridge) {
+    changeDepth(false);
+    invoke('set_desktop_pet_appearance', { petId: null, enabled: false }).catch(() => {});
+    status.textContent = '无法启动三维渲染，已保留二维模式';
+    status.classList.add('visible');
+    return;
+  }
+  win.dragPet = (dx, dy) => {
+    pendingDx += Math.round(dx);
+    pendingDy += Math.round(dy);
+    flushPetMove();
+  };
+  win.addEventListener('keydown', e => {
+    if (/^(Arrow|Key[WASD]$|Shift)/.test(e.code)) keyboard.handleKeyDown(e);
+  });
+  win.addEventListener('keyup', e => keyboard.handleKeyUp(e));
+  win.addEventListener('blur', () => keyboard.releaseAll());
+  win.addEventListener('pointerdown', pauseWalk);
+  win.marketRequest = (action, design) => invoke('pet_gallery', { action, design });
+  win.document.querySelector('#online').hidden = false;
+  win.document.querySelector('#notice').textContent = '免费分享 · 每个账号一个公开作品';
+  win.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    contextMenu.hidden = !contextMenu.hidden;
+  });
+  win.addEventListener('pointerdown', closeContextMenu);
+  changeDepth(true);
+});
 let preferences = null;
 let activeNavTarget = '';
 let clickSequenceIndex = 0;
@@ -39,7 +98,12 @@ let sceneRotateIndex = 0;
 let duetRotateIndex = 0;
 let pointerDownPos = null;
 let currentHostLabel = '我的 Agent';
-let pendingDuetInteraction = null;
+const pendingDuets = [];
+const acknowledgedDuets = new Set();
+let current = null;
+let session = null;
+let visit = null;
+let visitTimer = null;
 let pendingOutgoingAction = null;
 let activeDuetMode = 'solo';
 
@@ -94,7 +158,7 @@ function renderDuetQuickReply(interaction) {
     btn.textContent = opt.label;
     if (opt.primary) btn.className = 'primary';
     btn.addEventListener('click', async () => {
-      btn.disabled = true;
+      for (const button of duetQuickReply.children) button.disabled = true;
       try {
         await invoke('reply_pet_interaction', {
           receiverAgentId: interaction.senderAgentId,
@@ -103,6 +167,11 @@ function renderDuetQuickReply(interaction) {
           replyToInteractionId: interaction.interactionId || '',
           message: opt.label,
         });
+        if (opt.eventType === 'visit_accept') {
+          const accepted = { ...interaction, eventType: 'visit_accept', message: '', duetBeats: null };
+          startVisit(duetForInteraction(accepted, currentHostLabel));
+        }
+        if (current?.interaction !== interaction) return;
         duetQuickReply.hidden = true;
         const replyDuet = duetForOutgoingInteraction({
           eventType: opt.eventType,
@@ -116,12 +185,15 @@ function renderDuetQuickReply(interaction) {
           duetHostBubble.hidden = false;
         }
       } catch (error) {
+        if (current?.interaction !== interaction) return;
         if (duetHostBubble) {
           duetHostBubble.textContent = String(error || '回应失败');
           duetHostBubble.hidden = false;
         }
       } finally {
-        btn.disabled = false;
+        if (current?.interaction === interaction) {
+          for (const button of duetQuickReply.children) button.disabled = false;
+        }
       }
     });
     duetQuickReply.appendChild(btn);
@@ -134,6 +206,12 @@ const duetStage = new PetDuetStage(duetCanvas, {
   height: 256,
   scale: 0.84,
   onBeatMeta: (meta) => {
+    latestBeat = meta.active ? {
+      beat: duetStage.beats[meta.beatIndex], event: current?.interaction?.eventType,
+      visit: current?.kind === 'visit', id: duetStage.guestThemeId,
+      message: meta.guestBubble,
+    } : null;
+    bridge?.pair(latestBeat);
     if (duetHostName) duetHostName.textContent = meta.hostName || currentHostLabel;
     if (duetGuestName) duetGuestName.textContent = meta.guestName || '好友 Agent';
     if (duetHostBubble) {
@@ -151,36 +229,89 @@ const duetStage = new PetDuetStage(duetCanvas, {
   },
 });
 
-function playDuetTheater(duet, { interaction = null, update = false } = {}) {
-  if (!duet) return false;
-  closeContextMenu();
-  pendingDuetInteraction = interaction;
-  applyStageMode('duet');
-  renderDuetQuickReply(interaction);
+function endVisit() {
+  clearTimeout(visitTimer);
+  visit = null;
+  if (current?.kind === 'visit') duetStage.exitDuet();
+}
 
+function startVisit(duet) {
+  clearTimeout(visitTimer);
+  visit = {
+    kind: 'visit',
+    duet: {
+      ...duet, loop: true,
+      beats: [
+        { durationMs: 6000, host: { gesture: 'read', prop: 'book', gazeY: 0.5 }, guest: { gesture: 'carry', prop: 'coffee', eyeStyle: 'happy' } },
+        { durationMs: 6000, host: { gazeX: 0.5 }, guest: { gazeX: 0.5, tilt: 6 } },
+        { durationMs: 6000, host: { gesture: 'typing', prop: 'keyboard' }, guest: { gesture: 'read', prop: 'book' } },
+      ],
+    },
+  };
+  visitTimer = setTimeout(endVisit, 5 * 60_000);
+  pumpDuets();
+}
+
+function pumpDuets() {
+  // Foreground interactions finish in order. Resume the latest background state afterwards.
+  if (current?.kind === 'scene') return;
+  const next = pendingDuets.shift() || session || visit;
+  if (!next) {
+    if (current) duetStage.exitDuet();
+    else applyStageMode('solo');
+    return;
+  }
+  if (current === next) return;
+  current = next;
+  closeContextMenu();
+  applyStageMode('duet');
+  renderDuetQuickReply(next.interaction);
+  if (next.kind === 'visit') {
+    const leave = document.createElement('button');
+    leave.textContent = '结束串门';
+    leave.addEventListener('click', endVisit, { once: true });
+    duetQuickReply.appendChild(leave);
+    duetQuickReply.hidden = false;
+  }
   const onFinish = () => {
-    const doneInteraction = pendingDuetInteraction;
-    pendingDuetInteraction = null;
-    if (duetQuickReply) duetQuickReply.hidden = true;
-    applyStageMode('solo');
-    if (doneInteraction && /^\d+$/.test(String(doneInteraction.interactionId || ''))) {
-      invoke('ack_pet_interaction', { interactionId: doneInteraction.interactionId }).catch(() => {
+    current = null;
+    if (next === session) session = null;
+    if (next === visit) {
+      clearTimeout(visitTimer);
+      visit = null;
+    }
+    duetQuickReply.hidden = true;
+    const id = next.interaction?.interactionId;
+    if (id) {
+      acknowledgedDuets.add(id);
+      if (acknowledgedDuets.size > 128) acknowledgedDuets.delete(acknowledgedDuets.values().next().value);
+      invoke('ack_pet_interaction', { interactionId: id }).catch(() => {
+        acknowledgedDuets.delete(id);
         status.textContent = '互动确认失败，连接恢复后将重新接收';
         status.classList.add('visible');
       });
     }
+    if (next.interaction?.eventType === 'visit_accept') startVisit(next.duet);
+    else pumpDuets();
   };
+  if (!duetStage.playDuet(next.duet, { onFinish })) onFinish();
+}
 
-  if (update && duetStage.active) {
-    return duetStage.updateActiveDuet(duet);
-  }
-  return duetStage.playDuet(duet, { onFinish });
+function playDuetTheater(duet, { interaction = null } = {}) {
+  if (!duet) return;
+  const id = interaction?.interactionId;
+  if (id && (acknowledgedDuets.has(id) || current?.interaction?.interactionId === id ||
+    pendingDuets.some(item => item.interaction?.interactionId === id))) return;
+  pendingDuets.push({ kind: 'scene', duet: { ...duet, loop: false, autoExit: true }, interaction });
+  pumpDuets();
 }
 
 const renderer = new PetRenderer(document.documentElement, pet, sprite, {
   canvas,
   canvasSize: 200,
   onStepMeta: (_pose, meta) => {
+    latestPose = _pose;
+    if (bridge && !renderer.sequencer.activeScript?.idle) bridge.pose(_pose, renderer.state);
     if (meta?.bubble && !preferences?.agentDoNotDisturb) {
       status.textContent = meta.bubble;
       status.classList.add('visible');
@@ -196,7 +327,13 @@ duetStage.setHostTheme(preferences.petId);
 duetStage.setMotionPreferences({ animationSpeed: preferences.animationSpeed, motion: preferences.motion });
 
 async function refreshPreferences(value) {
-  preferences = renderer.setPreferences(value ?? await invoke('get_desktop_pet_preferences'));
+  pauseWalk();
+  const saved = value ?? await invoke('get_desktop_pet_preferences');
+  const use3d = saved?.pet3d ?? (localStorage.getItem('pet3d.enabled') === 'true');
+  preferences = renderer.setPreferences(saved);
+  if (use3d !== worldFrame.hasAttribute('src')) changeDepth(use3d);
+  bridge?.settings(preferences);
+  if (bridge) renderer.rig.stop();
   duetStage.setHostTheme(preferences.petId);
   duetStage.setMotionPreferences({ animationSpeed: preferences.animationSpeed, motion: preferences.motion });
 }
@@ -207,6 +344,7 @@ const machine = new PetStateMachine((view) => {
     currentHostLabel = view.status.split('·')[0].trim() || currentHostLabel;
   }
   renderer.setView(view);
+  if (bridge) renderer.rig.stop();
   status.textContent = view.status;
   symbol.textContent = view.symbol;
   activeNavTarget = view.navTarget || '';
@@ -330,25 +468,15 @@ const unlisten = await Promise.all([
   listen('pet-duet-session', (event) => {
     const payload = event.payload;
     if (!payload || typeof payload !== 'object') return;
-    if (payload.active === false) {
-      const doneDuet = duetForTakeoverPhase({
-        phase: payload.phase || 'completed',
-        hostName: payload.hostName || currentHostLabel,
-        guestName: payload.guestName || '好友',
-        detail: payload.detail || '',
-      });
-      if (duetStage.active) {
-        playDuetTheater(doneDuet, { update: true });
-      }
-      return;
-    }
-    const liveDuet = duetForTakeoverPhase({
-      phase: payload.phase || 'chatting',
+    if (payload.active === false && !session) return;
+    const duet = duetForTakeoverPhase({
+      phase: payload.active === false ? 'completed' : payload.phase || 'chatting',
       hostName: payload.hostName || currentHostLabel,
       guestName: payload.guestName || '好友',
       detail: payload.detail || '',
     });
-    playDuetTheater(liveDuet, { update: duetStage.active });
+    session = { kind: 'session', duet };
+    pumpDuets();
   }),
   listen('pet-global-shortcut', (event) => {
     const action = event.payload?.action;
@@ -446,6 +574,71 @@ function flushPetMove() {
     });
 }
 
+// Move the small native window, leaving the rest of the desktop clickable.
+const roamItem = contextMenu.querySelector('[data-pet-menu="roam"]');
+let roaming = localStorage.getItem('pet.roam') !== 'off';
+let walkTimer;
+let walking = false;
+function updateRoamLabel() {
+  roamItem.textContent = roaming ? '暂停全屏漫游' : '开启全屏漫游';
+}
+function pauseWalk() {
+  clearTimeout(walkTimer);
+  if (walking) {
+    walking = false;
+    bridge?.stride(0);
+    if (!bridge) renderer.clearKeyboardPose();
+  }
+  if (roaming) walkTimer = setTimeout(beginWalk, 9000 + Math.random() * 12000);
+}
+function canWalk() {
+  const script = renderer.sequencer.activeScript;
+  // Connection retries are background activity, even when the provider reports a blocked task.
+  const retrying = ['thinking', 'blocked'].includes(renderer.state) &&
+    /^(正在连接 |等待本机客户端)/.test(renderer.agent?.detail || '');
+  return roaming && !document.hidden && preferences.motion !== 'reduced' &&
+    !preferences.agentDoNotDisturb && activeDuetMode === 'solo' &&
+    contextMenu.hidden && confirmation.hidden && !stage.matches(':hover') &&
+    !keyboard.held.size && (!script || script.idle) &&
+    (retrying || ['idle','offline'].includes(renderer.state)) &&
+    (bridge ? bridge.canRoam(retrying) : !worldFrame.hasAttribute('src'));
+}
+function beginWalk() {
+  if (!canWalk()) return pauseWalk();
+  walking = true;
+  let dx = Math.random() < .5 ? -3 : 3;
+  let dy = Math.floor(Math.random() * 5) - 2;
+  let prev;
+  let facing;
+  const end = performance.now() + 2200 + Math.random() * 2600;
+  function step() {
+    if (!walking || performance.now() >= end || !canWalk()) return pauseWalk();
+    // Stay in the current work area during idle walks, including offset monitors.
+    const { availLeft, availTop, availWidth, availHeight } = window.screen;
+    if (window.screenX + dx < availLeft) dx = Math.abs(dx);
+    else if (window.screenX + outerWidth + dx > availLeft + availWidth) dx = -Math.abs(dx);
+    if (window.screenY + dy < availTop) dy = Math.abs(dy);
+    else if (window.screenY + outerHeight + dy > availTop + availHeight) dy = -Math.abs(dy);
+    if (bridge) bridge.stride(Math.sign(dx));
+    else if (facing !== Math.sign(dx)) {
+      facing = Math.sign(dx);
+      renderer.setFacing(facing);
+      renderer.setKeyboardPose({lean:.16,bounceAmp:4,bounceRate:2,gesture:'carry',gazeX:.5});
+    }
+    invoke('move_desktop_pet_by', { dx, dy }).then(pos => {
+      if (!walking) return;
+      if (prev && pos) {
+        if (prev[0] === pos[0]) dx = -dx;
+        if (prev[1] === pos[1]) dy = -dy;
+      }
+      prev = pos;
+      walkTimer = setTimeout(step, 40);
+    }).catch(pauseWalk);
+  }
+  step();
+}
+updateRoamLabel();
+stage.addEventListener('pointerdown', pauseWalk);
 const keyboard = new PetKeyboardController({
   onMove: (dx, dy, { dirX }) => {
     if (dirX) {
@@ -457,6 +650,8 @@ const keyboard = new PetKeyboardController({
     flushPetMove();
   },
   onMoveStateChange: ({ moving, dirX, dirY, dash }) => {
+    if (moving) pauseWalk();
+    bridge?.stride(moving ? dirX || lastFacing : 0);
     stage?.classList.toggle('keyboard-active', moving);
     if (moving) {
       if (dirX) {
@@ -627,7 +822,19 @@ for (const item of contextMenu.querySelectorAll('[data-pet-menu]')) {
     const action = item.dataset.petMenu;
     closeContextMenu();
     try {
-      if (action === 'agent' || action === 'messages' || action === 'pet') {
+      if (action === 'roam') {
+        roaming = !roaming;
+        localStorage.setItem('pet.roam', roaming ? 'on' : 'off');
+        updateRoamLabel();
+        pauseWalk();
+        if (roaming) {
+          clearTimeout(walkTimer);
+          walkTimer = setTimeout(beginWalk, 1800);
+        }
+      } else if (action === 'dimension') {
+        const saved = await invoke('set_desktop_pet_appearance', { petId: null, enabled: !bridge });
+        await refreshPreferences(saved);
+      } else if (action === 'agent' || action === 'messages' || action === 'pet') {
         await invoke('pet_open_shell_module', { module: action });
       } else if (action === 'play') {
         if (activeDuetMode === 'duet') duetStage.exitDuet();
@@ -664,6 +871,8 @@ status.addEventListener('click', async () => {
 });
 
 window.addEventListener('beforeunload', () => {
+  clearTimeout(visitTimer);
+  clearTimeout(walkTimer);
   keyboard.dispose();
   duetStage.dispose();
   machine.dispose();

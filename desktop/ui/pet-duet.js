@@ -89,7 +89,7 @@ export class PetDuetStage {
   }
 
   setHostTheme(themeId) {
-    this.hostThemeId = RIG_PALETTES[themeId] ? themeId : 'alice-orbit';
+    this.hostThemeId = Object.hasOwn(RIG_PALETTES, themeId) ? themeId : 'alice-orbit';
     this.hostRig.setTheme(this.hostThemeId);
     if (this.duet) {
       this.guestThemeId = pickGuestPalette(this.hostThemeId, this.duet.guestPetId);
@@ -273,6 +273,7 @@ export class PetDuetStage {
       totalBeats: this.beats.length,
     });
 
+    if (this.reducedMotion) this.draw();
     const duration = Math.max(250, Math.round(beat.durationMs / this.animationSpeed));
     this.beatTimer = this.schedule(() => {
       this.beatTimer = null;

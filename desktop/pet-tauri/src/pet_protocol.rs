@@ -125,9 +125,26 @@ pub fn clean_single_line_text(raw: Option<&str>, max_chars: usize) -> String {
         .collect()
 }
 
+pub fn known_pet_id(raw: &str) -> bool {
+    static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        struct Character {
+            id: String,
+        }
+        serde_json::from_str::<Vec<Character>>(include_str!("../../../pkg/pet/characters.json"))
+            .expect("invalid bundled pet catalog")
+            .into_iter()
+            .map(|pet| pet.id)
+            .collect()
+    })
+    .iter()
+    .any(|known| known == raw)
+}
+
 pub fn sanitize_pet_id(raw: &str) -> Option<String> {
     let id = raw.trim().to_ascii_lowercase();
-    if ALLOWED_PET_IDS.contains(&id.as_str()) {
+    if known_pet_id(&id) || ALLOWED_PET_IDS.contains(&id.as_str()) {
         Some(id)
     } else {
         None

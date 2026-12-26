@@ -477,7 +477,7 @@ test('Pet module owns the discoverable local pet control center', () => {
 
 test('pet catalog is a versioned presentation-only package contract', () => {
   assert.equal(PET_PACKAGE_VERSION, 1);
-  assert.deepEqual(PET_CATALOG.map((entry) => entry.id), ['alice-orbit', 'alice-blue', 'realm-night']);
+  assert.deepEqual(PET_CATALOG.map((entry) => entry.id), ['alice-orbit', 'alice-blue', 'realm-night', 'ginger-cat', 'mint-bunny']);
   for (const entry of PET_CATALOG) {
     assert.ok(['parametric-rig-v1', 'sprite-grid-v1', 'css-v1'].includes(entry.renderer));
     assert.deepEqual(Object.keys(entry.states), [
@@ -875,6 +875,47 @@ test('normalizeInteraction preserves senderPetId and sanitized duetBeats', () =>
   assert.equal(parsed.duetBeats[0].propTravel, 'guest_to_host');
 });
 
+test('character models share gestures and adapt without accumulating offsets', () => {
+  const rig = new PetRig(null);
+  rig.setPose({ gesture: 'cheer', bounceAmp: 1, earLeft: 0 });
+  for (const entry of PET_CATALOG) {
+    assert.match(entry.model, /^(orbit|cat|rabbit)$/);
+    assert.match(entry.personality, /^(curious|playful|quiet)$/);
+    assert.equal(pickGuestPalette('alice-orbit', entry.id), entry.id);
+    rig.setTheme(entry.id);
+    assert.equal(rig.pose.gesture, 'cheer');
+    assert.equal(rig.pose.bounceAmp, entry.model === 'rabbit' ? 5 : 1);
+    assert.equal(rig.pose.earLeft, entry.model === 'orbit' ? 0 : 8);
+  }
+  rig.setTheme('constructor');
+  assert.equal(rig.themeId, 'alice-orbit');
+  assert.equal(rig.pose.earLeft, 0);
+  rig.dispose();
+});
+
+test('quiet idle activities vary and yield to work and reduced motion', () => {
+  let timer, pose;
+  const seq = new PetActionSequencer(p => { pose = p; }, {
+    random: () => 0,
+    schedule(fn) { timer = fn; return 1; },
+    cancelSchedule() { timer = null; },
+  });
+  seq.setMotionPreferences({ petId: 'mint-bunny' });
+  seq.setBaseState('idle');
+  timer();
+  assert.equal(pose.prop, 'book');
+  timer();
+  timer();
+  assert.equal(pose.prop, 'coffee');
+  seq.setBaseState('working');
+  assert.equal(seq.activeScript, null);
+  assert.equal(timer, null);
+  seq.setBaseState('idle');
+  seq.setMotionPreferences({ motion: 'reduced' });
+  assert.equal(timer, null);
+  seq.dispose();
+});
+
 test('pet keyboard controller handles WASD, diagonal normalization, dash, actions, guards, and blur release', () => {
   const moves = [];
   const states = [];
@@ -1098,11 +1139,16 @@ test('standalone pet-mini dual-tab window stays isolated with zero innerHTML and
   const vitePet = await readFile(new URL('./vite.pet.config.js', import.meta.url), 'utf8');
   assert.match(vitePet, /ui\/pet\.html/);
   assert.match(vitePet, /ui\/pet-mini\.html/);
+  assert.match(vitePet, /pet-3d-window/);
+  assert.match(vitePet, /stage\.html/);
   assert.doesNotMatch(vitePet, /main\.html|settings\.html/);
   assert.match(petHTML, /data-pet-menu="agent">💬 打开对话与消息</);
   assert.doesNotMatch(petHTML, /data-pet-menu="messages"/);
   const miniHTML = await readFile(new URL('./ui/pet-mini.html', import.meta.url), 'utf8');
   assert.match(miniHTML, /id="tab-settings"/);
+  assert.match(miniHTML, /value="ginger-cat"/);
+  assert.match(miniHTML, /value="mint-bunny"/);
+  assert.match(miniHTML, /id="set-pet3d"/);
   assert.match(miniHTML, /id="save-pet-settings-btn"/);
   assert.match(miniHTML, /id="save-routes-btn"/);
   assert.match(miniHTML, /id="save-platform-settings-btn"/);

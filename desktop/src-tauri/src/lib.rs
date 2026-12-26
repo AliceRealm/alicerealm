@@ -175,6 +175,7 @@ fn clamp_pet_move_delta(value: i32) -> i32 {
 #[serde(default)]
 struct PetPreferences {
     pet_id: String,
+    pet3d: Option<bool>,
     size: String,
     motion: String,
     animation_speed: f64,
@@ -190,6 +191,7 @@ impl Default for PetPreferences {
     fn default() -> Self {
         Self {
             pet_id: "alice-orbit".into(),
+            pet3d: None,
             size: "medium".into(),
             motion: "full".into(),
             animation_speed: 1.0,
@@ -331,11 +333,25 @@ fn pet_preferences_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, Strin
         .map_err(|error| error.to_string())
 }
 
+fn known_pet(id: &str) -> bool {
+    static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        struct Character {
+            id: String,
+        }
+        serde_json::from_str::<Vec<Character>>(include_str!("../../../pkg/pet/characters.json"))
+            .expect("invalid bundled pet catalog")
+            .into_iter()
+            .map(|pet| pet.id)
+            .collect()
+    })
+    .iter()
+    .any(|known| known == id)
+}
+
 fn validate_pet_preferences(value: PetPreferences) -> Result<PetPreferences, String> {
-    if !matches!(
-        value.pet_id.as_str(),
-        "alice-orbit" | "alice-blue" | "realm-night"
-    ) {
+    if !known_pet(&value.pet_id) {
         return Err("不支持的桌宠素材包".into());
     }
     if !matches!(value.size.as_str(), "small" | "medium" | "large") {
@@ -986,7 +1002,7 @@ fn sanitize_duet_script_value(input: &Value) -> Option<Value> {
         .get("guest_pet_id")
         .or_else(|| obj.get("guestPetId"))
         .and_then(Value::as_str)
-        .filter(|id| matches!(*id, "alice-orbit" | "alice-blue" | "realm-night"))
+        .filter(|id| known_pet(id))
         .unwrap_or("");
     let nav_target = obj
         .get("nav_target")
@@ -1033,7 +1049,13 @@ pub(crate) async fn send_pet_action(app: AppHandle, action: PetAction) -> Result
     .map(|value| clean_single_line_text(Some(&value), 40))
     .unwrap_or_default();
     let sender_pet_id = load_pet_preferences(&app)
-        .map(|prefs| prefs.pet_id)
+        .map(|prefs| {
+            if prefs.pet3d == Some(true) {
+                "ginger-cat".to_string()
+            } else {
+                prefs.pet_id
+            }
+        })
         .unwrap_or_else(|_| "alice-orbit".into());
     let runtime = app.state::<PetRuntime>();
     let response = runtime
@@ -1370,6 +1392,41 @@ fn start_message_realtime(app: AppHandle, token: String) {
             }
         }));
     };
+}
+
+#[tauri::command]
+async fn pet_gallery(
+    runtime: State<'_, PetRuntime>,
+    action: String,
+    design: Option<Value>,
+) -> Result<Value, String> {
+    let token = load_device_token().ok_or("请先连接桌宠设备")?;
+    let url = format!("{API_ORIGIN}/api/v2/pet/gallery");
+    let request = match action.as_str() {
+        "list" => runtime.client.get(url),
+        "publish" => {
+            let value = design.ok_or("请选择作品")?;
+            if !value.is_object() || value.to_string().len() > 1024 {
+                return Err("作品格式无效".into());
+            }
+            runtime.client.post(url).json(&value)
+        }
+        "withdraw" => runtime.client.delete(url),
+        _ => return Err("未知集市操作".into()),
+    };
+    let response = request
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|_| "集市连接失败")?;
+    if !response.status().is_success() {
+        return Err(format!("集市请求失败 ({})", response.status()));
+    }
+    let mut result: Value = response.json().await.map_err(|_| "集市数据无效")?;
+    if !result["data"].is_array() {
+        return Err("集市数据无效".into());
+    }
+    Ok(result["data"].take())
 }
 
 #[tauri::command]
@@ -1918,6 +1975,20 @@ fn move_desktop_pet_by(app: AppHandle, dx: i32, dy: i32) -> Result<(i32, i32), S
 }
 
 #[tauri::command]
+fn set_desktop_pet_appearance(
+    app: AppHandle,
+    pet_id: Option<String>,
+    enabled: bool,
+) -> Result<PetPreferences, String> {
+    let mut prefs = load_pet_preferences(&app)?;
+    if let Some(id) = pet_id {
+        prefs.pet_id = id;
+    }
+    prefs.pet3d = Some(enabled);
+    set_desktop_pet_preferences(app, prefs)
+}
+
+#[tauri::command]
 fn set_desktop_pet_preferences(
     app: AppHandle,
     preferences: PetPreferences,
@@ -2207,6 +2278,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            pet_gallery,
             ack_pet_interaction,
             confirm_pet_action,
             cancel_pet_action,
@@ -2215,6 +2287,7 @@ pub fn run() {
             set_desktop_pet_visibility,
             set_desktop_pet_passthrough,
             get_desktop_pet_preferences,
+            set_desktop_pet_appearance,
             set_desktop_pet_preferences,
             pet_open_shell_module,
             set_desktop_pet_stage_mode,
@@ -2450,6 +2523,15 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pet_catalog_validates_bundled_characters() {
+        for id in ["alice-orbit", "ginger-cat", "mint-bunny"] {
+            assert!(super::known_pet(id));
+        }
+        assert!(!super::known_pet("../unknown"));
+        assert!(!super::known_pet(""));
+    }
+
     use super::*;
     use keyring::Entry;
 
